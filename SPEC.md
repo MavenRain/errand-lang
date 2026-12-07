@@ -1,6 +1,6 @@
 # errand-lang specification
 
-Status: S1 complete (2026-12-06, before milestone S2). `errand-lang` is a
+Status: S2 complete (2026-12-06, before milestone S3). `errand-lang` is a
 working name.
 
 ## 1. Purpose
@@ -55,9 +55,11 @@ The compiler refuses these host forms in a program (`formers/tcc-wasm.md`;
 
 The kit rules R1 to R4 are not the requirements of `docs/PLAN.md`. In this
 file "PLAN R1" is the requirement that no accepted definition can cause a
-run-time error. S2 ports the notary-lang S2 kernel and R1 checker
-(Q-S1-8 (a)), adding `REFUSE_TRAP` for an open no-trap obligation and
-`REFUSE_CELL` for a family outside the W-type cell-monad rule (Q-S1-3 (b)).
+run-time error. S2 ported the notary-lang S2 kernel and R1 checker
+(Q-S1-8 (a), Q-S2-4). The checker gives `REFUSE_TRAP` for an open no-trap
+obligation, `REFUSE_PARTIAL` for a divisor that is not `NonZero`, and
+`REFUSE_CELL` for a family outside the strict W-type rule (Q-S2-1;
+section 3).
 
 Today the lexer also refuses a string literal (`test/parse/string.lang`)
 and a `Nat` literal above 2^64 - 1 (`LEX_NAT_RANGE`). S4 adds valid UTF-8
@@ -73,9 +75,11 @@ in one SQLite transaction, `langc export DIR` writes text views,
 `langc query` serves `name`, `hash`, `refs`, `callers`, `type`,
 `dependents`, `find-by-signature` and `history`.
 
-Today `domain/domain.lang` holds the seeded kit domain families (`Color`,
-`Item`, `Lot`, `Stack`). S2 replaces it with the Cubical TT prelude from
-notary-lang HEAD (Q-S1-8 (a)).
+`domain/domain.lang` holds the prelude of the S2 port (guest definitions
+such as `transport` and `trans` over the Cubical TT kernel, Q-S1-8 (a)),
+the prelude families (for example `Size`, `FreeMon` and `Pos`), the IR
+test families (`Tree`, `Signal`, `Hop`) and the W-type test families
+`WTree`, `Ord`, `DepW`, `MiniScript` and `WRec` (section 3.3).
 
 ## 3. Type formers
 
@@ -85,20 +89,97 @@ seeds from the tcc-wasm column of the realization matrix.
 
 | ID | Status on tcc-wasm | Effect on this language | Open item |
 |---|---|---|---|
-| F15 | PARTIAL: only the domain file declares an indexed family; a constructor takes the indices first; no field type refers to an index; the index erases on Wasm | Base types and `Script` are core in C or domain families; general W-types admit strictly positive function fields `B -> F` (Q-S1-3 (b)) | O14, O18 |
+| F15 | PARTIAL: only the domain file declares a family (kit rule R1); a family can have indices, and each constructor gives its result index (`family Pos : Size -> Type 0`); the index erases on Wasm | Base types and `Script` are core in C or domain families; a domain family can have strict W-type function fields (RULED Q-S2-1; section 3.3) | O14 |
 | F6 | DONE with a host limit: a fold over a run-time tree refuses with `REFUSE_RUNTIME_TREE` | `Script` trees interpret in the S5 runner; pure folds compile to loops in S6 with static stack depth (E-9) | O14 |
-| F9 | DONE with a host limit: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | `Script` continuations (`Resp c -> Script A`) and general W-type function fields require closure/continuation support in S5 and S6 | O18 |
-| F12, F13 | DONE for `Eq` in the seed; no `Path` yet (`probe/CAPABILITY.md` section 9) | S2 ports the Cubical TT kernel (`Path`, `PathP`, `I`, `hcomp`, `transp`, `Glue`) from notary-lang HEAD (Q-S1-8 (a)) | O19 |
+| F9 | DONE with a host limit: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | `Script` continuations (`Resp c -> Script A`) and W-type function fields check, fold and eliminate in the checker and in `langc eval`; `langc ir` and `langc build` refuse a family that has a function field until S6 (Q-S2-1) | none (O18 RULED) |
+| F12, F13 | DONE on `Path`: the S2 kernel has `I`, `Path`, `PathP`, `hcomp`, `transp` and `Glue`; `Path` replaces `Eq` (RULED Q-S2-3) | `refl`, `sym`, `cong` and `funExt` are builtins; `trans` and `transport` are guest definitions of `domain/domain.lang`; a path erases on Wasm | none (O19 RULED) |
 
 PLAN R4 reads the formers as cell monads and their duals (`docs/PLAN.md`
 section 3). Q-S1-3 (b) extends cell families beyond first-order
-constructors to general W-types (strictly positive function fields `B -> F`
-for `Script` and user families; O18 fixes the exact check in S2).
+constructors to general W-types (strictly positive function fields for
+`Script` and user families). Q-S2-1 fixes the strict W form (section 3.3).
 
-One deviation from PLAN R1 exists in the seed: erased proofs keep their
-trap flags (`formers/tcc-wasm.md`), and `natAdd`/`natMul` trap on u64
-overflow (`probe/CAPABILITY.md` section 4). S2 removes these ten kit trap
-sites (E-1, Q-S1-8 (a)).
+### 3.1 Kernel (S2)
+
+S2 ported the Cubical TT kernel of notary-lang commit `1bcab14` and three
+later kernel fixes (RULED Q-S2-4). The kernel has the interval `I`, `Path`,
+`PathP`, `hcomp`, `transp` and `Glue`. `Path` replaces `Eq` (RULED Q-S2-3).
+The three fixes:
+
+1. `transp` along a type line of `Fin`, `Map`, `NonZero`, `AddFits` or
+   `MulFits` gives the base only when the line is constant. If the line is
+   not constant, `transp` stays stuck (`test/check/transp-fin-nonconst.lang`).
+2. `first` and `second` check a `pair`, or a `flagIf` of pairs, against the
+   expected component type when the argument has no inferable type.
+3. `either` and `option` check a scrutinee that has no inferable type
+   against the domains of the two branches (`examples/s4-elab.lang`).
+
+### 3.2 R1 checker (S2)
+
+The seed had ten kit trap sites, T-1 to T-10: erased proofs kept trap
+flags, `natAdd` and `natMul` trapped on u64 overflow, and eight more. S2
+removed each site (E-1; `docs/PLAN.md` section 2 gives the table). No
+accepted program gives `trap`. The result is a check refusal or a typed
+value.
+
+- `natAdd a b w` and `natMul a b w` take evidence `w` of type `AddFits a b`
+  or `MulFits a b`. The literal evidence `fits` checks only when `a` and `b`
+  are closed and the result is in the u64 range. If not, the checker gives
+  `REFUSE_TRAP` with a fix hint. `addFits a b` and `mulFits a b` give an
+  `Option` of the evidence, so a program handles the `none` arm
+  (`examples/fits.lang`).
+- `natDiv a d` and `natMod a d` take a divisor `d` of type `NonZero Nat`.
+  `nonZero k` gives `Option (NonZero Nat)`. The literal 0 is not a value of
+  `NonZero Nat`: the checker gives `REFUSE_PARTIAL`.
+- A Wasm entry decodes each argument totally. A `Flag` argument of 2 or
+  more gives the typed result `Refused` (status 1, value 0), not a trap
+  (`docs/host/README.md`).
+- The IR has no trap statement and no trap flag words. The Wasm memory is
+  fixed (no `memory.grow`), and the writer guards each `i64.div_u` so that
+  the divisor is not 0.
+- `test/notraptool.c` scans each built module. It refuses `unreachable`,
+  `memory.grow`, each opcode outside its list and each `call` outside the
+  static depth bound (gate rows `notrap`: 4 modules, 9 bad rows).
+- `EVAL_FUEL` (20000000 steps) and `EVAL_DEPTH` (2000) are host tool limits
+  of `langc eval` (RULED Q-S2-2). PLAN R1 applies to the checked program
+  and its targets.
+
+### 3.3 Strict W-type families (S2, RULED Q-S2-1)
+
+A constructor field of a family `F` can be a function field of the strict
+W form, with n at least 1:
+
+```
+(b1 : B1) -> ... -> (bn : Bn) -> F params idx
+```
+
+No family of the block occurs in a `Bi` or in an index. A `Bi` can name the
+parameters and the earlier fields. The codomain is `F` at its own
+parameters. "Finitary" means a finite number of constructors and fields;
+the branching through `B` can be infinite.
+
+The induction hypothesis of a function field `f` is
+`(b1 : B1) -> ... -> (bn : Bn) -> P idx (f b1 .. bn)`. `fold`, `elim`,
+conversion with Pi eta, `transp` and `hcomp` work on these families in the
+checker and in `langc eval` (`examples/wtype.lang`,
+`examples/wtype-kit.lang`). `langc ir` and `langc build` refuse a family
+that has a function field with `REFUSE_RUNTIME_CLOSURE` (HOST-LIMIT) until
+S6 gives closures. The `Script` continuation `Resp c -> Script A` of S5
+uses the same rule.
+
+Each other occurrence of the family gives `REFUSE_CELL` with a fix hint:
+
+| # | Refused form | Example |
+|---|---|---|
+| N-1 | `F` in a domain | `(F -> B) -> F`, `(x : F) -> F` |
+| N-2 | Not strict: `F` in a domain of a domain | `((F -> B) -> B) -> F` |
+| N-3 | `F` nested under a different former | `List F`, `Option (B -> F)`, `Prod F F` |
+| N-4 | A codomain at other parameters, or a block family in an index | `F` with its two parameters swapped |
+| N-5 | A path over a function field | `Path (Flag -> F) ...` in a field type |
+| N-6 | A function field in a `state` family | `test/check/wtype-state-fun.lang` |
+
+A program cannot declare a family (kit rule R1, `REFUSE_DATA`), so the rows
+N-1 to N-5 are domain rows of `test/fronttool.c`.
 
 ## 4. Structures
 
@@ -143,7 +224,7 @@ Exact function signatures are fixed in the slice of each group.
 
 | Group | Operations | Meaning and R1 obligation (`docs/PLAN.md` sections 2 and 5) | Slice |
 |---|---|---|---|
-| Kit `Nat` (seed) | `natAdd`, `natSub`, `natMul`, `natEq`, `natLe` | Kit u64 arithmetic (`probe/CAPABILITY.md` section 4); S2 adds overflow evidence (`REFUSE_TRAP`) on `Nat` via notary-lang S2 port | S0, S2 |
+| Kit `Nat` | `natAdd`, `natSub`, `natMul`, `natDiv`, `natMod`, `natEq`, `natLe` | Kit u64 arithmetic. `natAdd` and `natMul` take `AddFits` or `MulFits` evidence (`REFUSE_TRAP`); `natDiv` and `natMod` take a `NonZero Nat` divisor (`REFUSE_PARTIAL`) (section 3.2) | S0, S2 |
 | B1 values | `Int` add, sub, mul, div/mod (`NonZero` or `Option`), cmp; `Bool` logic; `Bytes` length, total slice, concat, eq; UTF-8 encode and decode sum | Arbitrary-precision `Int` never overflows (E-3, Q-S1-5 (a)); UTF-8 decode gives a sum (E-5) | S4 |
 | B2 collections | `List` map, fold, filter, total lookup (`Option`), length, append; `Map` empty, insert, delete, lookup (`Option`), ordered fold; `Option` and `Result` monad ops | No partial head, tail or index (E-4) | S4 |
 | B3 text | length, total slice, split, join, trim, replace, find, prefix/suffix, lines, ASCII case, one interpolation form, `Int` to and from `Text` | Total operations; `Text -> Int` gives a decode sum (E-5) | S4 |
@@ -162,8 +243,7 @@ Exact function signatures are fixed in the slice of each group.
 Today the seeded compiler writes one Wasm MVP module (`docs/host/README.md`;
 `probe/CAPABILITY.md` sections 1 and 5). An entry is exported by name; each
 `Nat` or `Flag` parameter and result is an i64. Types and universes erase.
-S2 removes trap opcodes and proof trap flags on Wasm via the notary-lang S2
-port (Q-S1-8 (a)).
+S2 removed the trap opcodes and the proof trap flags on Wasm (section 3.2).
 
 In S6, Q-S1-9 (a) removes the Wasm writer and moves to two native run
 targets generated from one UB-free C99 lowering (E-2):
@@ -218,14 +298,17 @@ components:
   poseidon2-bn254 kat3 0bb61d24daca55ee...`, median 7.63 ms).
 
 `probe/CAPABILITY.md` sections 1 to 10 record the 89-step host probe
-baseline of `build/langc` (one file per program, u64 overflow traps,
-`EVAL_FUEL` 20000000, `EVAL_DEPTH` 2000, no `Path`, domain-only families,
-no axioms allowed by kit rule R2).
+baseline of the seed `build/langc` before S2 (one file per program, u64
+overflow traps, `EVAL_FUEL` 20000000, `EVAL_DEPTH` 2000, no `Path`,
+domain-only families, no axioms allowed by kit rule R2). Section 3 of this
+file gives the S2 changes to that baseline.
 
 ## 9. Open items
 
 O1 to O13 are the S1 questions Q-S1-1 to Q-S1-13 (`docs/PLAN.md` section 1;
-verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5).
+verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5). O15,
+O18 and O19 are the S2 questions Q-S2-2, Q-S2-1 and Q-S2-3 (verbatim labels
+in `errand-lang-work/USER-ASK.md` section 6).
 
 - O1. Codebase definitions (Q-S1-1). RULED 2026-12-06 (USER): (a) the
   database holds errand-lang definitions; TypeScript is not part of the
@@ -268,8 +351,9 @@ verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5).
   domain family). Open (slices S4, S5).
 - O15. Evaluator step limit (`EVAL_FUEL`, 20000000) and depth limit
   (`EVAL_DEPTH`, 2000) under PLAN R1. Probe-forced (`probe/CAPABILITY.md`
-  section 3). Open (slice S2; notary-lang Q-S2-3 reads them as host tool
-  limits).
+  section 3). RULED Q-S2-2 2026-12-06 (USER): "Host tool limit". They are
+  host tool limits of `langc eval`. PLAN R1 applies to the checked program
+  and its targets.
 - O16. SQLite foreign keys. Probe-forced (`probe/sqlite-probe.c` prints
   `foreign_keys 0`). Open (slice S3; S3 sets `PRAGMA foreign_keys = ON` on
   each open and verifies it, as notary-lang Q-S3-2).
@@ -280,10 +364,14 @@ verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5).
   `build/langc` with `sqlite3-cc.o` in S6), while standalone tools stay on
   `$(TCC)`. Recorded for S6.
 - O18. Strict-positivity and finitary-signature rule for user W-type
-  families with function fields `B -> F` (`docs/PLAN.md` Q-S2-1, from
-  Q-S1-3 (b)). Open (slice S2).
-- O19. Relation of `Eq` to `Path` after the S2 Cubical TT kernel port
-  (notary-lang Q-S2-4 replaces `Eq` with `Path`). Open (slice S2).
+  families with function fields `B -> F` (from Q-S1-3 (b)). RULED Q-S2-1
+  2026-12-06 (USER): "Strict W form". A field can be
+  `(b1 : B1) -> ... -> (bn : Bn) -> F params idx`. No block family occurs
+  in a `Bi` or in an index. Each other occurrence gives `REFUSE_CELL`. The
+  run-time lowering refuses a function field with `REFUSE_RUNTIME_CLOSURE`
+  until S6 (section 3.3).
+- O19. Relation of `Eq` to `Path` after the S2 Cubical TT kernel port.
+  RULED Q-S2-3 2026-12-06 (USER): "Path replaces Eq".
 - O20. Choice, pin and TinyCC build probe of the TLS library for the B11
   native HTTP/HTTPS client (`docs/PLAN.md` Q-S5-1, from Q-S1-13 (b)). Open
   (slice S5).
@@ -299,7 +387,7 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 |---|---|
 | S0 | Seed from lang-template `tcc-wasm`; DESIGN, PLAN, README and AGENTS drafts |
 | S1 | Q-S1-1 to Q-S1-13 rulings; corpus survey (`docs/CORPUS.md`); libtcc, SQLite and Poseidon2 probes; `SPEC.md` and `probe/CAPABILITY.md` filled |
-| S2 | Cubical TT kernel (with general W-types) and R1 checker port from notary-lang HEAD; E-1 to E-4 |
+| S2 | Cubical TT kernel and R1 checker port from notary-lang `1bcab14` with three later kernel fixes (Q-S2-4); strict W-types (Q-S2-1); E-1 to E-4 |
 | S3 | Codebase database port from notary-lang HEAD, Poseidon2 over BN254 Fr, `callers`, `type`, `find-by-signature` |
 | S4 | Base groups B1 to B5 and B10 (check and eval) |
 | S5 | `Script` cell monad, runner, B6 to B9 and B11 native HTTP/TLS client with E-5 to E-10 |
@@ -310,7 +398,21 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
 | S11 | Measure agent traffic, payments and adoption |
 
-Status 2026-12-06: S1 is complete. All 13 S1 questions (O1 to O13) are
+Status 2026-12-06 (S2): S2 is complete. The USER ruled Q-S2-1 to Q-S2-4
+(`docs/PLAN.md` section 1), so O15, O18 and O19 are RULED. The kernel is
+the Cubical TT kernel of notary-lang `1bcab14` with three later kernel
+fixes, `Path` replaces `Eq`, and a domain family can have strict W-type
+function fields. S2 removed the ten kit trap sites T-1 to T-10 (E-1) and
+gave `Nat` arithmetic the E-3 rules (`AddFits`, `MulFits`, `NonZero`). E-2
+stays in S6 with the C99 lowering. The `Int` rules of E-3 and the lookup
+rules of E-4 come with the base groups in S4. A run of 41 mutants verified
+the S2 checks: 40 mutants were killed and 1 is proved equivalent. The gate
+(`make check`) has 0 failures: 34 examples, 17 parse refusals, 173 check
+refusals, 110 evals, 34 IR lowerings, 10 IR refusals, 4 no-trap modules
+with 9 bad rows, 37 valid Wasm modules and 2114 differential cases with 0
+mismatches. The three S1 probes print `PROBE OK`.
+
+Status 2026-12-06 (S1): S1 is complete. All 13 S1 questions (O1 to O13) are
 ruled by the USER. `docs/CORPUS.md` measures 14,106 in-scope agent scripts
 (5,832 `.py` and 8,274 `.sh`) and confirms B1 to B10 with B11 promoted to
 IN per Q-S1-13 (b). `probe/CAPABILITY.md` records the 89-step host probe

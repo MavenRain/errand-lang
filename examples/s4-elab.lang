@@ -1,0 +1,5 @@
+-- S2 U2 (notary S4 fixes): bidirectional pair projection, either and option scrutinees.
+def partPair : Option Unit := first (pair none unit)
+def eitherInl : Unit := either (fun (x : Unit) => x) (fun (y : Option Unit) => unit) (inl unit)
+def optionNone : Unit := option unit (fun (x : Unit) => x) none
+def optionNoneId : Unit := option unit (fun x => x) none

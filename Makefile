@@ -1,4 +1,6 @@
-# Builds the tcc-wasm kit with TinyCC. See README.md.
+# Builds the errand-lang kernel on the tcc-wasm host with TinyCC. S2 ports
+# the kernel of notary-lang 1bcab14 (rampart-lang b935f1a, pontoon-lang a82331d).
+# See README.md.
 TCC ?= tcc
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
@@ -7,6 +9,8 @@ FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c 
 TARGET = src/wasm.c
 SRC = src/main.c $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
+PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
+NOTRAP_TOOL = test/notraptool.c
 HEADERS = $(wildcard src/*.h src/front/*.h)
 # The S1 probes. PIN gives the SQLite version and libtcc path.
 SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
@@ -17,7 +21,7 @@ TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
 .PHONY: build check check-clang clean probe-sqlite probe-libtcc probe-hash probes
 
-build: build/langc build/fronttool
+build: build/langc build/fronttool build/pathtool build/notraptool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -29,6 +33,14 @@ build/langc: $(SRC) $(HEADERS) build/domain.c
 build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/fronttool $(FRONT_TOOL)
+
+build/pathtool: $(PATH_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/pathtool $(PATH_TOOL)
+
+build/notraptool: $(NOTRAP_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/notraptool $(NOTRAP_TOOL)
 
 build/probe/sqlite3.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h
 	mkdir -p build/probe
@@ -63,14 +75,17 @@ probes: probe-sqlite probe-libtcc probe-hash
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
+	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
+	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
 	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) probe/libtcc-probe.c
 	$(CC) $(CLANG_FLAGS) probe/hash-probe.c
 
-check: build/langc build/fronttool build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
+	build/pathtool
 
 clean:
 	rm -rf build

@@ -1,0 +1,4 @@
+-- S2 U2 (notary S4 fix): transp along a non-constant Fin line stays stuck.
+def bad : (n : Nat) -> (p : Path Nat n n) -> (x : Fin n) ->
+  Path (Fin n) (transp (fun (i : I) => Fin (p @ i)) i0 x) x :=
+  fun (n : Nat) (p : Path Nat n n) (x : Fin n) => refl

@@ -107,6 +107,29 @@ The S1 rulings (USER 2026-12-06; the labels are verbatim in
   TinyCC compiles. Q-S5-1 pins the TLS library and probes its tcc build
   before S5 implements B11.
 
+The S2 rulings (USER 2026-12-06; the labels are verbatim in
+`errand-lang-work/USER-ASK.md` section 6):
+
+- Q-S2-1 (R4, from Q-S1-3 (b)). "Strict W form". A field of a family `F`
+  can be `(b1 : B1) -> ... -> (bn : Bn) -> F params idx`. No block family
+  occurs in a `Bi`, and a `Bi` can name the parameters and the earlier
+  fields. The induction hypothesis is
+  `(b1 : B1) -> ... -> P idx (f b1 .. bn)`. Each other occurrence gives
+  `REFUSE_CELL` with a hint: `F` in a domain, `F` under `List`, `Option` or
+  `Prod`, `F` at other parameters, a path over a function field. The Wasm
+  lowering gives `REFUSE_RUNTIME_CLOSURE` until S6. "Finitary" means finite
+  constructors and fields; the branching through `B` can be infinite.
+- Q-S2-2 (R1). "Host tool limit". `EVAL_FUEL` (20000000) and `EVAL_DEPTH`
+  (2000) are host tool limits of `langc eval`. R1 applies to the checked
+  program and its targets.
+- Q-S2-3 (R4). "Path replaces Eq". The kernel has `Path` and no `Eq`.
+- Q-S2-4 (Q-S1-8 (a)). "1bcab14 + 3 S4 fixes". S2 ports the whole
+  notary-lang `1bcab14` diff and the kernel parts of three later
+  notary-lang fixes (`transp` on an indexed type line that is not constant;
+  `first` and `second` on a `pair` with an expected type; `either` and
+  `option` on a scrutinee with no inferable type). The later base-signature
+  changes of notary-lang stay out. The 3 S1 probes stay.
+
 ## 2. The reading of R1 for a scripting language
 
 A script touches the world, and the world fails. R1 does not forbid that.
@@ -116,7 +139,7 @@ refuses a program that does not handle each arm (ruled in S1):
 
 | # | Runtime error class | Removal |
 |---|---|---|
-| E-1 | The ten trap sites of the kit (T-1 to T-10 of bylaw-lang and notary-lang `docs/PLAN.md` section 2) | The notary-lang S2 removal, ported (Q-S1-8 (a)) |
+| E-1 | The ten trap sites of the kit (T-1 to T-10 of bylaw-lang and notary-lang `docs/PLAN.md` section 2) | The notary-lang S2 removal, ported (Q-S1-8 (a)). Done in S2: the T-1 to T-10 table below |
 | E-2 | Undefined behavior in the emitted C (signed overflow, shifts out of range, aliasing) | Fixed-width unsigned types only; each shift count is a literal or masked; a UB scan of the emitted C is a gate row |
 | E-3 | Integer overflow, division by zero | `Int` has arbitrary precision (Q-S1-5 (a)). Division takes a `NonZero` divisor, or the program handles the `Option` result |
 | E-4 | Index out of range, key not found, head of an empty list | Each lookup is total and gives `Option`. There is no partial `head`, `tail` or index |
@@ -128,6 +151,31 @@ refuses a program that does not handle each arm (ruled in S1):
 | E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each script declares a handler for `SIGINT` and `SIGTERM` as a typed arm (Q-S1-7 (b)); the runner installs signal handlers and dispatches those signals to that arm (Q-S5-2). `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives the `Closed` arm |
 | E-11 | Database faults (busy, full, corrupt) | Each database call gives a sum (`Ok`, `Busy`, `Full`, `Corrupt`), as notary-lang E-3 |
 | E-12 | Missing environment variable, text that is not UTF-8 in arguments or the environment | `env` gives `Option`. Arguments and environment values are `Bytes`, with a decode sum to `Text` |
+
+S2 removed the ten kit trap sites of E-1 (Q-S2-4). Each old trap test now
+refuses or gives a typed result. The table gives the guard for each site
+and the mutants of the S2 mutation run that verify the guard. The run had
+41 mutants: 40 KILLED and 1 EQUIVALENT (U4-a2, with a proof). The mutant
+IDs are those of `errand-lang-work/s2/u4-results.md`.
+
+| Site | Trap in the seed | Removal in S2 | Guard | Mutants |
+|---|---|---|---|---|
+| T-1 | `natAdd`, `natMul` u64 overflow | `AddFits` and `MulFits` evidence; a `NonZero` divisor for `natDiv` and `natMod` | Checker: `REFUSE_TRAP` with a hint (`rule_fits`), `REFUSE_PARTIAL`. Evaluator: `fits_of`, `nat_fits`. Lowering: `add_fits_of`, `mul_fits_of` | M1, M2, M3, M9 (checker); M4, M5, U4-a, U4-b, U4-c (evaluator); M6, U4-c2, U4-d, U4-d2 (lowering); U4-a2 EQUIVALENT |
+| T-2 | Lazy trap flags in values | The IR has no flag words. `test/ir/lazy.lang` gives `REFUSE_LOWER` (no static heap bound) | Lowering; gate rows `ir refusals` | No dedicated mutant; the gate rows are the check |
+| T-3 | `IR_STMT_TRAP` to `unreachable` | The IR has no `IR_STMT_TRAP` | `test/notraptool.c` opcode scan; `notrap bad unreachable` row | M8a |
+| T-4 | Failed `memory.grow` to `unreachable` | Fixed memory, no `memory.grow` | `test/notraptool.c`; `notrap bad memory-grow` row | M8b |
+| T-5 | `Flag` argument above 1 | Total decode; the typed result `Refused` | `flag_check` in `src/wasm.c`; gate row `pick 2 4 9` gives `Refused` | M7 |
+| T-6 | `br_table` tag out of range | The same total decode | `src/wasm.c`; differential grid | No dedicated mutant; the differential grid (2114 cases, 0 mismatches) is the check |
+| T-7 | Filler `unreachable` | Typed blocks | `test/notraptool.c`; `notrap bad unreachable` row | M8a |
+| T-8 | `i64.div_u` in the `natMul` test | The writer makes each divisor nonzero (`b \| (b == 0)`) | `divisor` in `src/wasm.c`; `test/notraptool.c` (`notrap bad div-no-guard` and `rem-no-guard` rows) | No dedicated mutant; the U4-a2 proof and its two-build probe (14 of 14 Wasm cases equal) use this guard |
+| T-9 | Engine stack depth | Static call depth bound 2 | `test/notraptool.c` refuses each other `call` | M10 |
+| T-10 | `langc eval` prints `trap` | No `trap` result: a check refusal or a typed result | `test/eval/expect.txt`, `test/run-wasm.mjs` | No dedicated mutant; the `evals` gate rows are the check |
+
+The other mutants of the run verify the structural recursion refusal
+`REFUSE_REC` (M11), the three ported kernel fixes of Q-S2-4 (S4-1, S4-2a,
+S4-2b, S4-3, S4-4a, S4-4b) and the strict W-type rule of Q-S2-1 (W-1,
+W-2a, W-2b, W-3a, W-3b, W-3c, W-4a, W-4b, W-5, W-6a, W-6b, W-6c, W-7,
+W-7a, W-7b, W-7c).
 
 ## 3. The reading of R4: scripts are a cell monad, servers are its dual
 
@@ -285,6 +333,12 @@ R2 is met only when agents use the language. The plan (S9):
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
+Status 2026-12-06: S0, S1 and S2 are complete. S2 gate: `make check` exit
+0 with 0 failures (34 examples, 173 check refusals, 110 evals, 34 IR
+lowerings, 10 IR refusals, 37 valid Wasm modules, 2114 differential cases
+with 0 mismatches, the 3 S1 probes `PROBE OK`), and 41 mutants (40 KILLED,
+1 EQUIVALENT). The next slice is S3.
+
 ## 10. Open questions for S1
 
 All 13 S1 questions are RULED (2026-12-06, USER; details in section 1 and
@@ -317,10 +371,17 @@ verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5):
 - Q-S1-13 (B11). RULED (b): a native HTTP client (a TLS library built by
   tcc).
 
+All 4 S2 questions are RULED (2026-12-06, USER; details in section 1 and
+verbatim labels in `errand-lang-work/USER-ASK.md` section 6):
+
+- Q-S2-1 (R4, Q-S1-3 (b)). RULED: "Strict W form" for user W-type families
+  with function fields.
+- Q-S2-2 (R1). RULED: "Host tool limit" for `EVAL_FUEL` and `EVAL_DEPTH`.
+- Q-S2-3 (R4). RULED: "Path replaces Eq".
+- Q-S2-4 (Q-S1-8 (a)). RULED: "1bcab14 + 3 S4 fixes" for the port source.
+
 Open questions for later slices:
 
-- Q-S2-1 (R4, Q-S1-3 (b)). Strict-positivity and finitary-signature rule
-  for user W-type families with function fields `B -> F`.
 - Q-S5-1 (B11, Q-S1-13 (b)). Choice and pin of the TLS library that TinyCC
   compiles for the native HTTP/HTTPS client (for example BearSSL or
   mbedTLS) and its tcc build probe.

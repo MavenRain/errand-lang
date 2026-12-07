@@ -1,0 +1,2 @@
+-- REFUSE_CELL: N-6, a recursive function field is forbidden in a state family (Q-S2-1).
+state State := makeState (held : Nat) (next : Nat -> State)

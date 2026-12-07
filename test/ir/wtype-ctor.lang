@@ -1,0 +1,6 @@
+-- The check accepts this program, and WTree is never folded or projected.
+-- Only lower_ctor can refuse the wLeaf block with REFUSE_RUNTIME_CLOSURE (Q-S2-1, D-6).
+def noTree : Option WTree := none
+def bad : Flag -> Nat := fun (f : Flag) =>
+  option 0 (fun (t : WTree) => 1)
+    (flagIf f (some wLeaf) noTree)

@@ -1,0 +1,2 @@
+-- S2 U2 (notary S4 fix): flagIf in first stays kit-only in guest mode and works under --kit.
+def g : Option Unit := first (flagIf flagYes (pair none unit) (pair (some unit) unit))

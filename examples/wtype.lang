@@ -1,0 +1,89 @@
+-- General W-types in guest mode (Q-S2-1): branching tree WTree and
+-- parameterized cell monad MiniScript with fold, dependent elim, transp
+-- along ua, and hcomp.
+
+def wSizeAdd : Size -> Size -> Size :=
+  fun (n : Size) (m : Size) => fold m (fun (r : Size) => szS r) n
+
+-- WTree fold size: count leaves as Size.
+def wtreeSize : WTree -> Size :=
+  fun (t : WTree) =>
+    fold (szS sz0)
+      (fun (k : Sum Unit Unit -> Size) => wSizeAdd (k (inl unit)) (k (inr unit))) t
+
+def wtreeSample : WTree :=
+  wNode (fun (c : Sum Unit Unit) =>
+    either (fun (u : Unit) => wLeaf)
+      (fun (u : Unit) => wNode (fun (d : Sum Unit Unit) => wLeaf)) c)
+
+def wtreeCount : Size := wtreeSize wtreeSample
+def wtreeCountLaw : Path Size wtreeCount (szS (szS (szS sz0))) := refl
+
+-- Dependent elim on WTree: prove that rebuilding with fold is the identity.
+def wtreeId : WTree -> WTree :=
+  fun (t : WTree) => fold wLeaf (fun (k : Sum Unit Unit -> WTree) => wNode k) t
+
+def wtreeIdLaw : (t : WTree) -> Path WTree (wtreeId t) t :=
+  fun (t : WTree) =>
+    elim (fun (w : WTree) => Path WTree (wtreeId w) w) refl
+      (fun (f : Sum Unit Unit -> WTree) (ih : (c : Sum Unit Unit) -> Path WTree (wtreeId (f c)) (f c)) =>
+        fun (i : I) => wNode (fun (c : Sum Unit Unit) => ih c @ i)) t
+
+-- Parameterized cell monad MiniScript A with continuation Resp -> MiniScript A.
+def msRun : (A : Type 0) -> Sum Unit Unit -> MiniScript A -> A :=
+  fun (A : Type 0) (r : Sum Unit Unit) (s : MiniScript A) =>
+    fold (fun (a : A) => a) (fun (k : Sum Unit Unit -> A) => k r) s
+
+def msSample : MiniScript Size :=
+  msAsk Size (fun (c : Sum Unit Unit) =>
+    either (fun (u : Unit) => msPure Size (szS sz0))
+      (fun (u : Unit) => msAsk Size (fun (d : Sum Unit Unit) => msPure Size (szS (szS sz0)))) c)
+
+def msRunLeft : Size := msRun Size (inl unit) msSample
+def msRunRight : Size := msRun Size (inr unit) msSample
+
+def msBind : (A : Type 0) -> (B : Type 0) -> MiniScript A -> (A -> MiniScript B) -> MiniScript B :=
+  fun (A : Type 0) (B : Type 0) (s : MiniScript A) (k : A -> MiniScript B) =>
+    fold k (fun (f : Sum Unit Unit -> MiniScript B) => msAsk B f) s
+
+-- Dependent elim on MiniScript A: right-unit monad law.
+def msRightUnit : (A : Type 0) -> (s : MiniScript A) -> Path (MiniScript A) (msBind A A s (msPure A)) s :=
+  fun (A : Type 0) (s : MiniScript A) =>
+    elim (fun (x : MiniScript A) => Path (MiniScript A) (msBind A A x (msPure A)) x)
+      (fun (a : A) => refl)
+      (fun (f : Sum Unit Unit -> MiniScript A) (ih : (c : Sum Unit Unit) -> Path (MiniScript A) (msBind A A (f c) (msPure A)) (f c)) =>
+        fun (i : I) => msAsk A (fun (c : Sum Unit Unit) => ih c @ i)) s
+
+-- Transport on MiniScript along a nontrivial equivalence path (ua).
+def swapChoice : Sum Unit Unit -> Sum Unit Unit :=
+  fun (c : Sum Unit Unit) =>
+    either (fun (u : Unit) => inr unit) (fun (u : Unit) => inl unit) c
+
+def swapInv : (c : Sum Unit Unit) -> Path (Sum Unit Unit) (swapChoice (swapChoice c)) c :=
+  fun (c : Sum Unit Unit) =>
+    elim (fun (x : Sum Unit Unit) => Path (Sum Unit Unit) (swapChoice (swapChoice x)) x)
+      (fun (u : Unit) => elim (fun (v : Unit) => Path (Sum Unit Unit) (inl unit) (inl v)) refl u)
+      (fun (u : Unit) => elim (fun (v : Unit) => Path (Sum Unit Unit) (inr unit) (inr v)) refl u) c
+
+def swapPath : Path (Type 0) (Sum Unit Unit) (Sum Unit Unit) :=
+  ua (Sum Unit Unit) (Sum Unit Unit)
+    (isoToEquiv (Sum Unit Unit) (Sum Unit Unit) swapChoice swapChoice swapInv swapInv)
+
+def msChoiceSample : MiniScript (Sum Unit Unit) :=
+  msAsk (Sum Unit Unit) (fun (c : Sum Unit Unit) => msPure (Sum Unit Unit) c)
+
+def msTranspVal : MiniScript (Sum Unit Unit) :=
+  transp (fun (i : I) => MiniScript (swapPath @ i)) i0 msChoiceSample
+
+def msTranspLeft : Sum Unit Unit := msRun (Sum Unit Unit) (inl unit) msTranspVal
+def msTranspLaw : Path (Sum Unit Unit) msTranspLeft (inr unit) := refl
+
+-- hcomp on MiniScript A (direct face and path composition via trans).
+def msHcompVal : MiniScript Size :=
+  hcomp (MiniScript Size) i1 (fun (i : I) => [ i1 -> msSample ]) msSample
+
+def msHcompRun : Size := msRun Size (inl unit) msHcompVal
+def msHcompLaw : Path Size msHcompRun (szS sz0) := refl
+
+def msTransLaw : Path (MiniScript Size) (msBind Size Size msSample (msPure Size)) msSample :=
+  trans (MiniScript Size) (msBind Size Size msSample (msPure Size)) msSample msSample (msRightUnit Size msSample) refl

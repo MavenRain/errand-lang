@@ -1,0 +1,7 @@
+-- The check accepts this program, but a fold over a W-type family with a
+-- function field must exist at run time (Q-S2-1, D-6). `langc ir` and
+-- `langc build` must refuse it with REFUSE_RUNTIME_CLOSURE even when the
+-- run-time value only constructs leaves.
+def bad : Flag -> Nat := fun (f : Flag) =>
+  fold 1 (fun (k : Sum Unit Unit -> Nat) => k (inl unit))
+    (flagIf f wLeaf wLeaf)

@@ -1,0 +1,6 @@
+-- The check accepts this program, and no WRec constructor or fold exists at
+-- run time. Only OP_PROJ can refuse wRecTag with REFUSE_RUNTIME_CLOSURE (Q-S2-1, D-6).
+def noRec : Option WRec := none
+def bad : Flag -> Nat := fun (f : Flag) =>
+  option 0 (fun (r : WRec) => wRecTag r)
+    (flagIf f noRec noRec)

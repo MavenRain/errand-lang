@@ -1,0 +1,6 @@
+-- The check accepts this program, and no WTree constructor exists at run
+-- time. Only family_fold can refuse it with REFUSE_RUNTIME_CLOSURE (Q-S2-1, D-6).
+def noTree : Option WTree := none
+def bad : Flag -> Nat := fun (f : Flag) =>
+  option 0 (fun (t : WTree) => fold 1 (fun (k : Sum Unit Unit -> Nat) => 2) t)
+    (flagIf f noTree noTree)

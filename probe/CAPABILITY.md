@@ -7,6 +7,14 @@ sources and `vendor/sqlite/` were not committed. Driver: `build/langc`
 machine (load average 23.28 at the start, 21.05 at the end), so each wall
 time is an upper bound.
 
+Status 2026-12-06 (S2 complete): this file records the S1 probe of the
+seed host before slice S2. Its tables and measurements are the S1 baseline
+and stay as measured. S2 changed the host (`SPEC.md` section 3): the kernel
+is the Cubical TT port and `Path` replaces `Eq`; `natAdd` and `natMul` take
+no-trap evidence, and no accepted program gives `trap`; `EVAL_FUEL` and
+`EVAL_DEPTH` are host tool limits of `langc eval` (RULED Q-S2-2). The three
+S1 capability probes of section 11 print `PROBE OK` in the S2 gate.
+
 To run the host probe again: `zsh -f /Users/oobi/Documents/errand-lang-work/s1/probe/probe.sh`
 (outside the repo; the log is `probe.log` next to it, cited below as `Ln`).
 The script is the notary-lang S1 probe with the paths changed, because the
