@@ -26,7 +26,8 @@ rules it.
   by the hash of its target and each inferred type resolved and stored.
   Names are metadata: a namespace maps names to hashes. The definition at a
   hash never changes. A rename repoints one name in constant time. The
-  ask says "TypeScript definitions"; Q-S1-1 reads that word.
+  definitions are errand-lang definitions; TypeScript is not part of the
+  toolchain (Q-S1-1 (a)).
 - R7 (text is input). The implementer writes text, as in Unison scratch
   files. The compiler parses and checks the text once. When the text
   passes, its definitions go into the database. (DESIGN.md, section 1.)
@@ -43,56 +44,109 @@ rules it.
   Sections 7 and 8 place each one.
 - T1. The name is errand-lang (my choice; the USER can rename it before the
   repo goes public).
-
-Readings for S1 (not ruled):
-
 - T2 (database engine). The SQLite amalgamation, built by TinyCC, as in
-  notary-lang T4. Turso reads the SQLite file format. The Turso engine is
-  Rust, so the TinyCC host cannot build it.
+  notary-lang T4 (Q-S1-8 (a)). Turso reads the SQLite file format. The
+  Turso engine is Rust, so the TinyCC host cannot build it.
 - T3 (run targets). Native through libtcc in memory (`langc run`) and one
   executable file through tcc (`langc build`). The kit evaluator is the
-  reference for the differential grid (Q-S1-9). `~/.local/lib/libtcc.a` is
-  present at the pin (2026-12-06); the S1 probe proves that it links.
+  reference for the differential grid, and S6 removes the kit Wasm writer
+  (Q-S1-9 (a)).
+
+The S1 rulings (USER 2026-12-06; the labels are verbatim in
+`errand-lang-work/USER-ASK.md` sections 4 and 5):
+
+- Q-S1-1. (a): the database holds errand-lang definitions. TypeScript is
+  not part of the toolchain.
+- Q-S1-2. "(Recommended) (a) Keep the section 9 slice order (S1 through S11
+  as listed)". (a): the slices run in the order of section 9.
+- Q-S1-3. "(b) Admit function fields into the family for user families too
+  (general W-types)". (b): cell families admit strictly positive function
+  fields for both `Script` and user families (general W-types). Q-S2-1
+  fixes the strict-positivity check in S2.
+- Q-S1-4. "(c) Poseidon2 over BN254, as notary-lang". (c): the definition
+  hash is Poseidon2 over the BN254 scalar field Fr, the same instance as
+  notary-lang (width 3, R_F 8, R_P 56, S-box x^5, Grain LFSR constants,
+  rate-2 sponge with version element 1, byte count and 31-byte big-endian
+  chunks).
+- Q-S1-5. "(Recommended) (a) Arbitrary precision". (a): `Int` has
+  arbitrary precision, so integer arithmetic does not overflow.
+- Q-S1-6. "(Recommended) (a) A cap in each call that the world sizes, a
+  static peak bound for each entry, and a reservation before the first
+  effect". (a): each world-sized call takes a byte cap, the checker
+  computes a static peak bound for each entry, and the runner reserves it
+  before the first effect.
+- Q-S1-7. "(b) Each script declares a handler for SIGINT and SIGTERM as a
+  typed arm". (b): `SIGINT` and `SIGTERM` are inside the script contract as
+  typed handler arms. Q-S5-2 fixes the arm signature and bounded cleanup
+  budget in S5.
+- Q-S1-8. "(Recommended) (a) The notary-lang S2 kernel and checker and the
+  S3 database at notary-lang HEAD". (a): S2 ports the notary-lang Cubical
+  TT kernel and R1 checker, and S3 ports the notary-lang codebase database,
+  from notary-lang HEAD.
+- Q-S1-9. "(Recommended) (a) libtcc in memory and a tcc executable, the
+  evaluator as oracle, the Wasm writer removed in S6". (a): the run targets
+  are libtcc in memory (`langc run`) and a native executable (`langc build`),
+  the evaluator is the differential oracle, and S6 removes the kit Wasm
+  writer.
+- Q-S1-10. "(Recommended) (a) Scripts that agents wrote: the *-work
+  directories, runners, hooks, skills, ~/.codex, ~/.gemini; vendored and
+  cloned third-party code out". (a): the S1 corpus survey counts only
+  agent-authored Python and Bash scripts under those roots, with vendored
+  and cloned third-party code removed (`docs/CORPUS.md`).
+- Q-S1-11. (b), go-ahead given: Claude installs the adoption pieces in S9
+  (the skill, the claude, codex and antigravity rules, and the suggestion
+  hook) with no USER step, after `langc run` works (S6) and the top corpus
+  scripts are ported.
+- Q-S1-12. "(Recommended) (a) The account-wide MavenRain/.github/FUNDING.yml
+  and placeholder values until the USER gives them; the registry listing
+  waits on a USER go-ahead". (a): S10 uses the account-wide `FUNDING.yml`
+  and placeholder payment values until the USER supplies them; the public
+  MCP registry listing waits on a USER go-ahead.
+- Q-S1-13. "(b) A native HTTP client (a TLS library built by tcc)". (b):
+  group B11 admits a native HTTP/HTTPS client backed by a TLS library that
+  TinyCC compiles. Q-S5-1 pins the TLS library and probes its tcc build
+  before S5 implements B11.
 
 ## 2. The reading of R1 for a scripting language
 
 A script touches the world, and the world fails. R1 does not forbid that.
 R1 forbids a program that the compiler accepts and that then stops with an
 error. So each failure of the world is a typed value, and the checker
-refuses a program that does not handle each arm. Reading, ruled in S1:
+refuses a program that does not handle each arm (ruled in S1):
 
 | # | Runtime error class | Removal |
 |---|---|---|
-| E-1 | The ten trap sites of the kit (T-1 to T-10 of bylaw-lang and notary-lang `docs/PLAN.md` section 2) | The notary-lang S2 removal, ported (Q-S1-8) |
+| E-1 | The ten trap sites of the kit (T-1 to T-10 of bylaw-lang and notary-lang `docs/PLAN.md` section 2) | The notary-lang S2 removal, ported (Q-S1-8 (a)) |
 | E-2 | Undefined behavior in the emitted C (signed overflow, shifts out of range, aliasing) | Fixed-width unsigned types only; each shift count is a literal or masked; a UB scan of the emitted C is a gate row |
-| E-3 | Integer overflow, division by zero | `Int` has arbitrary precision (Q-S1-5). Division takes a `NonZero` divisor, or the program handles the `Option` result |
+| E-3 | Integer overflow, division by zero | `Int` has arbitrary precision (Q-S1-5 (a)). Division takes a `NonZero` divisor, or the program handles the `Option` result |
 | E-4 | Index out of range, key not found, head of an empty list | Each lookup is total and gives `Option`. There is no partial `head`, `tail` or index |
 | E-5 | Decode failure (UTF-8, JSON, number text, a regex built at run time) | Each decode gives a sum. A regex literal compiles at check time. A regex from run-time text gives a sum |
 | E-6 | File system faults (missing, permission, not a directory, disk full, a race with another process) | Each file command gives a sum with one arm for each fault. The checker refuses a match that does not handle each arm |
 | E-7 | Process faults (spawn failure, nonzero exit, signal, time-out, output too large) | `run` takes an argument vector (no shell text, so no quoting errors and no injection), a time-out and output caps. It gives a sum: `Exited`, `Signaled`, `SpawnFailed`, `TimedOut`, `Over` |
 | E-8 | Divergence | Recursion is structural only. Each loop is a fold over finite data or over a `Nat` fuel. A poll loop has a fuel and a deadline. The regex engine is linear in time (a Pike VM, no backtracking), so each match ends. A server is a cocell (section 3): each step ends |
-| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read, process output, stdin, a request body) has a byte cap in the call and an `Over` arm. The checker computes a peak bound for each entry, and the runner reserves it before the first effect (Q-S1-6). Folds compile to loops, so the stack depth is static |
-| E-10 | Faults from outside the process (kill, power loss, a full machine) | Out of R1: the accepted program does not cause them (Q-S1-7). The runner masks `SIGPIPE`, so a write to a closed pipe gives the `Closed` arm |
+| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read, process output, stdin, a request body) has a byte cap in the call and an `Over` arm. The checker computes a peak bound for each entry, and the runner reserves it before the first effect (Q-S1-6 (a)). Folds compile to loops, so the stack depth is static |
+| E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each script declares a handler for `SIGINT` and `SIGTERM` as a typed arm (Q-S1-7 (b)); the runner installs signal handlers and dispatches those signals to that arm (Q-S5-2). `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives the `Closed` arm |
 | E-11 | Database faults (busy, full, corrupt) | Each database call gives a sum (`Ok`, `Busy`, `Full`, `Corrupt`), as notary-lang E-3 |
 | E-12 | Missing environment variable, text that is not UTF-8 in arguments or the environment | `env` gives `Option`. Arguments and environment values are `Bytes`, with a decode sum to `Text` |
 
 ## 3. The reading of R4: scripts are a cell monad, servers are its dual
 
-Data. The cell reading of restrict-lang and notary-lang carries over (row
-CM: a `family` with a type parameter, the parameter is the one field of one
-generator, and each other field is closed base data, the family at its own
-parameters, or a path in it; else `REFUSE_CELL`). Finitary signatures only,
-as notary-lang Q-S1-3. `List`, `Option`, `Result`, `Map` and `Json` are
-cells.
+Data. The cell reading of restrict-lang and notary-lang carries over,
+extended by Q-S1-3 (b) to general W-types: a `family` with a type parameter
+may contain closed base data, the family at its own parameters, a path in
+it, or a strictly positive function field `B -> F` whose domain `B` does
+not refer to `F` (Q-S2-1 fixes the exact check; else `REFUSE_CELL`).
+Finitary signatures only, as notary-lang Q-S1-3. `List`, `Option`, `Result`,
+`Map` and `Json` are cells.
 
 Effects. A script of type `Script A` is the free monad over the command
 signature (section 5): a cell monad. Each command has a finite argument
 record and a response type. The continuation field of a command node has
-the type `Resp c -> Script A`. Row CM does not admit a function field into
-the family, so Q-S1-3 rules it. The runner reads the tree: it does the
-command, gets the typed response and gives it to the continuation. The tree
-is inductive and each continuation is total, so each script ends after a
-finite number of commands.
+the type `Resp c -> Script A`, admitted under the general W-type rule of
+Q-S1-3 (b). The runner reads the tree: it does the command, gets the typed
+response and gives it to the continuation. The tree is inductive and each
+continuation is total, so each script ends after a finite number of
+commands.
 
 Duals. A server is a cocell: the final coalgebra of
 `Req -> Script (Resp, Server)`, a Mealy machine whose step is a finite
@@ -106,9 +160,9 @@ example `fmt` is a fixed point, or a parser inverts a printer) are paths.
 
 ## 4. The codebase database
 
-Reading, ruled in S1. errand-lang ports the notary-lang S3 database
-(`src/db/`, schema, `add`, `export`, `rename`, `query`, `txlog`, the busy
-fault, the 8 mutants) at notary-lang HEAD (Q-S1-8). The file is one SQLite
+Ruled in S1 (Q-S1-8 (a), Q-S1-4 (c)). errand-lang ports the notary-lang S3
+database (`src/db/`, schema, `add`, `export`, `rename`, `query`, `txlog`,
+the busy fault, the 8 mutants) at notary-lang HEAD. The file is one SQLite
 database (`errand.db`).
 
 | Table | Rows |
@@ -117,13 +171,17 @@ database (`errand.db`).
 | `refs` | `from_hash`, `to_hash`: one row for each reference |
 | `names` | `namespace`, `name`, `hash`: the only mutable table except `checks` |
 | `checks` | `hash`, `kind` (typed, test, contract, law), the verdict and the cost |
-| `txlog` | one row for each commit: the verb, the repointed names, the new hashes, the counts |
+| `txlog` | one row for each commit: the verb, the names, the repointed names, the new hashes, the counts |
 
 Changes from notary-lang:
 
-- The hash function is Q-S1-4. The hash input is the canonical binary Core
-  tree (node tags, de Bruijn indices, the 32-byte hash of each reference,
-  no names, no comments), then the 32-byte type hash.
+- The hash function is Poseidon2 over the BN254 scalar field Fr (Q-S1-4
+  (c)), the same instance as notary-lang (width 3, R_F 8, R_P 56, S-box
+  x^5, Grain LFSR round constants, rate-2 sponge with version element 1,
+  byte count and 31-byte big-endian chunks). The hash input is the
+  canonical binary Core tree (node tags, de Bruijn indices, the 32-byte
+  hash of each reference, no names, no comments), then the 32-byte type
+  hash.
 - R8 names `callers`, `type` and `find-by-signature`, so S3 adds them
   (notary-lang put them in its S10). `find-by-signature` uses an index on
   the hash of the normalized type.
@@ -133,34 +191,41 @@ Changes from notary-lang:
 
 ## 5. The base signature
 
-R5 says "the minimum". S1 measures it. The corpus is each Python and Bash
-script that an agent wrote on this computer (Q-S1-10). A first count with
-`fd` (2026-12-06, under `~/Documents` and `~/.claude`, before vendored code
-is removed) finds 91,894 `.py` files and 42,773 `.sh` files. S1 removes
-vendored code, then counts each module, call, command, pipe and redirect,
-and writes `docs/CORPUS.md`. An operation goes into the base only when the
-corpus uses it and no composition of other base operations replaces it.
-Each row of the base cites its corpus count.
+R5 says "the minimum". S1 measured it (`docs/CORPUS.md`, Q-S1-10 (a)).
+Across the four roots (`~/Documents`, `~/.claude`, `~/.codex`, `~/.gemini`),
+an unrestricted `fd -H -I` finds 117,369 `.py` files and 44,066 `.sh` files
+(161,435 total; the 2026-12-06 two-root baseline on `~/Documents` and
+`~/.claude` was 91,894 `.py` and 42,773 `.sh`). Removing 147,329 excluded
+files (vendored code, build/cache directories, 200 cloned third-party
+repos, 65 duplicate worktrees, archives and tool internals) leaves 14,106
+in-scope agent scripts: 5,832 `.py` files (5,830 parsed cleanly by Python 3
+`ast.parse`) and 8,274 `.sh` files.
 
-Draft groups (S1 confirms or removes each one):
+An operation goes into the base only when the corpus uses it and no
+composition of other base operations replaces it. Zero third-party PyPI
+packages appear in the top 30 Python modules (100% stdlib). `signal` (279
+files) and `resource` (258 files) validate Q-S1-7 (b) and Q-S1-6 (a); no
+other non-base module warrants adding a B-group under R5.
 
-| Group | Draft contents |
-|---|---|
-| B1 values | `Bool`, `Int` (Q-S1-5), `Nat`, `Bytes`, `Text` (valid UTF-8 by construction), `Unit`, records, sums |
-| B2 collections | `List`, `Map` (ordered by key), `Option`, `Result` (all cells) |
-| B3 text | length, total slice, split, join, trim, replace, find, prefix and suffix tests, lines, ASCII case, one interpolation form, `Int` to and from text |
-| B4 regex | literal regex, linear-time match, find all, captures, replace |
-| B5 JSON | parse (a sum), canonical print, typed field access (`Option`) |
-| B6 paths and files | pure path join, parent, name and extension; read (with a cap), write, append, atomic replace, list, glob, stat, make directories, remove, copy, move, temporary directory |
-| B7 processes | `run` with argument vector, directory, environment, stdin, time-out and caps; a pipe of two commands is one command |
-| B8 environment | arguments, `env`, current directory, exit code, stdout, stderr, stdin lines (a cocell) |
-| B9 time | UTC now, monotonic clock, bounded sleep, ISO 8601 text |
-| B10 hashing and encoding | SHA-256, hex, base64 |
-| B11 network | None in the first base: `curl` and `gh` run through B7 (Q-S1-13). The HTTP server of the x402 endpoint is S10 |
+Confirmed groups (`docs/CORPUS.md` section 4):
+
+| Group | Status | Contents | Corpus counts |
+|---|---|---|---|
+| B1 values | IN | `Bool`, `Int` (arbitrary precision, Q-S1-5 (a)), `Nat`, `Bytes`, `Text` (valid UTF-8 by construction), `Unit`, records, sums | Py: int 5,665/5,830 files, str 5,826, bool 3,621, bytes 970, UTF-8 1,657; Sh: integer test ops 13,945 |
+| B2 collections | IN | `List`, `Map` (ordered by key), `Option`, `Result` (all cells) | Py: list 5,230 files, dict 3,277, set 836, None/Option 2,215, try/except 1,272 |
+| B3 text | IN | length, total slice, split, join, trim, replace, find, prefix and suffix tests, lines, ASCII case, one interpolation form, `Int` to and from text | Py: text ops in 5,262 files (76,928 calls), f-strings 2,057 (18,629), slice 4,218; Sh: text pipelines 70,372 |
+| B4 regex | IN | literal regex, linear-time match, find all, captures, replace | Py: `re` in 1,674 files (9,632 calls); Sh: `rg` 23,058 (4,907 files), `sed`/`sd` 1,997 |
+| B5 JSON | IN | parse (a sum), canonical print, typed field access (`Option`) | Py: `json` in 1,687 files (4,419 calls); Sh: `jq` 77 (25 files) |
+| B6 paths and files | IN | pure path join, parent, name and extension; read (with a cap), write, append, atomic replace, list, glob, stat, make directories, remove, copy, move, temporary directory | Py: `pathlib` 2,431, `os` 2,363, `shutil` 1,364, `tempfile` 645, 50,621 FS calls in 5,318 files; Sh: 19,683 FS cmds, 5,363 file tests |
+| B7 processes | IN | `run` with argument vector, directory, environment, stdin, time-out and caps; a pipe of two commands is one command | Py: `subprocess` in 2,497 files (4,350 calls); Sh: 197,336 external cmds, 48,469 pipes, 73,990 `$(...)` |
+| B8 environment | IN | arguments, `env`, current directory, exit code, stdout, stderr, stdin lines (a cocell), `SIGINT`/`SIGTERM` handler arm (Q-S1-7 (b)) | Py: `sys` 4,599 files, `os.environ` 696, `argparse` 557, `signal` 279; Sh: 101,003 redirects, 101,662 echo/printf/print, 7,394 exit |
+| B9 time | IN | UTC now, monotonic clock, bounded sleep, ISO 8601 text | Py: `time` 732 files, `datetime` 149 (2,722 calls); Sh: `date` 1,828, `sleep` 238 |
+| B10 hashing and encoding | IN | SHA-256 (script hashing, distinct from Poseidon2 DB def hashes per Q-S1-4 (c)), hex, base64 | Py: `hashlib` 1,840 files (`sha256` 2,353), `base64` 24; Sh: `shasum` 5,643 (1,571 files) |
+| B11 network | CHANGED (IN) | Native HTTP/HTTPS client via a TLS library built by TinyCC (Q-S1-13 (b); library pin open in Q-S5-1). The HTTP server of the x402 endpoint is S10 | Py: `urllib` 15, `http` 3, `socket` 6 (38 calls in 22 files); Sh: `curl` 40 (19 files), `gh` 11 (5 files) |
 
 ## 6. Run targets and the runner
 
-Reading (Q-S1-9):
+Ruled (Q-S1-9 (a)):
 
 - `langc run FILE|NAME [ARGS]` checks the text (or loads the definition by
   name or hash), lowers Core to C, compiles the C in memory with libtcc,
@@ -169,8 +234,7 @@ Reading (Q-S1-9):
 - `langc build NAME -o FILE` writes one executable file through tcc.
 - The kit evaluator (`src/front/eval.c`) is the oracle. The gate runs each
   grid case on the evaluator and on the native code: 0 mismatches.
-- The kit Wasm writer stays until S6. S6 removes it or keeps it as a third
-  grid column (Q-S1-9).
+- The kit Wasm writer stays until S6, and S6 removes it (Q-S1-9 (a)).
 
 ## 7. The agent surface
 
@@ -194,12 +258,13 @@ R2 is met only when agents use the language. The plan (S9):
 
 1. Port the most used scripts of the corpus (S1 ranks them) and keep the
    old ones until the port passes a differential run on the same inputs.
-2. `AGENTS.md` and `SKILL.md` in the repo. A skill for `~/.claude/skills`,
-   a rule for codex (`~/.codex`) and a rule for antigravity (`~/.gemini`).
-   These change global agent behavior, so the USER installs them or gives
-   the go-ahead (Q-S1-11).
-3. An optional hook that suggests errand-lang when an agent writes a new
-   `.py` or `.sh` file (Q-S1-11).
+2. `AGENTS.md` and `SKILL.md` in the repo. Claude installs a skill for
+   `~/.claude/skills`, a rule for codex (`~/.codex`) and a rule for
+   antigravity (`~/.gemini`) in S9 with no USER step (Q-S1-11 (b),
+   go-ahead given 2026-12-06).
+3. Claude installs an optional hook in S9 with no USER step that suggests
+   errand-lang when an agent writes a new `.py` or `.sh` file (Q-S1-11
+   (b), go-ahead given 2026-12-06).
 4. Measure: new `.py` and `.sh` files against new errand-lang definitions
    (`txlog`) for each week.
 
@@ -208,11 +273,11 @@ R2 is met only when agents use the language. The plan (S9):
 | Slice | Deliverable | Gate row |
 |---|---|---|
 | S0 | Seed from lang-template `tcc-wasm`; DESIGN, PLAN, README and AGENTS drafts | `make check` exit 0 |
-| S1 | Q-S1 rulings; the corpus survey (`docs/CORPUS.md`); the libtcc and SQLite probes; `SPEC.md` and `probe/CAPABILITY.md` filled | the probes build, run C in memory and open `errand.db` |
+| S1 | Q-S1 rulings; the corpus survey (`docs/CORPUS.md`); the libtcc, SQLite and Poseidon2 probes; `SPEC.md` and `probe/CAPABILITY.md` filled | the probes run C in memory, open `errand.db` and verify the Poseidon2 reference vector |
 | S2 | The Cubical TT kernel and R1 checker port from notary-lang; E-1 to E-4 | each old trap test refuses or gives a typed result |
 | S3 | The codebase database port, the hash of Q-S1-4, `callers`, `type`, `find-by-signature` | export then add gives the same hashes; a rename is one row; the mutants turn rows red |
 | S4 | Base groups B1 to B5 and B10 (check and eval) | the vectors of each group pass in eval |
-| S5 | `Script` (the cell monad), the runner, B6 to B9 with E-5 to E-9 | each fault arm is reached by a test; the peak bound holds |
+| S5 | `Script` (the cell monad), the runner, B6 to B9 and B11, E-5 to E-10 | each fault arm is reached by a test; the peak bound holds; TinyCC builds the TLS library |
 | S6 | Core to C, libtcc in memory, `langc run` and `langc build`; E-2 | UB scan; evaluator and native grid, 0 mismatches |
 | S7 | The dual: cocells, stdin streams, `langc mcp` | MCP calls answer; each server step ends |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` | `fmt` fixed point; the token table is reproducible |
@@ -222,44 +287,42 @@ R2 is met only when agents use the language. The plan (S9):
 
 ## 10. Open questions for S1
 
-Each question has a recommended answer (a). S1 asks them as multiple
-choice. Q-S1-1 and Q-S1-11 are FOR USER ATTENTION.
+All 13 S1 questions are RULED (2026-12-06, USER; details in section 1 and
+verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5):
 
-- Q-S1-1 (R6, FOR USER ATTENTION). The ask says "TypeScript definitions".
-  (a) The definitions are errand-lang definitions; TypeScript is not part
-  of the toolchain. (b) errand-lang gets a TypeScript-like surface syntax
-  (agents write TypeScript well) over the same Core. (c) The database
-  stores definitions of a TypeScript subset that errand-lang checks.
-- Q-S1-2. Slice order. (a) The order of section 9.
-- Q-S1-3 (R4). The continuation field `Resp c -> Script A`. (a) Admit it
-  for the one built-in `Script` family only. (b) Admit function fields
-  into the family for user families too (general W-types). (c) No
-  monad: a fixed command loop in the runner.
-- Q-S1-4 (R6). The definition hash. (a) SHA-256. (b) BLAKE3. (c)
-  Poseidon2 over BN254, as notary-lang. (d) SHA3-512, as Unison.
-- Q-S1-5 (E-3). `Int`. (a) Arbitrary precision. (b) 64-bit words with a
-  no-overflow obligation (notary-lang Q-S1-5). (c) Both types.
-- Q-S1-6 (E-9). Memory. (a) A cap in each call that the world sizes, a
+- Q-S1-1 (R6). RULED (a): errand-lang definitions; TypeScript is not part
+  of the toolchain.
+- Q-S1-2. RULED (a): keep the section 9 slice order (S1 through S11).
+- Q-S1-3 (R4). RULED (b): admit function fields into the family for user
+  families too (general W-types).
+- Q-S1-4 (R6). RULED (c): Poseidon2 over BN254, as notary-lang.
+- Q-S1-5 (E-3). RULED (a): arbitrary-precision `Int`.
+- Q-S1-6 (E-9). RULED (a): a cap in each call that the world sizes, a
   static peak bound for each entry, and a reservation before the first
-  effect. (b) The caps only.
-- Q-S1-7 (E-10). Outside faults. (a) Out of R1; the runner records an
-  interrupt in its exit record. (b) Each script declares a handler for
-  `SIGINT` and `SIGTERM` as a typed arm.
-- Q-S1-8. Port source. (a) The notary-lang S2 kernel and checker and the S3
-  database at notary-lang HEAD. (b) A fresh build.
-- Q-S1-9 (T3). Run targets. (a) libtcc in memory and a tcc executable,
-  the evaluator as oracle, the Wasm writer removed in S6. (b) The same,
-  and keep Wasm as a third grid column. (c) The evaluator only.
-- Q-S1-10 (R5). Corpus scope. (a) Scripts that agents wrote: the `*-work`
-  directories, runners, hooks, skills, `~/.codex`, `~/.gemini`; vendored
-  and cloned third-party code out. (b) Each `.py` and `.sh` file on the
-  computer.
-- Q-S1-11 (FOR USER ATTENTION). Steps that change global agent behavior
-  (the skill, the agent rules, the hook). (a) S9 drafts them and the USER
-  installs them. (b) Claude installs them after a USER go-ahead in S9.
-- Q-S1-12 (A1). Prices, payee, facilitator and channels. (a) The
-  account-wide `MavenRain/.github/FUNDING.yml` and placeholder values until
-  the USER gives them; the registry listing waits on a USER go-ahead. (b)
-  The USER gives the values in S1.
-- Q-S1-13 (B11). Network. (a) No native HTTP client; `curl` and `gh` run
-  through B7. (b) A native HTTP client (a TLS library built by tcc).
+  effect.
+- Q-S1-7 (E-10). RULED (b): each script declares a handler for `SIGINT`
+  and `SIGTERM` as a typed arm.
+- Q-S1-8. RULED (a): port the notary-lang S2 kernel and checker and the S3
+  database at notary-lang HEAD.
+- Q-S1-9 (T3). RULED (a): libtcc in memory and a tcc executable, the
+  evaluator as oracle, the Wasm writer removed in S6.
+- Q-S1-10 (R5). RULED (a): scripts that agents wrote (`*-work`, runners,
+  hooks, skills, `~/.codex`, `~/.gemini`), vendored and cloned third-party
+  code out.
+- Q-S1-11. RULED (b): Claude installs the adoption pieces in S9 with no
+  USER step (go-ahead given 2026-12-06).
+- Q-S1-12 (A1). RULED (a): account-wide `MavenRain/.github/FUNDING.yml`
+  and placeholder values until the USER gives them; registry listing waits
+  on a USER go-ahead.
+- Q-S1-13 (B11). RULED (b): a native HTTP client (a TLS library built by
+  tcc).
+
+Open questions for later slices:
+
+- Q-S2-1 (R4, Q-S1-3 (b)). Strict-positivity and finitary-signature rule
+  for user W-type families with function fields `B -> F`.
+- Q-S5-1 (B11, Q-S1-13 (b)). Choice and pin of the TLS library that TinyCC
+  compiles for the native HTTP/HTTPS client (for example BearSSL or
+  mbedTLS) and its tcc build probe.
+- Q-S5-2 (E-10, Q-S1-7 (b)). Signature of the `SIGINT` and `SIGTERM`
+  handler arm and its bounded cleanup fuel.

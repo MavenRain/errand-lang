@@ -13,8 +13,8 @@ for prog in examples/*.lang; do
 done
 echo "examples: $count checked, $fail failed"
 
-tmp=${TMPDIR:-/tmp}/langc-gate.$$
-mkdir -p "$tmp"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/langc-gate.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
 awk 'BEGIN { printf "def deep : Nat := " } { } END {
   for (i = 0; i < 1100; i++) printf "("; printf "1"; for (i = 0; i < 1100; i++) printf ")"; print "" }' </dev/null >"$tmp/deep.lang"
 
@@ -179,7 +179,37 @@ echo "differential: $cases cases, $mismatches mismatches"
 # A Flag argument larger than 1 traps (langc eval refuses it with EVAL_ARGS).
 got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "trap" ] || { echo "FAIL wasm pick 2 4 9: want trap, got $got"; fail=$((fail + 1)); }
-rm -rf "$tmp"
+
+# S1 SQLite probe: TinyCC builds SQLite 3.54.1 and the schema draft keeps one
+# defs row in errand.db; a missing parent directory fails with exit 1.
+status=0
+got=$(build/probe/sqlite-probe "$tmp/errand.db" 2>&1) || status=$?
+case "$status:$got" in
+  "0:PROBE OK sqlite 3.54.1 tables 5 defs 1 foreign_keys 0") echo "sqlite: $got" ;;
+  *) echo "FAIL sqlite-probe: exit $status, $got"; fail=$((fail + 1)) ;;
+esac
+status=0
+got=$(build/probe/sqlite-probe "$tmp/missing/errand.db" 2>&1) || status=$?
+case "$status:$got" in
+  "1:PROBE FAIL "*) ;;
+  *) echo "FAIL sqlite-probe neg: exit $status, $got"; fail=$((fail + 1)) ;;
+esac
+
+# S1 libtcc probe: compile C in memory, bind a host symbol, relocate and call.
+status=0
+got=$(build/probe/libtcc-probe 2>&1) || status=$?
+case "$status:$got" in
+  "0:PROBE OK libtcc result 42 control refused") echo "libtcc: $got" ;;
+  *) echo "FAIL libtcc-probe: exit $status, $got"; fail=$((fail + 1)) ;;
+esac
+
+# S1 hash probe (Q-S1-4 (c)): Poseidon2 over BN254 Fr HorizenLabs KAT.
+status=0
+got=$(build/probe/hash-probe 2>&1) || status=$?
+case "$status:$got" in
+  "0:PROBE OK poseidon2-bn254 kat3 0bb61d24daca55eebcb1929a82650f328134334da98ea4f847f760054f4a3033 sponge "*) echo "hash: $got" ;;
+  *) echo "FAIL hash-probe: exit $status, $got"; fail=$((fail + 1)) ;;
+esac
 
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

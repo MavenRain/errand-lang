@@ -1,116 +1,319 @@
-# errand-lang specification (draft)
+# errand-lang specification
 
-Status: draft before milestone M0. `errand-lang` is a working name.
-
-Fill each section. The quoted line under each heading says what to write
-there. Delete the quoted line when the section is complete.
+Status: S1 complete (2026-12-06, before milestone S2). `errand-lang` is a
+working name.
 
 ## 1. Purpose
 
-> Write here: what one program describes, what the compiler checks, and what
-> it writes. Name the host and the target. Say that the core types and core
-> operations are only those of `design/DESIGN.md`.
+errand-lang is a scripting language that replaces the Python and Bash
+scripts that claude, codex and antigravity agents wrote on this computer
+(`design/DESIGN.md` section 1; `docs/PLAN.md` R2; `docs/CORPUS.md`). One
+script is a value of the cell monad `Script A`, and one server or stream
+filter (`langc mcp`, `langc serve`, stdin line filters) is its cocell dual
+(`docs/PLAN.md` section 3).
 
-errand-lang is a language for <the domain>. Its type formers are F1 to F15 of
-`formers/FORMERS.md`. Its core data types and core operations are only the
-types and operations of `design/DESIGN.md` (the design).
+The compiler `langc` checks each definition. It refuses each definition
+that can cause a run-time error (PLAN R1, `docs/PLAN.md` section 2): each
+failure of the world (files, processes, decode, signals, database, HTTP)
+is a typed sum arm that the program must handle. A codebase is one SQLite
+database (`errand.db`) of checked errand-lang definitions, with no
+TypeScript in the toolchain (Q-S1-1 (a)). The key of a definition is the
+Poseidon2 hash over the BN254 scalar field Fr of its canonical resolved
+syntax tree (Q-S1-4 (c); `docs/PLAN.md` section 4). Source text is an
+input format and an export view.
+
+The host is TinyCC (`PIN`). Today the seeded kit writes a Wasm MVP module.
+S6 removes the Wasm writer and replaces it with native execution in memory
+through libtcc (`langc run`) and standalone executables through TinyCC
+(`langc build`), keeping the kit evaluator as the differential oracle
+(Q-S1-9 (a)).
+
+Its type formers are F1 to F15 of `formers/FORMERS.md`, read as cell
+monads (extended to general W-types with strictly positive function
+fields, Q-S1-3 (b)) and their duals. Its core data types and core
+operations are only the minimum base signature of `design/DESIGN.md`,
+confirmed against the 14,106-script agent corpus in `docs/CORPUS.md` and
+`docs/PLAN.md` section 5.
 
 ## 2. Programs
 
-> Write here: the form of a program and the refusal list. Copy the host
-> forms from `formers/tcc-wasm.md`. Add each fixed first definition that the
-> domain needs (for example a size parameter).
-
-A program is a sequence of definitions:
+Today a program is one file: a sequence of definitions with `--` comments.
 
 ```
 def NAME : TYPE := TERM
 ```
 
-The compiler refuses these host forms in a program: <the list from
-`formers/tcc-wasm.md`>. It also refuses a definition that uses a core name or
-a prelude name. Thus a program cannot add a data type, an unproved fact or
-general recursion. Recursion comes only from `fold` and `unfold` (F6, F7).
-The compiler writes the target; a program cannot.
+The compiler refuses these host forms in a program (`formers/tcc-wasm.md`;
+`test/check/expect.txt` gives the codes):
+
+| Kit rule | Form | Code |
+|---|---|---|
+| R1 | a `family` declaration | `REFUSE_DATA` |
+| R2 | an `axiom` declaration | `REFUSE_AXIOM` |
+| R3 | `def rec`, or a definition that uses itself or a later definition | `REFUSE_REC` |
+| R4 | a core name, a domain name, a reserved name or a repeated name | `REFUSE_NAME` |
+
+The kit rules R1 to R4 are not the requirements of `docs/PLAN.md`. In this
+file "PLAN R1" is the requirement that no accepted definition can cause a
+run-time error. S2 ports the notary-lang S2 kernel and R1 checker
+(Q-S1-8 (a)), adding `REFUSE_TRAP` for an open no-trap obligation and
+`REFUSE_CELL` for a family outside the W-type cell-monad rule (Q-S1-3 (b)).
+
+Today the lexer also refuses a string literal (`test/parse/string.lang`)
+and a `Nat` literal above 2^64 - 1 (`LEX_NAT_RANGE`). S4 adds valid UTF-8
+`Text` literals and arbitrary-precision `Int` literals (Q-S1-5 (a)). Thus
+a program cannot add an unproved axiom or general recursion. Recursion
+comes only from structural `fold` and guarded `unfold` (F6, F7). The
+compiler writes the target; a program cannot.
+
+From S3 the unit is the codebase database (`errand.db`, `docs/PLAN.md`
+section 4), not the file. `langc add FILE` checks and inserts definitions
+in one SQLite transaction, `langc export DIR` writes text views,
+`langc rename OLD NEW` repoints one name in constant time, and
+`langc query` serves `name`, `hash`, `refs`, `callers`, `type`,
+`dependents`, `find-by-signature` and `history`.
+
+Today `domain/domain.lang` holds the seeded kit domain families (`Color`,
+`Item`, `Lot`, `Stack`). S2 replaces it with the Cubical TT prelude from
+notary-lang HEAD (Q-S1-8 (a)).
 
 ## 3. Type formers
 
-> Write here: only the deviations from the formers. Do not copy the forms.
-> Give each former whose status in `formers/tcc-wasm.md` is not DONE, and the
-> open item (section 9) that records it.
-
-The type formers are F1 to F15 of `formers/FORMERS.md`. This language uses
-the tcc-wasm column of the realization matrix. `formers/tcc-wasm.md` gives
-the host form of each former.
+The type formers are F1 to F15 of `formers/FORMERS.md`. This language
+seeds from the tcc-wasm column of the realization matrix.
+`formers/tcc-wasm.md` gives the host form of each former.
 
 | ID | Status on tcc-wasm | Effect on this language | Open item |
 |---|---|---|---|
-| | | | |
+| F15 | PARTIAL: only the domain file declares an indexed family; a constructor takes the indices first; no field type refers to an index; the index erases on Wasm | Base types and `Script` are core in C or domain families; general W-types admit strictly positive function fields `B -> F` (Q-S1-3 (b)) | O14, O18 |
+| F6 | DONE with a host limit: a fold over a run-time tree refuses with `REFUSE_RUNTIME_TREE` | `Script` trees interpret in the S5 runner; pure folds compile to loops in S6 with static stack depth (E-9) | O14 |
+| F9 | DONE with a host limit: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | `Script` continuations (`Resp c -> Script A`) and general W-type function fields require closure/continuation support in S5 and S6 | O18 |
+| F12, F13 | DONE for `Eq` in the seed; no `Path` yet (`probe/CAPABILITY.md` section 9) | S2 ports the Cubical TT kernel (`Path`, `PathP`, `I`, `hcomp`, `transp`, `Glue`) from notary-lang HEAD (Q-S1-8 (a)) | O19 |
+
+PLAN R4 reads the formers as cell monads and their duals (`docs/PLAN.md`
+section 3). Q-S1-3 (b) extends cell families beyond first-order
+constructors to general W-types (strictly positive function fields `B -> F`
+for `Script` and user families; O18 fixes the exact check in S2).
+
+One deviation from PLAN R1 exists in the seed: erased proofs keep their
+trap flags (`formers/tcc-wasm.md`), and `natAdd`/`natMul` trap on u64
+overflow (`probe/CAPABILITY.md` section 4). S2 removes these ten kit trap
+sites (E-1, Q-S1-8 (a)).
 
 ## 4. Structures
 
-> Write here: the carriers of Monad (F5), fold and unfold (F6, F7) and
-> filter (F8) that the design uses. Name each carrier that the host does not
-> give.
+- **Monad**: `pure`, `map`, `bind` on `Option`, `Sum E` and `List` today;
+  `Result` and `Script` join in S4 and S5.
+- **Algebra**: `fold` on `Nat`, `List` and the domain families. `unfold`
+  into `List`, with a `Nat` step limit.
+- **Filterable**: `filter` on `Option` and `List`. `filter` on `Sum`
+  refuses with `TYPE_MISMATCH` (`test/check/filter-sum.lang`).
 
-- **Monad**: `pure`, `map`, `bind` on <carriers>.
-- **Algebra**: `fold` on <carriers>. `unfold` on <carriers>, or the reason
-  that there is no `unfold`.
-- **Filterable**: `filter` on <carriers>.
+Carriers that the seed host does not give yet: ordered `Map` and `Json`
+(S4), the `Script` cell monad (S5), and the cofree cocell duals for stdin
+line streams, `langc mcp` and `langc serve` (S7, S10).
 
 ## 5. Core types
 
-> Write here (DOMAIN SLOT): only the types of `design/DESIGN.md`. Give each
-> type its meaning in the design and its definition in host forms. Mark each
-> definition that a probe fact forces with "probe-forced".
+The design specifies the minimum base signature for agent scripting
+(`design/DESIGN.md` section 1). The corpus survey (`docs/CORPUS.md`,
+14,106 in-scope scripts) confirms groups B1 to B10 and records B11 network
+usage; Q-S1-13 (b) places B11 IN. The slice of each group fixes its exact
+host representation (O14).
 
-| Type | Meaning (design section) | Definition |
-|---|---|---|
-| | | |
+| Group | Types | Meaning (`design/DESIGN.md` section 1; `docs/CORPUS.md`) | Host form and notes |
+|---|---|---|---|
+| B1 values | `Bool`, `Int`, `Nat`, `Bytes`, `Text`, `Unit`, records, sums | Core values (int in 5,665 Py files, str 5,826, bool 3,621, bytes 970, UTF-8 1,657) | `Int` is arbitrary precision (Q-S1-5 (a)); probe-forced multi-word in C because kit `Nat` is u64 (`probe/CAPABILITY.md` section 4). `Text` is valid UTF-8 by construction. Slice S4. |
+| B2 collections | `List`, `Map`, `Option`, `Result` | Ordered collections and typed optional/fallible cells (list 5,230, dict 3,277, None 2,215, try 1,272) | All cells. `Map` is ordered by key. Slice S4. |
+| B3 text | (`Text`, `Int`, `Nat`, `List Text`) | Pure text operations (76,928 Py calls; 70,372 shell text pipeline calls) | Uses B1/B2 types. Slice S4. |
+| B4 regex | `Regex`, `Match` | Compiled linear-time Pike VM regex (`re` in 1,674 Py files; `rg` 23,058 shell calls) | Regex literals compile at check time; run-time patterns give a decode sum (E-5, E-8). Slice S4. |
+| B5 JSON | `Json`, `JsonErr` | Sum type for JSON interchange (`json` in 1,687 Py files; `jq` 77 shell calls) | Canonical print and typed field access giving `Option` (E-5). Slice S4. |
+| B6 paths and files | `FsPath`, `FsStat`, `FsErr` | Pure paths and total file system results (`pathlib` 2,431, 50,621 Py FS calls, 19,683 shell FS cmds) | Every read takes a byte cap with an `Over` arm (E-6, E-9, Q-S1-6 (a)). Slice S5. |
+| B7 processes | `CmdSpec`, `ProcResult` | Subprocess invocation and two-command pipes (`subprocess` 2,497 Py files; 197,336 shell cmds, 48,469 pipes) | Argument vector only (no shell text), timeout and output caps; result sum `Exited`, `Signaled`, `SpawnFailed`, `TimedOut`, `Over` (E-7). Slice S5. |
+| B8 environment | `ExitCode`, `Signal`, `StdinStream` | CLI arguments, env, cwd, stdio and signal arms (`sys` 4,599, `os.environ` 696, `signal` 279; 101,003 redirects) | Raw args and env are `Bytes` with UTF-8 decode sum (E-12). `SIGINT` and `SIGTERM` have typed handler arms (Q-S1-7 (b), O21). `StdinStream` is a cocell (S7). Slices S5, S7. |
+| B9 time | `UtcTime`, `Instant`, `Duration` | Wall UTC clock, monotonic clock, bounded sleep, ISO 8601 (`time` 732, `datetime` 149; `date` 1,828, `sleep` 238) | Bounded sleep only (E-8). Slice S5. |
+| B10 hashing and encoding | `Sha256Digest` | Script SHA-256, hex and base64 (`hashlib` 1,840 Py files; `shasum` 5,643 shell calls) | Distinct from codebase definition hashing (Poseidon2 over BN254 Fr, Q-S1-4 (c)). Slice S4. |
+| B11 network | `HttpReq`, `HttpResp`, `HttpErr` | Native HTTP/HTTPS client (`curl` 40, `gh` 11, `urllib` 15, `http` 3, `socket` 6) | Backed by a TLS library compiled by TinyCC (Q-S1-13 (b), O20); response body takes a byte cap (E-9). Slice S5. |
+| Effects and duals (R4) | `Script A`, `Server Req Resp` | Free cell monad for scripts; final coalgebra (Mealy machine) for servers | `Script` continuation `Resp c -> Script A` admitted under Q-S1-3 (b). Slices S5, S7. |
 
 ## 6. Core operations
 
-> Write here (DOMAIN SLOT): only the operations of `design/DESIGN.md`. Give
-> each operation its type and its meaning in the design.
+Each group below follows `docs/PLAN.md` section 5 and `docs/CORPUS.md`.
+Exact function signatures are fixed in the slice of each group.
 
-| Operation | Type | Meaning (design section) |
-|---|---|---|
-| | | |
+| Group | Operations | Meaning and R1 obligation (`docs/PLAN.md` sections 2 and 5) | Slice |
+|---|---|---|---|
+| Kit `Nat` (seed) | `natAdd`, `natSub`, `natMul`, `natEq`, `natLe` | Kit u64 arithmetic (`probe/CAPABILITY.md` section 4); S2 adds overflow evidence (`REFUSE_TRAP`) on `Nat` via notary-lang S2 port | S0, S2 |
+| B1 values | `Int` add, sub, mul, div/mod (`NonZero` or `Option`), cmp; `Bool` logic; `Bytes` length, total slice, concat, eq; UTF-8 encode and decode sum | Arbitrary-precision `Int` never overflows (E-3, Q-S1-5 (a)); UTF-8 decode gives a sum (E-5) | S4 |
+| B2 collections | `List` map, fold, filter, total lookup (`Option`), length, append; `Map` empty, insert, delete, lookup (`Option`), ordered fold; `Option` and `Result` monad ops | No partial head, tail or index (E-4) | S4 |
+| B3 text | length, total slice, split, join, trim, replace, find, prefix/suffix, lines, ASCII case, one interpolation form, `Int` to and from `Text` | Total operations; `Text -> Int` gives a decode sum (E-5) | S4 |
+| B4 regex | compile literal (check time), compile runtime (sum), linear-time match, find all, captures, replace | Pike VM guarantees linear time and termination (E-5, E-8) | S4 |
+| B5 JSON | parse (sum), canonical print, typed field lookup (`Option`) | Total parse and lookup (E-4, E-5) | S4 |
+| B10 hashing and encoding | `sha256`, hex encode/decode (sum), base64 encode/decode (sum) | Total decode sums (E-5) | S4 |
+| B6 paths and files | path join, parent, name, ext; read (byte cap), write, append, atomic replace, list, glob, stat, mkdir, remove, copy, move, tempdir | Every world fault is an explicit arm; every read enforces a byte cap (E-6, E-9) | S5 |
+| B7 processes | `run` (argv, cwd, env, stdin, timeout, stdout/stderr caps), two-command pipeline | No shell string parsing; typed `ProcResult` sum (E-7, E-9) | S5 |
+| B8 environment | `argv`, `env` (`Option Bytes`), `cwd`, `exit`, `writeStdout`, `writeStderr`, `stdinLines` (cocell), `SIGINT`/`SIGTERM` handler arm | `SIGPIPE` masked (`Closed` arm); interrupt signals handled by typed arm (E-10, E-12, Q-S1-7 (b)) | S5, S7 |
+| B9 time | `utcNow`, `monotonicNow`, `sleepBounded`, `formatIso8601`, `parseIso8601` (sum) | Bounded wait only (E-8) | S5 |
+| B11 network | `httpRequest` (method, URL, headers, body, timeout, response byte cap) | Native TLS client compiled by TinyCC; typed `HttpErr` and `Over` arms (Q-S1-13 (b), O20) | S5 |
+| Database (R6, R8) | `langc add`, `export`, `rename`, `query` (`name`, `hash`, `refs`, `callers`, `type`, `dependents`, `find-by-signature`, `history`) | Atomic SQLite transactions with `PRAGMA foreign_keys = ON`, Poseidon2 hashes and JSON fault lines (E-11, Q-S1-4 (c), Q-S1-8 (a)) | S3 |
 
 ## 7. Target and instance encoding
 
-> Write here: what the compiler writes. For a JSON target, give the instance
-> rule and the encoding table. For a contract target, give the storage, the
-> entries and the guards. Say how each proof erases.
+Today the seeded compiler writes one Wasm MVP module (`docs/host/README.md`;
+`probe/CAPABILITY.md` sections 1 and 5). An entry is exported by name; each
+`Nat` or `Flag` parameter and result is an i64. Types and universes erase.
+S2 removes trap opcodes and proof trap flags on Wasm via the notary-lang S2
+port (Q-S1-8 (a)).
+
+In S6, Q-S1-9 (a) removes the Wasm writer and moves to two native run
+targets generated from one UB-free C99 lowering (E-2):
+
+| Target | Form | Slice |
+|---|---|---|
+| Wasm (temporary seed) | Kit Wasm writer; trap-free in S2, removed in S6 (Q-S1-9 (a)) | S0, S2 |
+| Native in memory (`langc run`) | Core lowered to C99 (unsigned fixed-width words, static memory reservation per Q-S1-6 (a), UB scan in gate), compiled and relocated in process by libtcc (`TCC_OUTPUT_MEMORY`) | S6 |
+| Native executable (`langc build`) | Same C99 lowering compiled to one executable file through TinyCC | S6 |
+| Evaluator (`src/front/eval.c`) | Reference oracle for the differential gate (0 mismatches against native) | S0 to S11 |
 
 An instance is a top-level definition whose type is a data type (F14).
 
 | Type | Encoding |
 |---|---|
-| | |
+| `Nat` | u64 in an i64 (seed Wasm) / `uint64_t` (S6 C99) |
+| `Flag` | 0 or 1 |
+| A data type | The heap form of `docs/host/README.md` (S0-S5); static pre-reserved arena in S6 (Q-S1-6 (a)) |
+| A definition hash | 32 bytes, big-endian Poseidon2 over BN254 Fr (Q-S1-4 (c)) |
+| Base types B1 to B11 and `Script` | Check and eval in S4-S5; UB-free C99 and native runtime in S6 |
 
 ## 8. Host and target
 
-> Write here: the host, its pinned commit (`PIN`), the facts from
-> `probe/CAPABILITY.md` that set the design, and the check that the compiler
-> runs on its output (for example the axiom report).
+The host is TinyCC (`PIN`): tcc 0.9.28rc 2026-09-04 mob@0fb54300 (AArch64
+Darwin), node v23.10.0, wasm-validate and wasm-objdump 1.0.39.
+
+Three S1 capability probes (`make probes`, gate rows in `test/gate.sh`,
+measurements in `probe/CAPABILITY.md` section 11) verify the host
+components:
+
+- **SQLite amalgamation (`probe/sqlite-probe.c`)**: SQLite 3.54.1 in
+  `vendor/sqlite/` (same pin as notary-lang, `PIN`). TinyCC compiles
+  `sqlite3.c` in one job with `SQLITE_FLAGS` of `Makefile` (0.682 s, 14.0
+  MB, 0 warnings). `-DSQLITE_DISABLE_INTRINSIC` is probe-forced on AArch64
+  Darwin because TinyCC cannot convert `unsigned long long` to
+  `__uint128_t`. The probe prints `PROBE OK sqlite 3.54.1 tables 5 defs 1
+  foreign_keys 0` and refuses 31-byte hashes, text hash values and missing
+  parent directories.
+- **libtcc in memory (`probe/libtcc-probe.c`)**: links
+  `/Users/oobi/.local/lib/libtcc.a` (550576 bytes), compiles a C string
+  with `TCC_OUTPUT_MEMORY`, binds a host callback via `tcc_add_symbol`,
+  relocates, calls the entry and checks refusal of invalid C text (`PROBE
+  OK libtcc result 42 control refused`, median start time 4.39 ms over 10
+  runs, 2.5 MB peak). Probe-forced linker finding (O17): `libtcc.a` holds
+  Mach-O arm64 objects while `tcc -c` writes ELF objects, so `$(CC)` links
+  `libtcc-probe` (and will link `build/langc` in S6), while standalone
+  tools stay on `$(TCC)`.
+- **Poseidon2 hash (`probe/hash-probe.c`)**: TinyCC compiles the BN254 Fr
+  Poseidon2 permutation and sponge (width 3, R_F 8, R_P 56, x^5, Grain
+  LFSR constants, Q-S1-4 (c)) with `-std=c99 -Wall -Werror` and verifies
+  all 3 lanes of the HorizenLabs `permute(0, 1, 2)` KAT (`PROBE OK
+  poseidon2-bn254 kat3 0bb61d24daca55ee...`, median 7.63 ms).
+
+`probe/CAPABILITY.md` sections 1 to 10 record the 89-step host probe
+baseline of `build/langc` (one file per program, u64 overflow traps,
+`EVAL_FUEL` 20000000, `EVAL_DEPTH` 2000, no `Path`, domain-only families,
+no axioms allowed by kit rule R2).
 
 ## 9. Open items
 
-> Write here: one item for each open question. Number the items O1, O2 and
-> so on. Mark each decision as "RULED YYYY-MM-DD (USER): <the ruling>". Mark
-> each fact that a probe found as "Probe-forced".
+O1 to O13 are the S1 questions Q-S1-1 to Q-S1-13 (`docs/PLAN.md` section 1;
+verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5).
 
-- O1. <question>.
+- O1. Codebase definitions (Q-S1-1). RULED 2026-12-06 (USER): (a) the
+  database holds errand-lang definitions; TypeScript is not part of the
+  toolchain.
+- O2. Slice order (Q-S1-2). RULED 2026-12-06 (USER): (a) keep the section
+  9 slice order (S1 through S11).
+- O3. Continuation field `Resp c -> Script A` (Q-S1-3). RULED 2026-12-06
+  (USER): (b) admit function fields into the family for user families too
+  (general W-types). Slice S2 (see O18).
+- O4. Definition hash (Q-S1-4). RULED 2026-12-06 (USER): (c) Poseidon2
+  over BN254 Fr, same instance as notary-lang. Probed in S1; Slice S3.
+- O5. `Int` representation (Q-S1-5). RULED 2026-12-06 (USER): (a)
+  arbitrary-precision `Int`. Probe-forced multi-word in C. Slice S4.
+- O6. Memory safety (Q-S1-6). RULED 2026-12-06 (USER): (a) a byte cap in
+  each world-sized call, a static peak bound for each entry, and a
+  reservation before the first effect. Slices S5, S6.
+- O7. Outside faults (Q-S1-7). RULED 2026-12-06 (USER): (b) each script
+  declares a handler for `SIGINT` and `SIGTERM` as a typed arm. Slice S5
+  (see O21).
+- O8. Port source (Q-S1-8). RULED 2026-12-06 (USER): (a) port the
+  notary-lang S2 kernel and checker and the S3 database from notary-lang
+  HEAD. Slices S2, S3.
+- O9. Run targets (Q-S1-9). RULED 2026-12-06 (USER): (a) libtcc in memory
+  and a tcc executable, the evaluator as oracle, and the Wasm writer
+  removed in S6. Slice S6.
+- O10. Corpus scope (Q-S1-10). RULED 2026-12-06 (USER): (a) scripts that
+  agents wrote (`*-work`, runners, hooks, skills, `~/.codex`, `~/.gemini`),
+  vendored and cloned third-party code out. Completed in S1 (`docs/CORPUS.md`).
+- O11. Global agent adoption install (Q-S1-11). RULED 2026-12-06 (USER):
+  (b) Claude installs the adoption pieces in S9 with no USER step
+  (go-ahead given 2026-12-06). Slice S9.
+- O12. Discovery, funding and x402 configuration (Q-S1-12). RULED
+  2026-12-06 (USER): (a) account-wide `MavenRain/.github/FUNDING.yml` and
+  placeholder values until the USER gives them; the public MCP registry
+  listing waits on a USER go-ahead. Slice S10.
+- O13. Network base group B11 (Q-S1-13). RULED 2026-12-06 (USER): (b) a
+  native HTTP client backed by a TLS library built by TinyCC. Slice S5
+  (see O20).
+- O14. Host form of each confirmed base type B1 to B11 (core type in C vs
+  domain family). Open (slices S4, S5).
+- O15. Evaluator step limit (`EVAL_FUEL`, 20000000) and depth limit
+  (`EVAL_DEPTH`, 2000) under PLAN R1. Probe-forced (`probe/CAPABILITY.md`
+  section 3). Open (slice S2; notary-lang Q-S2-3 reads them as host tool
+  limits).
+- O16. SQLite foreign keys. Probe-forced (`probe/sqlite-probe.c` prints
+  `foreign_keys 0`). Open (slice S3; S3 sets `PRAGMA foreign_keys = ON` on
+  each open and verifies it, as notary-lang Q-S3-2).
+- O17. Host linker for `build/langc` with `libtcc.a`. Probe-forced
+  (`probe/CAPABILITY.md` section 11.1): `~/.local/lib/libtcc.a` holds
+  Mach-O arm64 objects and `tcc -c` writes ELF objects, so `$(CC)` links
+  binaries that embed `libtcc.a` (`build/probe/libtcc-probe` in S1 and
+  `build/langc` with `sqlite3-cc.o` in S6), while standalone tools stay on
+  `$(TCC)`. Recorded for S6.
+- O18. Strict-positivity and finitary-signature rule for user W-type
+  families with function fields `B -> F` (`docs/PLAN.md` Q-S2-1, from
+  Q-S1-3 (b)). Open (slice S2).
+- O19. Relation of `Eq` to `Path` after the S2 Cubical TT kernel port
+  (notary-lang Q-S2-4 replaces `Eq` with `Path`). Open (slice S2).
+- O20. Choice, pin and TinyCC build probe of the TLS library for the B11
+  native HTTP/HTTPS client (`docs/PLAN.md` Q-S5-1, from Q-S1-13 (b)). Open
+  (slice S5).
+- O21. Signature and bounded cleanup fuel of the `SIGINT` and `SIGTERM`
+  typed handler arm (`docs/PLAN.md` Q-S5-2, from Q-S1-7 (b)). Open
+  (slice S5).
 
 ## 10. Milestones
 
-> Write here: the content of each milestone, and a dated status line under
-> the current milestone.
+The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 
-| Milestone | Content |
+| Slice | Content |
 |---|---|
-| M0 | Host probe (`probe/CAPABILITY.md`); the core types construct and check; refusal list; examples and tests |
-| M1 | Core operations |
-| M2 | Queries and reads, or the contract |
-| M3 | Hardening: speed, limits, a checked certificate for the output |
+| S0 | Seed from lang-template `tcc-wasm`; DESIGN, PLAN, README and AGENTS drafts |
+| S1 | Q-S1-1 to Q-S1-13 rulings; corpus survey (`docs/CORPUS.md`); libtcc, SQLite and Poseidon2 probes; `SPEC.md` and `probe/CAPABILITY.md` filled |
+| S2 | Cubical TT kernel (with general W-types) and R1 checker port from notary-lang HEAD; E-1 to E-4 |
+| S3 | Codebase database port from notary-lang HEAD, Poseidon2 over BN254 Fr, `callers`, `type`, `find-by-signature` |
+| S4 | Base groups B1 to B5 and B10 (check and eval) |
+| S5 | `Script` cell monad, runner, B6 to B9 and B11 native HTTP/TLS client with E-5 to E-10 |
+| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm writer removed; E-2 |
+| S7 | Dual cocells, stdin streams, `langc mcp` |
+| S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, README table, `docs/TOKENS.md` |
+| S9 | Adoption: top corpus script ports and global agent rules/skill/hook install |
+| S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
+| S11 | Measure agent traffic, payments and adoption |
+
+Status 2026-12-06: S1 is complete. All 13 S1 questions (O1 to O13) are
+ruled by the USER. `docs/CORPUS.md` measures 14,106 in-scope agent scripts
+(5,832 `.py` and 8,274 `.sh`) and confirms B1 to B10 with B11 promoted to
+IN per Q-S1-13 (b). `probe/CAPABILITY.md` records the 89-step host probe
+and the three S1 probes (SQLite 3.54.1, libtcc in memory at 4.39 ms median
+start time, Poseidon2 over BN254 Fr HorizenLabs KAT), and `test/gate.sh`
+checks all three probes.
