@@ -1,0 +1,6 @@
+-- Gate row (2): this file is base.lang with other binder names and other
+-- comments. The term and type hashes must not change.
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Bit := fun (v : Bit) => either (fun (w : Unit) => inr unit) (fun (z : Unit) => inl unit) v
+-- A comment that base.lang does not have.
+def pick : Bit -> Bit -> Bit := fun (p : Bit) (q : Bit) => p

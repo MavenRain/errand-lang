@@ -1,0 +1,2 @@
+def Tw : Type 0 := Sum Unit Unit
+def tw : Tw -> Tw := fun (x : Tw) => x

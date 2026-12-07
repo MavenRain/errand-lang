@@ -1,0 +1,21 @@
+-- S3 U2 gate row (17): kit AddFits, MulFits, NonZero, natAdd, natMul, natDiv and Fin.
+def addOr : (a : Nat) -> (b : Nat) -> Nat :=
+  fun (a : Nat) (b : Nat) => option 0 (fun (w : AddFits a b) => natAdd a b w) (addFits a b)
+
+def mulOr : (a : Nat) -> (b : Nat) -> Nat :=
+  fun (a : Nat) (b : Nat) => option 0 (fun (w : MulFits a b) => natMul a b w) (mulFits a b)
+
+def divOr : (a : Nat) -> (k : Nat) -> Nat :=
+  fun (a : Nat) (k : Nat) => option 0 (fun (d : NonZero Nat) => natDiv a d) (nonZero k)
+
+def unwrapNz : (k : Nat) -> Nat :=
+  fun (k : Nat) => option 0 (fun (d : NonZero Nat) => nonZeroValue d) (nonZero k)
+
+def addEdge : Nat := natAdd 18446744073709551614 1 fits
+def mulEdge : Nat := natMul 4294967295 4294967297 fits
+
+def finShift : (n : Nat) -> Fin n -> Fin n -> Fin n :=
+  fun (n : Nat) (a : Fin n) (b : Fin n) => finAdd n a (finNeg n b)
+
+def inAdd : Fin (natAdd 2 3 fits) := 4
+def addLaw : Path Nat (natAdd 2 3 fits) 5 := refl

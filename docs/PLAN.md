@@ -130,6 +130,38 @@ The S2 rulings (USER 2026-12-06; the labels are verbatim in
   `option` on a scrutinee with no inferable type). The later base-signature
   changes of notary-lang stay out. The 3 S1 probes stay.
 
+The S3 rulings (USER 2026-12-06; verbatim in `errand-lang-work/USER-ASK.md`
+section 7):
+
+- Q-S3-1 (Q-S1-8 (a), O16). "(a) Port e852583 + 4 S4 kernel fixes + O16".
+  S3 ports the notary-lang `e852583` codebase database and four S4 kernel
+  database fixes from `68a7ae7` (NULL guard in `tree.c`, type readiness and
+  typed-term printing in `export.c`, S2 kernel ops in `EX_PLAIN_OK`,
+  `type-order.lang`), sets and verifies `PRAGMA foreign_keys = ON` on each
+  database open, and links `probe/hash-probe.c` to `src/db/fr.c` and
+  `src/db/poseidon2.c`. No notary-lang S4/S7 base-signature hunks enter.
+- Q-S3-2 (Q-S2-1). "(a) Tree family on elim, foldNat/foldList, non-mutual
+  EX_OP_FOLD". `src/db/tree.c` encodes the family name on `TREE_OP_ELIM` and
+  uses distinct names `foldNat` and `foldList` (the `base.lang` hash pin
+  stays unchanged). `src/db/export.c` prints non-mutual `EX_OP_FOLD` and
+  opens the database read-only.
+- Q-S3-3 (R8). "(a) callers, type (name or hash), find-by-signature with
+  aliases". `query callers` returns 1-hop named callers and `query type`
+  returns the surface type and hashes; both accept a name or a 64-hex hash.
+  `query find-by-signature` resolves database `Type` aliases, honors `--kit`
+  and queries `defs` through the `defs_type` index.
+- Q-S3-4 (R6, R8). "(a) 6-field JSON faults and O(1) rename". All database
+  faults (including `add` parse and check failures) print one 6-field JSON
+  line (`fault`, `hash`, `name`, `kind`, `constraint`, `hint`). `rename`
+  validates the new name in constant time via synthetic
+  `def <NEW> : Unit := unit` without reading the database.
+- U5 close rulings (USER 2026-12-07): tighten `rename_name_plain` from
+  `n <= RENAME_NAME_MAX` to `n < RENAME_NAME_MAX` so the limit matches 255
+  bytes and pin 255 accepted / 256 refused in gate Row (24); keep the fixed
+  `STORE_TEXT_BYTES = 200` fault buffers (199-byte text cap) and document
+  it; keep `rename_only_def` as a defense-in-depth second guard with no
+  extra gate row.
+
 ## 2. The reading of R1 for a scripting language
 
 A script touches the world, and the world fails. R1 does not forbid that.
@@ -208,10 +240,13 @@ example `fmt` is a fixed point, or a parser inverts a printer) are paths.
 
 ## 4. The codebase database
 
-Ruled in S1 (Q-S1-8 (a), Q-S1-4 (c)). errand-lang ports the notary-lang S3
-database (`src/db/`, schema, `add`, `export`, `rename`, `query`, `txlog`,
-the busy fault, the 8 mutants) at notary-lang HEAD. The file is one SQLite
-database (`errand.db`).
+Ruled in S1 (Q-S1-8 (a), Q-S1-4 (c)) and S3 (Q-S3-1 to Q-S3-4). S3 ported
+the notary-lang `e852583` codebase database (`src/db/`, schema, `add`,
+`export`, `rename`, `query`, `txlog`, the busy fault, the 8 notary-lang
+mutants) plus four S4 kernel database fixes from `68a7ae7`. The file is one
+SQLite database (`errand.db` by default, or `--db PATH`). `db_open` sets
+and verifies `PRAGMA foreign_keys = ON` on each open (O16 RULED Q-S3-1).
+`export` and `query` open the database read-only.
 
 | Table | Rows |
 |---|---|
@@ -221,21 +256,35 @@ database (`errand.db`).
 | `checks` | `hash`, `kind` (typed, test, contract, law), the verdict and the cost |
 | `txlog` | one row for each commit: the verb, the names, the repointed names, the new hashes, the counts |
 
-Changes from notary-lang:
+Changes from notary-lang (built and verified in S3):
 
 - The hash function is Poseidon2 over the BN254 scalar field Fr (Q-S1-4
   (c)), the same instance as notary-lang (width 3, R_F 8, R_P 56, S-box
   x^5, Grain LFSR round constants, rate-2 sponge with version element 1,
-  byte count and 31-byte big-endian chunks). The hash input is the
-  canonical binary Core tree (node tags, de Bruijn indices, the 32-byte
-  hash of each reference, no names, no comments), then the 32-byte type
-  hash.
-- R8 names `callers`, `type` and `find-by-signature`, so S3 adds them
-  (notary-lang put them in its S10). `find-by-signature` uses an index on
-  the hash of the normalized type.
-- A failed transaction prints one JSON fault: the hash, the name, the kind
-  (definition, contract, type constraint) and a fix hint. `langc query`
-  gives the detail on demand.
+  byte count and 31-byte big-endian chunks). `probe/hash-probe.c` links
+  `src/db/fr.c` and `src/db/poseidon2.c` directly (Q-S3-1 (a)). The hash
+  input is the canonical binary Core tree (node tags, de Bruijn indices,
+  the 32-byte hash of each reference, no names, no comments; `TREE_OP_ELIM`
+  encodes the family name and `foldNat` and `foldList` have distinct op
+  names per Q-S3-2 (a)), then the 32-byte type hash. `export` prints
+  non-mutual `EX_OP_FOLD` terms.
+- R8 names `callers`, `type` and `find-by-signature`, so S3 added them to
+  `langc query` alongside `name`, `hash`, `refs`, `dependents` and
+  `history` (8 forms total, Q-S3-3 (a)). `callers` (1-hop named callers)
+  and `type` (surface type and hashes) accept a name or a 64-hex hash.
+  `find-by-signature` resolves database `Type` aliases, honors `--kit` and
+  uses the `defs_type` index on the normalized type hash.
+- Every refused database command (including parse and check failures on
+  `add`) prints one 6-field JSON fault line on stdout: `fault`, `hash`,
+  `name`, `kind` (`definition`, `contract`, `type constraint` or `db`),
+  `constraint` and `hint` (Q-S3-4 (a)). Fixed fault text buffers
+  (`STORE_TEXT_BYTES = 200`) keep at most 199 bytes of `name` or
+  `constraint`.
+- `langc rename OLD NEW` validates the new name in constant time without
+  reading the database (`RENAME_NAME_MAX = 255` bytes; `rename_only_def`
+  stays as a second guard; Q-S3-4 (a)).
+- Verified by 26 DB gate rows in `test/gate.sh` and 16 mutants (8
+  notary-lang replays and 8 new S3 mutants; 16/16 KILLED).
 
 ## 5. The base signature
 
@@ -333,11 +382,12 @@ R2 is met only when agents use the language. The plan (S9):
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
-Status 2026-12-06: S0, S1 and S2 are complete. S2 gate: `make check` exit
-0 with 0 failures (34 examples, 173 check refusals, 110 evals, 34 IR
+Status 2026-12-07: S0, S1, S2 and S3 are complete. S3 gate: `make check`
+exit 0 with 0 failures (all S2 counts equal: 34 examples, 17 parse
+refusals, 173 check refusals, 11 kit-only refusals, 110 evals, 34 IR
 lowerings, 10 IR refusals, 37 valid Wasm modules, 2114 differential cases
-with 0 mismatches, the 3 S1 probes `PROBE OK`), and 41 mutants (40 KILLED,
-1 EQUIVALENT). The next slice is S3.
+with 0 mismatches; 3 S1 probes `PROBE OK`; `db rows: 26 checked`), and 16
+mutants (16 KILLED, 0 survived). The next slice is S4.
 
 ## 10. Open questions for S1
 
@@ -379,6 +429,21 @@ verbatim labels in `errand-lang-work/USER-ASK.md` section 6):
 - Q-S2-2 (R1). RULED: "Host tool limit" for `EVAL_FUEL` and `EVAL_DEPTH`.
 - Q-S2-3 (R4). RULED: "Path replaces Eq".
 - Q-S2-4 (Q-S1-8 (a)). RULED: "1bcab14 + 3 S4 fixes" for the port source.
+
+All 4 S3 questions are RULED (2026-12-06, USER; details in section 1 and
+verbatim labels in `errand-lang-work/USER-ASK.md` section 7):
+
+- Q-S3-1 (Q-S1-8 (a), O16). RULED (a): port notary-lang `e852583` + 4 S4
+  kernel fixes + `PRAGMA foreign_keys = ON` verified on open + link
+  `probe/hash-probe.c` to `src/db/fr.c` and `src/db/poseidon2.c`.
+- Q-S3-2 (Q-S2-1). RULED (a): encode family name on `TREE_OP_ELIM`, use
+  distinct `foldNat` and `foldList` op names, and print non-mutual
+  `EX_OP_FOLD`.
+- Q-S3-3 (R8). RULED (a): `query callers` (1-hop) and `query type` accept
+  a name or 64-hex hash; `query find-by-signature` resolves DB `Type`
+  aliases and uses the `defs_type` index.
+- Q-S3-4 (R6, R8). RULED (a): 6-field JSON faults (including `add` parse
+  and check failures) and constant-time `rename` name check.
 
 Open questions for later slices:
 

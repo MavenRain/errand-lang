@@ -1,0 +1,4 @@
+-- S4 U2 gate row (15): export dependency order on a type (Q-S4-6).
+-- alpha sorts before zty in ASCII and uses zty only in its type.
+def zty : Type 0 := Unit -> Unit
+def alpha : zty := fun (u : Unit) => u

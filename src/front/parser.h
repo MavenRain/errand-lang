@@ -9,4 +9,8 @@
    diagnostic. */
 int parse_source(Arena *arena, const char *source, Origin origin, const TokenList *toks, DeclList *list, Diag *diag);
 
+/* Parses one term from TOKS and rejects trailing tokens. Returns the term,
+   or NULL after a diagnostic. */
+const Term *parse_term_only(Arena *arena, const char *source, const TokenList *toks, Diag *diag);
+
 #endif

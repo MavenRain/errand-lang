@@ -383,6 +383,576 @@ case "$status:$got" in
   *) echo "FAIL hash-probe: exit $status, $got"; fail=$((fail + 1)) ;;
 esac
 
+# The codebase database of S3 U2: build/dbtool (test/dbtool.c, src/db/).
+# Row (1): the Poseidon2 permutation (BN254, width 3) of (0, 1, 2) equals the
+# reference vector of
+# https://raw.githubusercontent.com/HorizenLabs/poseidon2/main/plain_implementations/src/poseidon2/poseidon2.rs
+dbrows=1
+got=$(build/dbtool kat 2>&1) || got="exit $?: $got"
+[ "$got" = "0bb61d24daca55eebcb1929a82650f328134334da98ea4f847f760054f4a3033
+303b6f7c86d043bfcbcc80214f26a30277a15d3f74ca654992defe7ff8d03570
+1ed25194542b12eef8617361c3ba7c52e660b145994427cc86296242cf766ec8" ] ||
+  { echo "FAIL dbtool kat: got $got"; fail=$((fail + 1)); }
+# Rows (2) and (3): build/dbtool hash prints one line for each definition
+# (term hash, type hash, name). test/db/renamed.lang is test/db/base.lang with
+# other binder names and comments: the same 3 lines. test/db/changed.lang
+# changes one symbol of the last definition: lines 1 and 2 and the type hash
+# and name of line 3 stay, the term hash of line 3 changes.
+dbline() {
+  printf '%s\n' "$1" | awk -v want="$2" 'NR <= 2 && want == "head" { print }
+    NR == 3 && want == "term" { print $1 } NR == 3 && want == "rest" { print $2, $3 }'
+}
+hbase=$(build/dbtool hash test/db/base.lang 2>&1) || hbase="exit $?: $hbase"
+hrenamed=$(build/dbtool hash test/db/renamed.lang 2>&1) || hrenamed="exit $?: $hrenamed"
+hchanged=$(build/dbtool hash test/db/changed.lang 2>&1) || hchanged="exit $?: $hchanged"
+dbrows=$((dbrows + 1))
+[ "$(printf '%s\n' "$hbase" | rg -c '^[0-9a-f]{64} [0-9a-f]{64} [A-Za-z]+$')" = 3 ] && [ "$hbase" = "$hrenamed" ] ||
+  { echo "FAIL dbtool hash renamed: want 3 equal lines, got $hbase / $hrenamed"; fail=$((fail + 1)); }
+dbrows=$((dbrows + 1))
+[ "$(dbline "$hbase" head)" = "$(dbline "$hchanged" head)" ] &&
+  [ "$(dbline "$hbase" rest)" = "$(dbline "$hchanged" rest)" ] &&
+  [ -n "$(dbline "$hchanged" term)" ] && [ "$(dbline "$hbase" term)" != "$(dbline "$hchanged" term)" ] ||
+  { echo "FAIL dbtool hash changed: want only the term hash of line 3 changed, got $hchanged"; fail=$((fail + 1)); }
+# Row (4): db_open sets foreign_keys 1, and an insert of a ref to a missing
+# hash fails (ruling Q-S3-2).
+dbrows=$((dbrows + 1))
+got=$(build/dbtool fk "$tmp/u2.db" 2>&1) || got="exit $?: $got"
+[ "$got" = "foreign_keys 1
+fk refused" ] || { echo "FAIL dbtool fk: got $got"; fail=$((fail + 1)); }
+# Row (5): langc export, then add of the export into a fresh db, gives the
+# same sorted hash list and the same names rows (the S3 row test). The
+# sqlite3 CLI reads both dbs; no sqlite3 CLI is a FAIL. test/db/base.lang
+# gives 6 defs (3 terms, 3 types) and 3 names: 9 lines.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/e5dir"
+e5list() {
+  sqlite3 "$1" "SELECT hex(hash) FROM defs ORDER BY 1; SELECT namespace, name, hex(hash) FROM names ORDER BY 1, 2" 2>&1
+}
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/e5a.db" add test/db/base.lang > "$tmp/e5.out" 2>&1 &&
+  build/langc --db "$tmp/e5a.db" export "$tmp/e5dir" >> "$tmp/e5.out" 2>&1 &&
+  build/langc --db "$tmp/e5b.db" add "$tmp/e5dir/program.lang" >> "$tmp/e5.out" 2>&1 &&
+  [ "$(e5list "$tmp/e5a.db" | wc -l | tr -d ' ')" = 9 ] &&
+  [ "$(e5list "$tmp/e5a.db")" = "$(e5list "$tmp/e5b.db")" ]; } ||
+  { echo "FAIL langc export round trip: $(head -4 "$tmp/e5.out" | tr '\n' ' ')"; fail=$((fail + 1)); }
+# An output path that aliases the database must leave its bytes intact.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/e5alias"
+e5rc=0
+{ ln "$tmp/e5a.db" "$tmp/e5alias/program.lang" &&
+  cp "$tmp/e5a.db" "$tmp/e5before.db" &&
+  { build/langc --db "$tmp/e5a.db" export "$tmp/e5alias" > "$tmp/e5alias.out" 2>&1 || e5rc=$?; } &&
+  [ "$e5rc" = 1 ] && cmp -s "$tmp/e5a.db" "$tmp/e5before.db"; } ||
+  { echo "FAIL langc export database alias: exit $e5rc"; fail=$((fail + 1)); }
+# Rows (6) to (8b): the re-check repoint of ruling Q-S3-6. A changed
+# definition gets a new hash, and langc add checks each dependent again with
+# the new hash in one transaction. A fault rolls back all of it.
+# rcpair ROW FIRST SECOND adds test/db/recheck-FIRST.lang to the fresh db
+# $tmp/rcROW.db, then adds test/db/recheck-SECOND.lang. It prints one line:
+# "rc N bytes SAME|DIFFER" (N is the exit status of the second add, the bytes
+# compare the db before and after the second add), then the stdout of the
+# second add.
+rcpair() {
+  rcpair_db="$tmp/rc$1.db"
+  build/langc --db "$rcpair_db" add "test/db/recheck-$2.lang" > /dev/null 2>&1 ||
+    { echo "first add exit $?"; return 0; }
+  rcpair_before=$(shasum -a 256 "$rcpair_db" | cut -c1-64)
+  rcpair_rc=0
+  build/langc --db "$rcpair_db" add "test/db/recheck-$3.lang" > "$tmp/rc$1.o" 2> /dev/null || rcpair_rc=$?
+  rcpair_after=$(shasum -a 256 "$rcpair_db" | cut -c1-64)
+  rcpair_bytes=DIFFER
+  [ "$rcpair_before" = "$rcpair_after" ] && rcpair_bytes=SAME
+  echo "rc $rcpair_rc bytes $rcpair_bytes $(tr '\n' ' ' < "$tmp/rc$1.o")"
+}
+# Row (6): recheck-same.lang changes swap. The dependent bitBoth of
+# recheck-sup.lang also uses bitId, which is not in the file: the fault
+# "re-check: NAME_UNKNOWN", exit 1, and the db bytes do not change.
+dbrows=$((dbrows + 1))
+got=$(rcpair 6 sup same)
+[ "$got" = 'rc 1 bytes SAME {"fault":"add","hash":"","name":"bitBoth","kind":"definition","constraint":"re-check: NAME_UNKNOWN","hint":"unknown name bitId"} ' ] ||
+  { echo "FAIL langc re-check unknown name: got $got"; fail=$((fail + 1)); }
+# Row (7): recheck-same.lang changes swap of recheck-dep.lang. swap and its
+# dependent twice get new hashes ("repointed":2), exit 0. An export, then an
+# add of the export into a fresh db, gives the same 3 names rows.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/rc7dir"
+rcnames() {
+  sqlite3 "$1" "SELECT namespace, name, hex(hash) FROM names ORDER BY 1, 2" 2>&1
+}
+got=$(rcpair 7 dep same)
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  [ "$got" = 'rc 0 bytes DIFFER {"defs":2,"types":0,"refs":3,"names":0,"repointed":2} ' ] &&
+  build/langc --db "$tmp/rc7.db" export "$tmp/rc7dir" > "$tmp/rc7x.out" 2>&1 &&
+  build/langc --db "$tmp/rc7b.db" add "$tmp/rc7dir/program.lang" >> "$tmp/rc7x.out" 2>&1 &&
+  [ "$(rcnames "$tmp/rc7.db" | wc -l | tr -d ' ')" = 3 ] &&
+  [ "$(rcnames "$tmp/rc7.db")" = "$(rcnames "$tmp/rc7b.db")" ]; } ||
+  { echo "FAIL langc re-check repoint: got $got / $(head -4 "$tmp/rc7x.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (8): recheck-newtype.lang gives swap a new type, and twice of
+# recheck-dep.lang uses swap: the fault "new type repoint with dependents",
+# exit 1, and the db bytes do not change.
+dbrows=$((dbrows + 1))
+got=$(rcpair 8 dep newtype)
+case "$got" in
+  'rc 1 bytes SAME {"fault":"add","hash":"'*'","name":"swap","kind":"type constraint","constraint":"new type repoint with dependents","hint":"include updated dependents in the same add file"} ') ;;
+  *) echo "FAIL langc re-check new type: got $got"; fail=$((fail + 1)) ;;
+esac
+# Row (8b): recheck-ty-break.lang changes Tw of recheck-ty.lang to Unit. The
+# dependent tw then has the wrong binder type: the fault "re-check:
+# TYPE_MISMATCH", exit 1, and the db bytes do not change.
+dbrows=$((dbrows + 1))
+got=$(rcpair 8b ty ty-break)
+[ "$got" = 'rc 1 bytes SAME {"fault":"add","hash":"","name":"tw","kind":"type constraint","constraint":"re-check: TYPE_MISMATCH","hint":"the binder type Unit differs from the expected type Sum Unit Unit"} ' ] ||
+  { echo "FAIL langc re-check type mismatch: got $got"; fail=$((fail + 1)); }
+# Row (9): langc rename (S3 U4, rulings Q-S3-11 and Q-S3-12). rename swap
+# swapBits moves the name only: the names row of swap goes, a swapBits row
+# at the same hash comes, the other names and all defs do not change, and
+# one txlog row (verb rename) is added. Then each fault gives one JSON line,
+# exit 1, and the db bytes do not change: no name, same name, bad name (a
+# reserved name, not an identifier, a keyword) and name taken.
+dbrows=$((dbrows + 1))
+rnq() {
+  sqlite3 "$tmp/rn.db" "$1" 2>&1
+}
+rnfault() {
+  rnout=$(build/langc --db "$tmp/rn.db" rename "$1" "$2" 2>/dev/null) && rnstatus=0 || rnstatus=$?
+  cmp -s "$tmp/rn.db" "$tmp/rn.keep" && rnbytes=SAME || rnbytes=DIFFER
+  printf 'rc %s %s %s\n' "$rnstatus" "$rnbytes" "$rnout"
+}
+rnnames="SELECT namespace, name, hex(hash) FROM names WHERE name NOT IN ('swap', 'swapBits') ORDER BY 1, 2"
+rndefs="SELECT hex(hash), kind, hex(tree), hex(type_hash) FROM defs ORDER BY 1"
+rncounts='{"defs":0,"types":0,"refs":0,"names":1,"repointed":0}'
+if command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/rn.db" add test/db/base.lang > /dev/null 2>&1; then
+  rnswap=$(rnq "SELECT hex(hash) FROM names WHERE name = 'swap'")
+  rnpick=$(rnq "SELECT lower(hex(hash)) FROM names WHERE name = 'pick'")
+  rnn0=$(rnq "$rnnames")
+  rnd0=$(rnq "$rndefs")
+  rnt0=$(rnq "SELECT count(*) FROM txlog")
+  rnmove=$(build/langc --db "$tmp/rn.db" rename swap swapBits 2>&1) && rnrc=0 || rnrc=$?
+  rnmove="rc $rnrc $rnmove"
+  rnlast=$(rnq "SELECT verb, names, repointed, new_hashes, counts FROM txlog ORDER BY id DESC LIMIT 1")
+  { [ "$rnmove" = "rc 0 $rncounts" ] &&
+    [ -n "$rnswap" ] &&
+    [ "$(rnq "SELECT count(*) FROM names WHERE name = 'swap'")" = 0 ] &&
+    [ "$(rnq "SELECT hex(hash) FROM names WHERE name = 'swapBits'")" = "$rnswap" ] &&
+    [ "$(rnq "$rnnames")" = "$rnn0" ] &&
+    [ "$(rnq "$rndefs")" = "$rnd0" ] &&
+    [ "$(rnq "SELECT count(*) FROM txlog")" = "$((rnt0 + 1))" ] &&
+    [ "$rnlast" = "rename|[\"swap\",\"swapBits\"]|[]|[]|$rncounts" ]; } ||
+    { echo "FAIL langc rename: $rnmove / $rnlast"; fail=$((fail + 1)); }
+  cp "$tmp/rn.db" "$tmp/rn.keep"
+  rnf='{"fault":"rename","hash":"%s","name":"%s","kind":"definition","constraint":"%s","hint":"%s"}'
+  rnbad="use a valid non-reserved identifier"
+  want=$(printf "rc 1 SAME $rnf\n" "" nope "no name" "check existing name with langc query name" "$rnpick" pick "same name" "choose a new name distinct from the old name" "$rnpick" Bool "bad name" "$rnbad" "$rnpick" 9x "bad name" "$rnbad" "$rnpick" def "bad name" "$rnbad" "$rnpick" swapBits "name taken" "choose an unused name or rename the existing target first")
+  got=$(rnfault nope x; rnfault pick pick; rnfault pick Bool; rnfault pick 9x; rnfault pick def; rnfault pick swapBits)
+  [ -n "$rnpick" ] && [ "$got" = "$want" ] ||
+    { echo "FAIL langc rename faults: got $got"; fail=$((fail + 1)); }
+else
+  echo "FAIL langc rename: no sqlite3 CLI or the add of base.lang failed"
+  fail=$((fail + 1))
+fi
+# Row (10): langc query (S3 U4, design u4-design `## query`, ruling Q-S3-8
+# (a)). On a fresh db of base.lang, the hashes in each line are the ones the
+# sqlite3 CLI reads: name swap, hash swap (also in upper case), refs swap
+# (Bit), dependents Bit (pick, swap), dependents swap (no line, exit 0),
+# history swap. The faults no name, bad hash and no def give one JSON line
+# and exit 1, a bad form gives exit 2, and the db bytes do not change. A
+# missing db gives exit 2 and no file. After rename swap s2, history swap
+# gives the add row and the rename row.
+dbrows=$((dbrows + 1))
+qyq() {
+  sqlite3 "$tmp/qy.db" "$1" 2>&1
+}
+qyrun() {
+  qyout=$(build/langc --db "$tmp/qy.db" query "$1" "$2" 2>/dev/null) && qystatus=0 || qystatus=$?
+  printf 'rc %s %s\n' "$qystatus" "$qyout"
+}
+if command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/qy.db" add test/db/base.lang > /dev/null 2>&1; then
+  cp "$tmp/qy.db" "$tmp/qy.keep"
+  qyswap=$(qyq "SELECT lower(hex(hash)) FROM names WHERE name = 'swap'")
+  qybit=$(qyq "SELECT lower(hex(hash)) FROM names WHERE name = 'Bit'")
+  qypick=$(qyq "SELECT lower(hex(hash)) FROM names WHERE name = 'pick'")
+  qytype=$(qyq "SELECT lower(hex(type_hash)) FROM defs WHERE lower(hex(hash)) = '$qyswap'")
+  qyup=$(printf '%s' "$qyswap" | tr 'a-f' 'A-F')
+  qyzero=0000000000000000000000000000000000000000000000000000000000000000
+  qyadd='{"id":1,"verb":"add","names":["Bit","swap","pick"],"counts":{"defs":3,"types":3,"refs":2,"names":3,"repointed":0}}'
+  qyren='{"id":2,"verb":"rename","names":["swap","s2"],"counts":{"defs":0,"types":0,"refs":0,"names":1,"repointed":0}}'
+  qyf='{"fault":"query","hash":"%s","name":"%s","kind":"definition","constraint":"%s","hint":"%s"}'
+  qydef="{\"hash\":\"$qyswap\",\"kind\":\"term\",\"type\":\"$qytype\",\"names\":[\"swap\"]}"
+  want=$(printf '%s\n' \
+    "rc 0 {\"name\":\"swap\",\"hash\":\"$qyswap\",\"kind\":\"term\"}" \
+    "rc 0 $qydef" \
+    "rc 0 $qydef" \
+    "rc 0 {\"name\":\"Bit\",\"hash\":\"$qybit\"}" \
+    "rc 0 {\"name\":\"pick\",\"hash\":\"$qypick\"}" \
+    "{\"name\":\"swap\",\"hash\":\"$qyswap\"}" \
+    "rc 0 " \
+    "rc 0 $qyadd" \
+    "rc 1 $(printf "$qyf" "" nope "no name" "check available names in the database")" \
+    "rc 1 $(printf "$qyf" "" "" "bad hash" "pass a 64-character hex hash")" \
+    "rc 1 $(printf "$qyf" "$qyzero" "" "no def" "verify the hash exists in defs")" \
+    "rc 2 ")
+  got=$(qyrun name swap; qyrun hash "$qyswap"; qyrun hash "$qyup"; qyrun refs "$qyswap"; qyrun dependents "$qybit"; qyrun dependents "$qyswap"; qyrun history swap; qyrun name nope; qyrun hash zz; qyrun hash "$qyzero"; qyrun bogus x)
+  qybytes=SAME
+  cmp -s "$tmp/qy.db" "$tmp/qy.keep" || qybytes=DIFFER
+  build/langc --db "$tmp/qy-missing.db" query name swap > /dev/null 2>&1 && qymiss=0 || qymiss=$?
+  [ -e "$tmp/qy-missing.db" ] && qymade=MADE || qymade=none
+  build/langc --db "$tmp/qy.db" rename swap s2 > /dev/null 2>&1 && qyrn=0 || qyrn=$?
+  qyhist=$(qyrun history swap)
+  { [ -n "$qyswap" ] && [ -n "$qybit" ] && [ -n "$qypick" ] && [ -n "$qytype" ] &&
+    [ "$got" = "$want" ] && [ "$qybytes" = SAME ] &&
+    [ "$qymiss" = 2 ] && [ "$qymade" = none ] && [ "$qyrn" = 0 ] &&
+    [ "$qyhist" = "$(printf 'rc 0 %s\n%s' "$qyadd" "$qyren")" ]; } ||
+    { echo "FAIL langc query: got $got / bytes $qybytes / missing rc $qymiss $qymade / rename rc $qyrn / $qyhist"; fail=$((fail + 1)); }
+else
+  echo "FAIL langc query: no sqlite3 CLI or the add of base.lang failed"
+  fail=$((fail + 1))
+fi
+
+# Row (11): the busy fault (S3 U4, ruling Q-S3-9 (a)). build/dbtool hold
+# keeps the RESERVED lock of a fresh db of base.lang for 3000 ms. The open
+# of langc rename passes (it only reads), the BEGIN IMMEDIATE of rename waits
+# DB_BUSY_MS, then rename gives the busy fault line and exit 1. The hold
+# prints held and released and exits 0, and the names do not change.
+dbrows=$((dbrows + 1))
+bzq() {
+  sqlite3 "$tmp/bz.db" "SELECT namespace, name, hex(hash) FROM names ORDER BY 1, 2" 2>&1
+}
+if command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/bz.db" add test/db/base.lang > /dev/null 2>&1; then
+  bznames=$(bzq)
+  build/dbtool hold "$tmp/bz.db" 3000 > "$tmp/bz.out" 2>&1 &
+  bzpid=$!
+  bzwait=0
+  while [ "$bzwait" -lt 5 ] && ! rg -q -x -F held "$tmp/bz.out"; do
+    sleep 1
+    bzwait=$((bzwait + 1))
+  done
+  bzgot=$(build/langc --db "$tmp/bz.db" rename swap s2 2>/dev/null) && bzrc=0 || bzrc=$?
+  wait "$bzpid" && bzhold=0 || bzhold=$?
+  bzlog=$(tr '\n' ' ' < "$tmp/bz.out")
+  bzafter=$(bzq)
+  bzwant='{"fault":"rename","hash":"","name":"","kind":"db","constraint":"busy","hint":"retry after active writer commits"}'
+  bzsame=DIFFER
+  [ "$bzafter" = "$bznames" ] && bzsame=SAME
+  { [ -n "$bznames" ] && [ "$bzrc" = 1 ] && [ "$bzgot" = "$bzwant" ] &&
+    [ "$bzhold" = 0 ] && [ "$bzlog" = "held released " ] && [ "$bzsame" = SAME ]; } ||
+    { echo "FAIL langc rename busy: got rc $bzrc $bzgot / hold rc $bzhold $bzlog/ names $bzsame"; fail=$((fail + 1)); }
+else
+  echo "FAIL langc rename busy: no sqlite3 CLI or the add of base.lang failed"
+  fail=$((fail + 1))
+fi
+# Row (12): the encoding version 1 pin (tree bytes + p2_hash, S3 U5, ruling
+# Q-S3-14 (a)). build/dbtool hash test/db/base.lang equals the 3 pinned lines.
+dbrows=$((dbrows + 1))
+got=$(build/dbtool hash test/db/base.lang 2>&1) || got="exit $?: $got"
+[ "$got" = "15fd6b386ca39170418280f0937e2180a2549f9572a6a23ef9c77b103861e741 18ee9e976c5edee79de5b4225007121bf1f8f13e64c0ad58d1e4ec2ae2686073 Bit
+0b6d7d73b23018e6af960c849d25346685612ecfde335d5c757a2a39d62b7bad 2b517b76cf2b7f65323e88e49a8cf24f1d24e2a995df73edfb2bfa0d0e36d015 swap
+0f327b5992235278489d26121640b03a19e7520c9f39efda5850f8b1db21e0bb 201ba382395799f3f7d668ebc5b138da02a506f6f062516f345e6185ef6d7f1c pick" ] ||
+  { echo "FAIL dbtool hash pin: got $got"; fail=$((fail + 1)); }
+# Row (13): ROLLBACK on a refused verb (S3 U5, kill row of m6a). dbtool tx
+# runs one refused store_rename and one accepted store_rename on the same
+# connection. Without ROLLBACK the second BEGIN IMMEDIATE fails.
+dbrows=$((dbrows + 1))
+if build/langc --db "$tmp/tx.db" add test/db/base.lang > /dev/null 2>&1; then
+  got=$(build/dbtool tx "$tmp/tx.db" 2>&1) || got="exit $?: $got"
+  [ "$got" = '{"fault":"rename","hash":"","name":"nosuch","kind":"definition","constraint":"no name","hint":"check existing name with langc query name"}
+tx refused rc 1
+{"defs":0,"types":0,"refs":0,"names":1,"repointed":0}
+tx after rc 0' ] ||
+    { echo "FAIL dbtool tx: got $got"; fail=$((fail + 1)); }
+else
+  echo "FAIL dbtool tx: the add of base.lang failed"
+  fail=$((fail + 1))
+fi
+# Row (14): export dependency order when ASCII name order reverses a term
+# dependency (S3 U5, kill row of m7). alpha sorts before zeta and uses zeta.
+# order.lang gives 3 defs (2 terms, 1 shared type) and 2 names: 5 lines.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/o14dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/o14a.db" add test/db/order.lang > "$tmp/o14.out" 2>&1 &&
+  build/langc --db "$tmp/o14a.db" export "$tmp/o14dir" >> "$tmp/o14.out" 2>&1 &&
+  build/langc --db "$tmp/o14b.db" add "$tmp/o14dir/program.lang" >> "$tmp/o14.out" 2>&1 &&
+  [ "$(e5list "$tmp/o14a.db" | wc -l | tr -d ' ')" = 5 ] &&
+  [ "$(e5list "$tmp/o14a.db")" = "$(e5list "$tmp/o14b.db")" ]; } ||
+  { echo "FAIL langc export order: $(head -4 "$tmp/o14.out" | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (15): export dependency order when the dependency is only in the type
+# (S4 U2, Q-S4-6 ex_next fix). alpha sorts before zty; store_hash_def quotes
+# types (unfolding globals), so this row writes a valid EX_DEF(zty) type tree
+# into t15a.db to exercise ex_next on defs[j].type without moving S3 pins.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/t15dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/t15orig.db" add test/db/type-order.lang > "$tmp/t15.out" 2>&1 &&
+  cp "$tmp/t15orig.db" "$tmp/t15a.db" &&
+  t15z=$(sqlite3 "$tmp/t15a.db" "SELECT hex(hash) FROM names WHERE name = 'zty'") &&
+  [ "${#t15z}" = 64 ] &&
+  sqlite3 "$tmp/t15a.db" "INSERT INTO defs (hash, kind, tree, type_hash) VALUES (zeroblob(32), 'type', X'02${t15z}', NULL); UPDATE defs SET type_hash = zeroblob(32) WHERE hash = (SELECT hash FROM names WHERE name = 'alpha');" >> "$tmp/t15.out" 2>&1 &&
+  build/langc --db "$tmp/t15a.db" export "$tmp/t15dir" >> "$tmp/t15.out" 2>&1 &&
+  build/langc --db "$tmp/t15b.db" add "$tmp/t15dir/program.lang" >> "$tmp/t15.out" 2>&1 &&
+  t15o=$(e5list "$tmp/t15orig.db") && t15b=$(e5list "$tmp/t15b.db") &&
+  [ "$(printf '%s\n' "$t15o" | wc -l | tr -d ' ')" = 6 ] &&
+  [ "$t15o" = "$t15b" ]; } ||
+  { echo "FAIL langc export type order: $(head -4 "$tmp/t15.out" | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (16): guest WTree and MiniScript with fold, elim, Path and refl (S3 U2,
+# Q-S3-2 (a)). Roundtrip export -> add preserves sorted defs hashes and names
+# rows; binder rename keeps all 9 hash lines; a 1-symbol change in msTag
+# changes only the term hash of msTag.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/w16dir"
+w16line() {
+  printf '%s\n' "$1" | awk -v want="$2" 'NR <= 8 && want == "head" { print }
+    NR == 9 && want == "term" { print $1 } NR == 9 && want == "rest" { print $2, $3 }'
+}
+awk 'BEGIN { print "-- binder rename copy" }
+  { gsub(/\(r : Size\) => szS r/, "(z : Size) => szS z"); gsub(/choice/, "branch"); print }' \
+  test/db/wtype-roundtrip.lang > "$tmp/w16-ren.lang"
+awk '{ if ($0 ~ /msAsk \(Sum Unit Unit\) \(fun \(choice/) sub(/inl unit/, "inr unit"); print }' \
+  test/db/wtype-roundtrip.lang > "$tmp/w16-chg.lang"
+hwbase=$(build/dbtool hash test/db/wtype-roundtrip.lang 2>&1) || hwbase="exit $?: $hwbase"
+hwren=$(build/dbtool hash "$tmp/w16-ren.lang" 2>&1) || hwren="exit $?: $hwren"
+hwchg=$(build/dbtool hash "$tmp/w16-chg.lang" 2>&1) || hwchg="exit $?: $hwchg"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  [ "$(printf '%s\n' "$hwbase" | rg -c '^[0-9a-f]{64} [0-9a-f]{64} [A-Za-z0-9]+$')" = 9 ] &&
+  [ "$hwbase" = "$hwren" ] &&
+  [ "$(w16line "$hwbase" head)" = "$(w16line "$hwchg" head)" ] &&
+  [ "$(w16line "$hwbase" rest)" = "$(w16line "$hwchg" rest)" ] &&
+  [ -n "$(w16line "$hwchg" term)" ] && [ "$(w16line "$hwbase" term)" != "$(w16line "$hwchg" term)" ] &&
+  build/langc --db "$tmp/w16a.db" add test/db/wtype-roundtrip.lang > "$tmp/w16.out" 2>&1 &&
+  build/langc --db "$tmp/w16a.db" export "$tmp/w16dir" >> "$tmp/w16.out" 2>&1 &&
+  build/langc --db "$tmp/w16b.db" add "$tmp/w16dir/program.lang" >> "$tmp/w16.out" 2>&1 &&
+  [ "$(e5list "$tmp/w16a.db" | wc -l | tr -d ' ')" = 27 ] &&
+  [ "$(e5list "$tmp/w16a.db")" = "$(e5list "$tmp/w16b.db")" ]; } ||
+  { echo "FAIL wtype roundtrip: $(head -4 "$tmp/w16.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (17): kit AddFits, MulFits, NonZero, natAdd, natMul, natDiv and Fin (S3
+# U2, Q-S3-2 (a)). dbtool hash --kit and langc --kit add -> export -> add
+# roundtrip preserve exact hashes.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/f17dir"
+hf17a=$(build/dbtool hash --kit test/db/s2-fits-kit.lang 2>&1) || hf17a="exit $?: $hf17a"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  [ "$(printf '%s\n' "$hf17a" | rg -c '^[0-9a-f]{64} [0-9a-f]{64} [A-Za-z0-9]+$')" = 9 ] &&
+  build/langc --kit --db "$tmp/f17a.db" add test/db/s2-fits-kit.lang > "$tmp/f17.out" 2>&1 &&
+  build/langc --db "$tmp/f17a.db" export "$tmp/f17dir" >> "$tmp/f17.out" 2>&1 &&
+  build/langc --kit --db "$tmp/f17b.db" add "$tmp/f17dir/program.lang" >> "$tmp/f17.out" 2>&1 &&
+  hf17b=$(build/dbtool hash --kit "$tmp/f17dir/program.lang" 2>&1) &&
+  [ "$(printf '%s\n' "$hf17a" | sort)" = "$(printf '%s\n' "$hf17b" | sort)" ] &&
+  [ "$(e5list "$tmp/f17a.db")" = "$(e5list "$tmp/f17b.db")" ]; } ||
+  { echo "FAIL s2 fits kit roundtrip: $(head -4 "$tmp/f17.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (18): TREE_OP_ELIM distinguishes elim across families (S3 U2, Q-S3-2 (a),
+# kill row for m10). elimSize, elimWTree and elimSum share the same bare body
+# and must yield pairwise distinct canonical tree bytes, and roundtrip cleanly.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/e18dir"
+e18tree() {
+  sqlite3 "$tmp/e18a.db" "SELECT hex(d.tree) FROM defs d JOIN names n ON d.hash = n.hash WHERE n.name = '$1'" 2>&1
+}
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/e18a.db" add test/db/elim-distinct.lang > "$tmp/e18.out" 2>&1 &&
+  e18sz=$(e18tree elimSize) && e18wt=$(e18tree elimWTree) && e18sm=$(e18tree elimSum) && e18un=$(e18tree elimUnit) &&
+  [ -n "$e18sz" ] && [ -n "$e18wt" ] && [ -n "$e18sm" ] && [ -n "$e18un" ] &&
+  [ "$e18sz" != "$e18wt" ] && [ "$e18sz" != "$e18sm" ] && [ "$e18wt" != "$e18sm" ] &&
+  build/langc --db "$tmp/e18a.db" export "$tmp/e18dir" >> "$tmp/e18.out" 2>&1 &&
+  build/langc --db "$tmp/e18b.db" add "$tmp/e18dir/program.lang" >> "$tmp/e18.out" 2>&1 &&
+  [ "$(e5list "$tmp/e18a.db")" = "$(e5list "$tmp/e18b.db")" ]; } ||
+  { echo "FAIL elim distinct: $(head -4 "$tmp/e18.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (19): foldNat vs foldList distinct canonical tree bytes (S3 U2, Q-S3-2
+# (a), kill row for m11). foldN and foldL share the same bare body and must
+# yield distinct canonical tree bytes; export refuses foldNat and foldList.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/f19dir"
+f19tree() {
+  sqlite3 "$tmp/f19.db" "SELECT hex(d.tree) FROM defs d JOIN names n ON d.hash = n.hash WHERE n.name = '$1'" 2>&1
+}
+f19exrc=0
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  hf19=$(build/dbtool hash --kit test/db/fold-distinct-kit.lang 2>&1) &&
+  [ "$(printf '%s\n' "$hf19" | rg -c '^[0-9a-f]{64} [0-9a-f]{64} [A-Za-z0-9]+$')" = 2 ] &&
+  build/langc --kit --db "$tmp/f19.db" add test/db/fold-distinct-kit.lang > "$tmp/f19.out" 2>&1 &&
+  f19n=$(f19tree foldN) && f19l=$(f19tree foldL) &&
+  [ -n "$f19n" ] && [ -n "$f19l" ] && [ "$f19n" != "$f19l" ] &&
+  { build/langc --db "$tmp/f19.db" export "$tmp/f19dir" > "$tmp/f19ex.out" 2>&1 || f19exrc=$?; } &&
+  [ "$f19exrc" = 1 ]; } ||
+  { echo "FAIL fold distinct kit: rc $f19exrc $(head -4 "$tmp/f19.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (20): query callers (S3 U3, Q-S3-3 (a)). Direct 1-hop callers vs
+# transitive dependents on a 3-def chain a -> b -> c; works by name and by
+# 64-hex hash; empty callers gives 0 lines exit 0; missing name or hash gives
+# exit 1 with a 6-field fault.
+dbrows=$((dbrows + 1))
+cat > "$tmp/c20.lang" <<'EOF'
+def a : Unit := unit
+def b : Unit -> Unit := fun (u : Unit) => a
+def c : Unit -> Unit := fun (u : Unit) => b u
+EOF
+c20zero="0000000000000000000000000000000000000000000000000000000000000000"
+c20f='{"fault":"query","hash":"%s","name":"%s","kind":"definition","constraint":"%s","hint":"%s"}'
+if command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/c20.db" add "$tmp/c20.lang" > "$tmp/c20.out" 2>&1; then
+  c20a=$(sqlite3 "$tmp/c20.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'a'")
+  c20b=$(sqlite3 "$tmp/c20.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'b'")
+  c20c=$(sqlite3 "$tmp/c20.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'c'")
+  c20cn=$(build/langc --db "$tmp/c20.db" query callers a 2>&1) && c20cnrc=0 || c20cnrc=$?
+  c20ch=$(build/langc --db "$tmp/c20.db" query callers "$c20a" 2>&1) && c20chrc=0 || c20chrc=$?
+  c20dp=$(build/langc --db "$tmp/c20.db" query dependents "$c20a" 2>&1) && c20dprc=0 || c20dprc=$?
+  c20em=$(build/langc --db "$tmp/c20.db" query callers c 2>&1) && c20emrc=0 || c20emrc=$?
+  c20mn=$(build/langc --db "$tmp/c20.db" query callers nope 2>/dev/null) && c20mnrc=0 || c20mnrc=$?
+  c20mh=$(build/langc --db "$tmp/c20.db" query callers "$c20zero" 2>/dev/null) && c20mhrc=0 || c20mhrc=$?
+  c20want_b=$(printf '{"name":"b","hash":"%s"}' "$c20b")
+  c20want_bc=$(printf '{"name":"b","hash":"%s"}\n{"name":"c","hash":"%s"}' "$c20b" "$c20c")
+  c20want_mn=$(printf "$c20f" "" nope "no name" "check available names in the database")
+  c20want_mh=$(printf "$c20f" "$c20zero" "" "no def" "verify the hash exists in defs")
+  { [ -n "$c20a" ] && [ -n "$c20b" ] && [ -n "$c20c" ] &&
+    [ "$c20cnrc" = 0 ] && [ "$c20cn" = "$c20want_b" ] &&
+    [ "$c20chrc" = 0 ] && [ "$c20ch" = "$c20want_b" ] &&
+    [ "$c20dprc" = 0 ] && [ "$c20dp" = "$c20want_bc" ] &&
+    [ "$c20emrc" = 0 ] && [ -z "$c20em" ] &&
+    [ "$c20mnrc" = 1 ] && [ "$c20mn" = "$c20want_mn" ] &&
+    [ "$c20mhrc" = 1 ] && [ "$c20mh" = "$c20want_mh" ]; } ||
+    { echo "FAIL query callers: cn=$c20cnrc/$c20cn ch=$c20chrc dp=$c20dprc em=$c20emrc mn=$c20mnrc/$c20mn mh=$c20mhrc/$c20mh"; fail=$((fail + 1)); }
+else
+  echo "FAIL query callers: no sqlite3 CLI or add failed"
+  fail=$((fail + 1))
+fi
+# Row (21): query type (S3 U3, Q-S3-3 (a)). Works by name and 64-hex hash on
+# base.lang term swap and on its kind = 'type' hash; checks exact JSON fields.
+dbrows=$((dbrows + 1))
+if command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/t21.db" add test/db/base.lang > "$tmp/t21.out" 2>&1; then
+  t21sw=$(sqlite3 "$tmp/t21.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'swap'")
+  t21ty=$(sqlite3 "$tmp/t21.db" "SELECT lower(hex(type_hash)) FROM defs WHERE hash = unhex('$t21sw')")
+  t21n=$(build/langc --db "$tmp/t21.db" query type swap 2>&1) && t21nrc=0 || t21nrc=$?
+  t21h=$(build/langc --db "$tmp/t21.db" query type "$t21sw" 2>&1) && t21hrc=0 || t21hrc=$?
+  t21k=$(build/langc --db "$tmp/t21.db" query type "$t21ty" 2>&1) && t21krc=0 || t21krc=$?
+  t21want_sw=$(printf '{"hash":"%s","type_hash":"%s","type":"Sum Unit Unit -> Sum Unit Unit","names":["swap"]}' "$t21sw" "$t21ty")
+  t21want_ty=$(printf '{"hash":"%s","type_hash":"%s","type":"Sum Unit Unit -> Sum Unit Unit","names":[]}' "$t21ty" "$t21ty")
+  { [ -n "$t21sw" ] && [ -n "$t21ty" ] &&
+    [ "$t21nrc" = 0 ] && [ "$t21n" = "$t21want_sw" ] &&
+    [ "$t21hrc" = 0 ] && [ "$t21h" = "$t21want_sw" ] &&
+    [ "$t21krc" = 0 ] && [ "$t21k" = "$t21want_ty" ]; } ||
+    { echo "FAIL query type: n=$t21nrc/$t21n h=$t21hrc/$t21h k=$t21krc/$t21k"; fail=$((fail + 1)); }
+else
+  echo "FAIL query type: no sqlite3 CLI or add failed"
+  fail=$((fail + 1))
+fi
+# Row (22): query find-by-signature (S3 U3, Q-S3-3 (a)). Guest mode on
+# base.lang (DB Type alias Bit -> Bit and core form, Bit -> Bit -> Bit, Unit
+# empty, bad signatures with 6-field fault), kit mode on s2-fits-kit.lang,
+# and EXPLAIN QUERY PLAN confirming USING INDEX defs_type.
+dbrows=$((dbrows + 1))
+s22f='{"fault":"query","hash":"","name":"","kind":"type constraint","constraint":"bad signature: %s","hint":"%s"}'
+if command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s22.db" add test/db/base.lang > "$tmp/s22.out" 2>&1 &&
+  build/langc --kit --db "$tmp/s22kit.db" add test/db/s2-fits-kit.lang >> "$tmp/s22.out" 2>&1; then
+  s22sw=$(sqlite3 "$tmp/s22.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'swap'")
+  s22pk=$(sqlite3 "$tmp/s22.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'pick'")
+  s22ao=$(sqlite3 "$tmp/s22kit.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'addOr'")
+  s22do=$(sqlite3 "$tmp/s22kit.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'divOr'")
+  s22mo=$(sqlite3 "$tmp/s22kit.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'mulOr'")
+  s22g1=$(build/langc --db "$tmp/s22.db" query find-by-signature 'Bit -> Bit' 2>&1) && s22g1rc=0 || s22g1rc=$?
+  s22g2=$(build/langc --db "$tmp/s22.db" query find-by-signature 'Sum Unit Unit -> Sum Unit Unit' 2>&1) && s22g2rc=0 || s22g2rc=$?
+  s22g3=$(build/langc --db "$tmp/s22.db" query find-by-signature 'Bit -> Bit -> Bit' 2>&1) && s22g3rc=0 || s22g3rc=$?
+  s22em=$(build/langc --db "$tmp/s22.db" query find-by-signature 'Unit' 2>&1) && s22emrc=0 || s22emrc=$?
+  s22b1=$(build/langc --db "$tmp/s22.db" query find-by-signature 'Bit ->' 2>/dev/null) && s22b1rc=0 || s22b1rc=$?
+  s22b2=$(build/langc --db "$tmp/s22.db" query find-by-signature 'NotAType' 2>/dev/null) && s22b2rc=0 || s22b2rc=$?
+  s22b3=$(build/langc --db "$tmp/s22.db" query find-by-signature 'Unit := unit' 2>/dev/null) && s22b3rc=0 || s22b3rc=$?
+  s22k1=$(build/langc --kit --db "$tmp/s22kit.db" query find-by-signature 'Nat -> Nat -> Nat' 2>&1) && s22k1rc=0 || s22k1rc=$?
+  s22plan=$(sqlite3 "$tmp/s22kit.db" "EXPLAIN QUERY PLAN SELECT n.name, d.hash FROM defs d CROSS JOIN names n ON n.hash = d.hash AND n.namespace = 'program' WHERE d.type_hash = unhex('$c20zero') AND d.kind = 'term' ORDER BY n.name, d.hash" 2>&1)
+  s22want_sw=$(printf '{"name":"swap","hash":"%s"}' "$s22sw")
+  s22want_pk=$(printf '{"name":"pick","hash":"%s"}' "$s22pk")
+  s22want_k1=$(printf '{"name":"addOr","hash":"%s"}\n{"name":"divOr","hash":"%s"}\n{"name":"mulOr","hash":"%s"}' "$s22ao" "$s22do" "$s22mo")
+  s22want_b1=$(printf "$s22f" "PARSE_EXPECT" "signature:1:7: expected a term, found end of input")
+  s22want_b2=$(printf "$s22f" "NAME_UNKNOWN" "unknown name NotAType")
+  s22want_b3=$(printf "$s22f" "PARSE_EXPECT" "signature:1:6: expected end of type expression, found ':='")
+  { [ -n "$s22sw" ] && [ -n "$s22pk" ] && [ -n "$s22ao" ] && [ -n "$s22do" ] && [ -n "$s22mo" ] &&
+    [ "$s22g1rc" = 0 ] && [ "$s22g1" = "$s22want_sw" ] &&
+    [ "$s22g2rc" = 0 ] && [ "$s22g2" = "$s22want_sw" ] &&
+    [ "$s22g3rc" = 0 ] && [ "$s22g3" = "$s22want_pk" ] &&
+    [ "$s22emrc" = 0 ] && [ -z "$s22em" ] &&
+    [ "$s22b1rc" = 1 ] && [ "$s22b1" = "$s22want_b1" ] &&
+    [ "$s22b2rc" = 1 ] && [ "$s22b2" = "$s22want_b2" ] &&
+    [ "$s22b3rc" = 1 ] && [ "$s22b3" = "$s22want_b3" ] &&
+    [ "$s22k1rc" = 0 ] && [ "$s22k1" = "$s22want_k1" ] &&
+    printf '%s\n' "$s22plan" | rg -q 'USING INDEX defs_type'; } ||
+    { echo "FAIL query find-by-signature: g1=$s22g1rc g2=$s22g2rc g3=$s22g3rc em=$s22emrc b1=$s22b1rc/$s22b1 b2=$s22b2rc/$s22b2 b3=$s22b3rc/$s22b3 k1=$s22k1rc plan=$s22plan"; fail=$((fail + 1)); }
+else
+  echo "FAIL query find-by-signature: no sqlite3 CLI or add failed"
+  fail=$((fail + 1))
+fi
+# Row (23): 6-field JSON faults on add parse/check failures (S3 U3, Q-S3-4 (a)).
+# Checks type constraint (TYPE_INFER and PARSE_EXPECT), definition
+# (NAME_UNKNOWN) and contract (REFUSE_PARTIAL and REFUSE_TRAP) kinds, exit 1,
+# and DB bytes untouched (and no new DB created when absent).
+dbrows=$((dbrows + 1))
+printf 'def badTy : Unit := inl unit\n' > "$tmp/a23-ty.lang"
+printf 'def badName : Unit := nope\n' > "$tmp/a23-nm.lang"
+printf 'def badParse : Unit :=\n' > "$tmp/a23-ps.lang"
+a23f='{"fault":"add","hash":"","name":"%s","kind":"%s","constraint":"%s","hint":"%s"}'
+if build/langc --db "$tmp/a23.db" add test/db/base.lang > "$tmp/a23.out" 2>&1; then
+  cp "$tmp/a23.db" "$tmp/a23.keep"
+  a23ty=$(build/langc --db "$tmp/a23.db" add "$tmp/a23-ty.lang" 2>/dev/null) && a23tyrc=0 || a23tyrc=$?
+  a23ps=$(build/langc --db "$tmp/a23-none.db" add "$tmp/a23-ps.lang" 2>/dev/null) && a23psrc=0 || a23psrc=$?
+  a23nm=$(build/langc --db "$tmp/a23.db" add "$tmp/a23-nm.lang" 2>/dev/null) && a23nmrc=0 || a23nmrc=$?
+  a23pt=$(build/langc --kit --db "$tmp/a23.db" add test/check/partial-name.lang 2>/dev/null) && a23ptrc=0 || a23ptrc=$?
+  a23tr=$(build/langc --kit --db "$tmp/a23.db" add test/check/trap-add-over.lang 2>/dev/null) && a23trrc=0 || a23trrc=$?
+  a23want_ty=$(printf "$a23f" badTy "type constraint" TYPE_INFER "inl needs a declared type Sum A B here")
+  a23want_ps=$(printf "$a23f" badParse "type constraint" PARSE_EXPECT "$tmp/a23-ps.lang:2:1: expected a term, found end of input")
+  a23want_nm=$(printf "$a23f" badName definition NAME_UNKNOWN "unknown name nope")
+  a23want_pt=$(printf "$a23f" f contract REFUSE_PARTIAL "pred is a partial name: use natSub x 1, which gives 0 at 0")
+  a23want_tr=$(printf "$a23f" a contract REFUSE_TRAP "fits is not a value of AddFits 18446744073709551615 1: the sum is above 18446744073709551615: use addFits a b, which gives an Option")
+  { [ "$a23tyrc" = 1 ] && [ "$a23ty" = "$a23want_ty" ] &&
+    [ "$a23psrc" = 1 ] && [ "$a23ps" = "$a23want_ps" ] &&
+    [ "$a23nmrc" = 1 ] && [ "$a23nm" = "$a23want_nm" ] &&
+    [ "$a23ptrc" = 1 ] && [ "$a23pt" = "$a23want_pt" ] &&
+    [ "$a23trrc" = 1 ] && [ "$a23tr" = "$a23want_tr" ] &&
+    cmp -s "$tmp/a23.db" "$tmp/a23.keep" &&
+    [ ! -e "$tmp/a23-none.db" ]; } ||
+    { echo "FAIL add check faults: ty=$a23tyrc/$a23ty ps=$a23psrc/$a23ps nm=$a23nmrc/$a23nm pt=$a23ptrc/$a23pt tr=$a23trrc/$a23tr"; fail=$((fail + 1)); }
+else
+  echo "FAIL add check faults: base add failed"
+  fail=$((fail + 1))
+fi
+# Row (24): O(1) rename with an unexportable sibling def in the DB and
+# injection refusal (S3 U3, Q-S3-5 (a)). foldN renames to foldNatRenamed even
+# though foldL cannot be exported; injection text is refused with bad name and
+# DB bytes stay unchanged. A name of 255 bytes is accepted and a name of 256
+# bytes is refused with bad name (S3 U5, RENAME_NAME_MAX = 255; also kills m16).
+# The fault line keeps at most 199 bytes of the long name (STORE_TEXT_BYTES = 200).
+dbrows=$((dbrows + 1))
+r24f='{"fault":"rename","hash":"%s","name":"%s","kind":"definition","constraint":"bad name","hint":"use a valid non-reserved identifier"}'
+if command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --kit --db "$tmp/r24.db" add test/db/fold-distinct-kit.lang > "$tmp/r24.out" 2>&1; then
+  r24fn=$(sqlite3 "$tmp/r24.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'foldN'")
+  r24fl=$(sqlite3 "$tmp/r24.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'foldL'")
+  r24ok=$(build/langc --kit --db "$tmp/r24.db" rename foldN foldNatRenamed 2>&1) && r24okrc=0 || r24okrc=$?
+  r24max=$(awk 'BEGIN { for (i = 0; i < 255; i++) printf "x" }')
+  r24maxout=$(build/langc --kit --db "$tmp/r24.db" rename foldNatRenamed "$r24max" 2>&1) && r24maxrc=0 || r24maxrc=$?
+  cp "$tmp/r24.db" "$tmp/r24.keep"
+  r24inj=$(printf 'x : Unit := unit\ndef y')
+  r24bad=$(build/langc --kit --db "$tmp/r24.db" rename foldL "$r24inj" 2>/dev/null) && r24badrc=0 || r24badrc=$?
+  r24want_bad=$(printf "$r24f" "$r24fl" 'x : Unit := unit\u000adef y')
+  r24over=$(awk 'BEGIN { for (i = 0; i < 256; i++) printf "y" }')
+  r24cap=$(awk 'BEGIN { for (i = 0; i < 199; i++) printf "y" }')
+  r24lng=$(build/langc --kit --db "$tmp/r24.db" rename foldL "$r24over" 2>/dev/null) && r24lngrc=0 || r24lngrc=$?
+  r24want_lng=$(printf "$r24f" "$r24fl" "$r24cap")
+  { [ -n "$r24fn" ] && [ -n "$r24fl" ] &&
+    [ "$r24okrc" = 0 ] && [ "$r24ok" = '{"defs":0,"types":0,"refs":0,"names":1,"repointed":0}' ] &&
+    [ "$r24maxrc" = 0 ] && [ "$r24maxout" = '{"defs":0,"types":0,"refs":0,"names":1,"repointed":0}' ] &&
+    [ "$(sqlite3 "$tmp/r24.db" "SELECT count(*) FROM names WHERE name = 'foldN'")" = 0 ] &&
+    [ "$(sqlite3 "$tmp/r24.db" "SELECT count(*) FROM names WHERE name = 'foldNatRenamed'")" = 0 ] &&
+    [ "$(sqlite3 "$tmp/r24.db" "SELECT lower(hex(hash)) FROM names WHERE name = '$r24max'")" = "$r24fn" ] &&
+    [ "$(sqlite3 "$tmp/r24.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'foldL'")" = "$r24fl" ] &&
+    [ "$r24badrc" = 1 ] && [ "$r24bad" = "$r24want_bad" ] &&
+    [ "$r24lngrc" = 1 ] && [ "$r24lng" = "$r24want_lng" ] &&
+    cmp -s "$tmp/r24.db" "$tmp/r24.keep"; } ||
+    { echo "FAIL o1 rename: ok=$r24okrc/$r24ok max=$r24maxrc bad=$r24badrc/$r24bad long=$r24lngrc"; fail=$((fail + 1)); }
+else
+  echo "FAIL o1 rename: no sqlite3 CLI or add failed"
+  fail=$((fail + 1))
+fi
+echo "db rows: $dbrows checked"
+
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then
   echo "FAIL: an em-dash or en-dash is in the kit"

@@ -8,8 +8,38 @@ value that the program must handle. The codebase is one SQLite file of
 checked definitions, keyed by hash. Text is only an input format. TinyCC is
 the host. The language comes from lang-template with the tcc-wasm host.
 
-Status: S0 (seed). `docs/PLAN.md` holds the plan, the slices and the open
-questions.
+Status: S3 complete (2026-12-07). `docs/PLAN.md` holds the plan, the
+rulings, the slices and the open questions.
+
+## Codebase verbs
+
+`build/langc` stores checked definitions in one SQLite database (`--db PATH`,
+default `errand.db`), hashed with Poseidon2 over BN254 Fr and opened with
+`PRAGMA foreign_keys = ON` verified on each open:
+
+```sh
+build/langc [--kit] [--db PATH] add PROG
+build/langc [--db PATH] export DIR
+build/langc [--db PATH] rename OLD NEW
+build/langc [--kit] [--db PATH] query FORM ARG
+```
+
+- `add`: checks `PROG` and writes definitions, types, refs, names, checks
+  and one `txlog` row in one atomic transaction, re-checking outside
+  dependents on repoint.
+- `export`: opens the database read-only and writes dependency-ordered text
+  views to `DIR`.
+- `rename`: repoints `OLD` to `NEW` in constant time without reading the
+  database for validation (`RENAME_NAME_MAX` = 255 bytes).
+- `query`: opens read-only and serves 8 forms: `name`, `hash`, `refs`,
+  `callers` (1-hop named callers, name or 64-hex hash), `type` (surface
+  type and hashes, name or 64-hex hash), `dependents` (transitive named
+  dependents), `find-by-signature` (resolves DB `Type` aliases and honors
+  `--kit` through the `defs_type` index) and `history`.
+- Faults: each refused database verb (including parse and check failures on
+  `add`) prints one 6-field JSON fault line on stdout (`fault`, `hash`,
+  `name`, `kind`, `constraint`, `hint`; `name` and `constraint` keep at most
+  199 bytes) and exits 1.
 
 ## When to use errand-lang (DRAFT, S8 fills the counts)
 
@@ -26,9 +56,9 @@ questions.
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
 - `design/DESIGN.md`: the USER request, verbatim. It is the only source of
   the rulings.
-- `SPEC.md`: the specification (S1 fills it).
+- `SPEC.md`: the specification (updated through S3).
 - `formers/FORMERS.md`, `formers/tcc-wasm.md`: the type formers.
-- `probe/CAPABILITY.md`: the host probe (S1).
+- `probe/CAPABILITY.md`: the host capability probe and S1 probe results.
 - `AGENTS.md`: guidance for coding agents (DRAFT).
 - `docs/host/README.md`: how to build and test the host kit.
 

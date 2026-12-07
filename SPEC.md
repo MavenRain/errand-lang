@@ -1,6 +1,6 @@
 # errand-lang specification
 
-Status: S2 complete (2026-12-06, before milestone S3). `errand-lang` is a
+Status: S3 complete (2026-12-07, before milestone S4). `errand-lang` is a
 working name.
 
 ## 1. Purpose
@@ -68,12 +68,24 @@ a program cannot add an unproved axiom or general recursion. Recursion
 comes only from structural `fold` and guarded `unfold` (F6, F7). The
 compiler writes the target; a program cannot.
 
-From S3 the unit is the codebase database (`errand.db`, `docs/PLAN.md`
-section 4), not the file. `langc add FILE` checks and inserts definitions
-in one SQLite transaction, `langc export DIR` writes text views,
-`langc rename OLD NEW` repoints one name in constant time, and
-`langc query` serves `name`, `hash`, `refs`, `callers`, `type`,
-`dependents`, `find-by-signature` and `history`.
+The unit is the codebase database (`errand.db` by default, or `--db PATH`;
+`docs/PLAN.md` section 4), not the file. `langc [--kit] [--db PATH] add PROG`
+checks and inserts definitions in one atomic SQLite `BEGIN IMMEDIATE`
+transaction and re-checks outside dependents on a repoint.
+`langc [--db PATH] export DIR` opens the database read-only and writes text
+views in dependency order. `langc [--db PATH] rename OLD NEW` repoints one
+name in constant time without reading the database for validation
+(`RENAME_NAME_MAX` is 255 bytes; `rename_only_def` stays as a second guard).
+`langc [--kit] [--db PATH] query FORM ARG` opens the database read-only and
+serves 8 forms: `name`, `hash`, `refs`, `callers` (1-hop named callers, name
+or 64-hex hash), `type` (surface type and hashes, name or 64-hex hash),
+`dependents` (transitive named dependents), `find-by-signature` (resolves
+database `Type` aliases and honors `--kit` through the `defs_type` index)
+and `history`. Each refused database command (including parse and check
+failures on `add`) prints one 6-field JSON fault line on stdout (`fault`,
+`hash`, `name`, `kind`, `constraint`, `hint`, where `kind` is `definition`,
+`contract`, `type constraint` or `db`). Fixed fault text buffers
+(`STORE_TEXT_BYTES` = 200) keep at most 199 bytes of `name` or `constraint`.
 
 `domain/domain.lang` holds the prelude of the S2 port (guest definitions
 such as `transport` and `trans` over the Cubical TT kernel, Q-S1-8 (a)),
@@ -295,13 +307,19 @@ components:
   Poseidon2 permutation and sponge (width 3, R_F 8, R_P 56, x^5, Grain
   LFSR constants, Q-S1-4 (c)) with `-std=c99 -Wall -Werror` and verifies
   all 3 lanes of the HorizenLabs `permute(0, 1, 2)` KAT (`PROBE OK
-  poseidon2-bn254 kat3 0bb61d24daca55ee...`, median 7.63 ms).
+  poseidon2-bn254 kat3 0bb61d24daca55ee...`, median 7.63 ms). From S3,
+  `probe/hash-probe.c` links directly to `src/db/fr.c` and
+  `src/db/poseidon2.c` (Q-S3-1 (a)).
 
 `probe/CAPABILITY.md` sections 1 to 10 record the 89-step host probe
 baseline of the seed `build/langc` before S2 (one file per program, u64
 overflow traps, `EVAL_FUEL` 20000000, `EVAL_DEPTH` 2000, no `Path`,
 domain-only families, no axioms allowed by kit rule R2). Section 3 of this
-file gives the S2 changes to that baseline.
+file gives the S2 changes to that baseline. S3 added `src/db/` (SQLite
+codebase store with `PRAGMA foreign_keys = ON`, Poseidon2 over BN254 Fr,
+Core tree encoder, exporter and query engine) and `build/dbtool`, with
+`build/langc` and `build/dbtool` linking `vendor/sqlite/sqlite3.c` via
+TinyCC.
 
 ## 9. Open items
 
@@ -355,8 +373,10 @@ in `errand-lang-work/USER-ASK.md` section 6).
   host tool limits of `langc eval`. PLAN R1 applies to the checked program
   and its targets.
 - O16. SQLite foreign keys. Probe-forced (`probe/sqlite-probe.c` prints
-  `foreign_keys 0`). Open (slice S3; S3 sets `PRAGMA foreign_keys = ON` on
-  each open and verifies it, as notary-lang Q-S3-2).
+  `foreign_keys 0`). RULED Q-S3-1 2026-12-06 (USER): `db_open` in
+  `src/db/db.c` runs `PRAGMA foreign_keys = ON` on each open and reads
+  back `PRAGMA foreign_keys`, refusing the open if the value is not 1
+  (gate row (4) and mutant m4).
 - O17. Host linker for `build/langc` with `libtcc.a`. Probe-forced
   (`probe/CAPABILITY.md` section 11.1): `~/.local/lib/libtcc.a` holds
   Mach-O arm64 objects and `tcc -c` writes ELF objects, so `$(CC)` links
@@ -397,6 +417,22 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S9 | Adoption: top corpus script ports and global agent rules/skill/hook install |
 | S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
 | S11 | Measure agent traffic, payments and adoption |
+
+Status 2026-12-07 (S3): S3 is complete. The USER ruled Q-S3-1 to Q-S3-4
+(`docs/PLAN.md` section 1) and three U5 close points, so O16 is RULED. S3
+ported the notary-lang `e852583` codebase database and four S4 kernel DB
+fixes from `68a7ae7`, linked `probe/hash-probe.c` to `src/db/fr.c` and
+`src/db/poseidon2.c`, encoded the family name on `TREE_OP_ELIM` and distinct
+names `foldNat` and `foldList` in `src/db/tree.c`, added non-mutual
+`EX_OP_FOLD` printing and read-only open to `src/db/export.c`, added
+`query` forms `callers`, `type` and `find-by-signature` (using the
+`defs_type` index), switched faults to 6-field JSON lines (including parse
+and check failures on `add`, with a 199-byte cap on fault text), and made
+`rename` constant-time (255-byte name limit). A run of 16 mutants (8
+notary-lang replays and 8 new S3 mutants) verified the database checks: 16
+of 16 mutants were killed (0 survived, 0 buildfail, 0 miss, 0 dirty). The
+gate (`make check`) has 0 failures: 26 DB rows checked, all S2 counts equal,
+and the three S1 probes print `PROBE OK`.
 
 Status 2026-12-06 (S2): S2 is complete. The USER ruled Q-S2-1 to Q-S2-4
 (`docs/PLAN.md` section 1), so O15, O18 and O19 are RULED. The kernel is

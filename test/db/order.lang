@@ -1,0 +1,4 @@
+-- S3 U5 gate row (14): export dependency order (kill row of m7).
+-- alpha sorts before zeta in ASCII and uses zeta in its term.
+def zeta : Unit -> Unit := fun (u : Unit) => u
+def alpha : Unit -> Unit := fun (u : Unit) => zeta u

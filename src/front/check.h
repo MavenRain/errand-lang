@@ -27,6 +27,10 @@ typedef enum {
 /* Checks the domain declarations, then the program, into M, in mode MODE.
    Returns 1, or 0 after a diagnostic. */
 int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, CheckMode mode);
+/* Parses and checks one type expression TEXT of LEN bytes in the checked
+   Machine M in mode MODE, and rejects trailing tokens. Returns its normal
+   Value, or NULL after a diagnostic in M->diag. */
+const Value *check_type_text(Machine *m, const char *source, const char *text, size_t len, CheckMode mode);
 /* Returns 1 when TYPE is the type of an entry. */
 int entry_of(Machine *m, const Value *type, Entry *out);
 /* Evaluates the definition NAME on ARGS and prints the result. Returns 0, 1

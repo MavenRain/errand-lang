@@ -4944,6 +4944,37 @@ int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, C
   return 1;
 }
 
+const Value *check_type_text(Machine *m, const char *source, const char *text, size_t len, CheckMode mode) {
+  TokenList toks;
+  const Term *term;
+  const Core *core;
+  uint64_t level = 0;
+  Decl dummy;
+  DeclList decls;
+  Checker c;
+  if (!lex_source(m->arena, source, text, len, &toks, m->diag))
+    return NULL;
+  term = parse_term_only(m->arena, source, &toks, m->diag);
+  if (term == NULL)
+    return NULL;
+  memset(&dummy, 0, sizeof dummy);
+  dummy.name = "";
+  dummy.origin = ORIGIN_PROGRAM;
+  decls.items = &dummy;
+  decls.count = 1u;
+  decls.cap = 1u;
+  memset(&c, 0, sizeof c);
+  c.m = m;
+  c.decls = &decls;
+  c.mode = mode;
+  checker_reset(&c, 0u, NULL);
+  core = check_type(&c, term, &level);
+  m->def = NULL;
+  if (core == NULL)
+    return NULL;
+  return eval_core(m, NULL, core);
+}
+
 int entry_of(Machine *m, const Value *type, Entry *out) {
   const Value *t = type;
   memset(out, 0, sizeof *out);

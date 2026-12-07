@@ -659,3 +659,17 @@ int parse_source(Arena *arena, const char *source, Origin origin, const TokenLis
   list->cap = cap;
   return 1;
 }
+
+const Term *parse_term_only(Arena *arena, const char *source, const TokenList *toks, Diag *diag) {
+  Parser p = {
+    .toks = toks->items, .count = toks->count, .pos = 0, .arena = arena, .diag = diag,
+    .source = source, .def = NULL, .origin = ORIGIN_PROGRAM, .depth = 0,
+  };
+  const Term *term = parse_term(&p);
+  if (term == NULL) return NULL;
+  if (!at(&p, TOK_EOF)) {
+    fail_at(&p, cur(&p), "end of type expression");
+    return NULL;
+  }
+  return term;
+}

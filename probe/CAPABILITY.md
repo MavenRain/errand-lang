@@ -7,6 +7,13 @@ sources and `vendor/sqlite/` were not committed. Driver: `build/langc`
 machine (load average 23.28 at the start, 21.05 at the end), so each wall
 time is an upper bound.
 
+Status 2026-12-07 (S3 complete): S3 added the SQLite codebase database
+(`src/db/`, `add`, `export`, `rename` and 8 `query` forms; `db_open` sets
+and verifies `PRAGMA foreign_keys = ON`, resolving O16), linked
+`probe/hash-probe.c` to `src/db/fr.c` and `src/db/poseidon2.c`, and added
+26 DB gate rows (`make check` 0 failures, 16/16 mutants killed). The three
+S1 capability probes of section 11 continue to print `PROBE OK`.
+
 Status 2026-12-06 (S2 complete): this file records the S1 probe of the
 seed host before slice S2. Its tables and measurements are the S1 baseline
 and stay as measured. S2 changed the host (`SPEC.md` section 3): the kernel
@@ -238,12 +245,14 @@ S-box x^5, Grain LFSR round constants, rate-2 sponge), matching notary-lang.
    O14).
 6. `Nat` is u64 (section 4). Arbitrary-precision `Int` (Q-S1-5 (a)) and
    BN254 field elements (Q-S1-4 (c)) need multi-word representations in C.
-7. The usage has no `add`, `export`, `rename`, `query`, `run`, `fmt`,
-   `mcp` or `serve` verb (section 1). Slices S3, S6, S7, S8 and S10 add
-   them.
-8. SQLite reports `foreign_keys 0` by default (section 11.2). S3 runs
-   `PRAGMA foreign_keys = ON` on every open and verifies it (`SPEC.md`
-   O16).
+7. The S1 seed had no `add`, `export`, `rename`, `query`, `run`, `fmt`,
+   `mcp` or `serve` verb (section 1). S3 added `add`, `export`, `rename`
+   and `query` (8 forms). Slices S6, S7, S8 and S10 add `run`, `fmt`,
+   `mcp` and `serve`.
+8. SQLite reports `foreign_keys 0` by default (section 11.2). Resolved in
+   S3 (`SPEC.md` O16 RULED Q-S3-1): `db_open` in `src/db/db.c` runs
+   `PRAGMA foreign_keys = ON` on every open and verifies it reads back 1
+   (gate row (4) and mutant m4).
 9. `libtcc.a` holds Mach-O arm64 objects and TinyCC cannot link it directly
    (section 11.1). When `build/langc` links `libtcc.a` in S6 for `langc run`,
    `$(CC)` links `build/langc` with `libtcc.a` and a `$(CC)`-compiled

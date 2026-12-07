@@ -1,0 +1,2 @@
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Unit := fun (b : Bit) => unit

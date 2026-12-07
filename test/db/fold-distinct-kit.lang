@@ -1,0 +1,3 @@
+-- S3 U2 gate row (19): foldNat vs foldList distinct canonical tree bytes (kill row for m11).
+def foldN : (Nat -> Nat) -> Nat -> Nat -> Nat := fun f z x => fold f z x
+def foldL : (Nat -> Nat -> Nat) -> Nat -> List Nat -> Nat := fun f z x => fold f z x

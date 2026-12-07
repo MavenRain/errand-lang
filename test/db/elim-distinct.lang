@@ -1,0 +1,12 @@
+-- S3 U2 gate row (18): TREE_OP_ELIM distinguishes elim across families (kill row for m10).
+def elimSize : (P : Size -> Type 0) -> P sz0 -> ((n : Size) -> P n -> P (szS n)) -> (s : Size) -> P s :=
+  fun P c0 c1 s => elim P c0 c1 s
+
+def elimWTree : (P : WTree -> Type 0) -> P wLeaf -> ((f : Sum Unit Unit -> WTree) -> ((c : Sum Unit Unit) -> P (f c)) -> P (wNode f)) -> (s : WTree) -> P s :=
+  fun P c0 c1 s => elim P c0 c1 s
+
+def elimSum : (P : Sum Unit Unit -> Type 0) -> ((a : Unit) -> P (inl a)) -> ((b : Unit) -> P (inr b)) -> (s : Sum Unit Unit) -> P s :=
+  fun P c0 c1 s => elim P c0 c1 s
+
+def elimUnit : (P : Unit -> Type 0) -> P unit -> (u : Unit) -> P u :=
+  fun P c0 u => elim P c0 u

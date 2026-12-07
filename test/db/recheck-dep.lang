@@ -1,0 +1,3 @@
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Bit := fun (b : Bit) => either (fun (u : Unit) => inr unit) (fun (u : Unit) => inl unit) b
+def twice : Bit -> Bit := fun (b : Bit) => swap (swap b)

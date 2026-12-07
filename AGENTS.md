@@ -1,4 +1,4 @@
-# AGENTS.md (DRAFT, S0)
+# AGENTS.md (DRAFT, S3)
 
 Guidance for coding agents (claude, codex, antigravity) in this repo and on
 this computer.
@@ -13,17 +13,26 @@ signature covers the task (`docs/PLAN.md` section 5). Until S6 ships
 ## The loop
 
 1. Write text (a scratch file).
-2. `langc check --json FILE`. Each record names the definition, the
-   constraint at fault and a fix hint.
-3. `langc add FILE` puts the definitions into `errand.db` in one
-   transaction.
-4. `langc query` for callers, types, dependents and signature matches. Do
-   not read the files again.
-5. `langc run NAME`.
+2. `build/langc [--kit] check FILE` checks the file (`langc check --json`
+   joins in S8).
+3. `build/langc [--kit] [--db PATH] add FILE` checks and stores definitions
+   in `errand.db` in one atomic SQLite transaction. A refusal (parse, check
+   or database constraint) prints one 6-field JSON fault line on stdout
+   (`fault`, `hash`, `name`, `kind`, `constraint`, `hint`; `name` and
+   `constraint` keep at most 199 bytes) and exits 1.
+4. `build/langc [--kit] [--db PATH] query FORM ARG` reads the database
+   read-only across 8 forms: `name`, `hash`, `refs`, `callers`, `type`,
+   `dependents`, `find-by-signature` and `history`. Do not read exported
+   files again when a query answers the question.
+5. `build/langc [--db PATH] rename OLD NEW` repoints one name in constant
+   time (up to 255 bytes); `build/langc [--db PATH] export DIR` writes
+   dependency-ordered text views from a read-only open.
+6. `langc run NAME` (S6).
 
 ## Repo rules
 
-- `make check` is the gate. It must exit 0.
+- `make check` is the gate. It must exit 0 (26 DB rows, 3 S1 probes
+  `PROBE OK`, 0 failures).
 - No em-dashes or en-dashes, except in `design/DESIGN.md` (verbatim).
 - Do not edit `design/DESIGN.md`.
 
