@@ -1,0 +1,468 @@
+-- S4 U5b/U5c B4 Pattern laws and semantics vectors (layers L, C, P; Q-S4-8 to Q-S4-20).
+-- Each t_* def has type Bool and must evaluate to 1.
+-- Layer V value laws live in test/eval/b4-values.lang; this file tests layers L, C, P.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isWhole : Pattern Text -> Text -> Bool :=
+  fun (p : Pattern Text) (w : Text) =>
+    option false (fun (_ : Text) => true) (patMatchWhole p w)
+
+def isNoneFound : Option (Found Text) -> Bool :=
+  fun (o : Option (Found Text)) => option true (fun (_ : Found Text) => false) o
+
+def isFoundAt : Nat -> Nat -> Option (Found Text) -> Bool :=
+  fun (lo : Nat) (hi : Nat) (o : Option (Found Text)) =>
+    option false
+      (fun (f : Found Text) => boolAnd (natEqB (foundStart f) lo) (natEqB (foundEnd f) hi))
+      o
+
+def sameFoundOpt : Option (Found Text) -> Option (Found Text) -> Bool :=
+  fun (a : Option (Found Text)) (b : Option (Found Text)) =>
+    option (isNoneFound b)
+      (fun (fa : Found Text) => isFoundAt (foundStart fa) (foundEnd fa) b)
+      a
+
+def sameTextList : List Text -> List Text -> Bool :=
+  fun (xs : List Text) (ys : List Text) =>
+    boolAnd (natEqB (listLen xs) (listLen ys))
+            (textEq (textJoin "\u{1}" xs) (textJoin "\u{1}" ys))
+
+def encFoundList : List (Found Text) -> List Text :=
+  fun (fs : List (Found Text)) =>
+    map (fun (f : Found Text) => "{intToText (natToInt (foundStart f))}:{intToText (natToInt (foundEnd f))}") fs
+
+def sameFoundList : List (Found Text) -> List (Found Text) -> Bool :=
+  fun (xs : List (Found Text)) (ys : List (Found Text)) =>
+    sameTextList (encFoundList xs) (encFoundList ys)
+
+def allTrue : List Bool -> Bool :=
+  fun (xs : List Bool) => fold (fun (b : Bool) (acc : Bool) => boolAnd b acc) true xs
+
+-- Layer P equality on a sample text list: patMatchWhole, patMatchPrefix, patFind.
+def eqP : Pattern Text -> Pattern Text -> List Text -> Bool :=
+  fun (p : Pattern Text) (q : Pattern Text) (ws : List Text) =>
+    allTrue
+      (map
+        (fun (w : Text) =>
+          boolAnd (boolEq (isWhole p w) (isWhole q w))
+          (boolAnd (sameFoundOpt (patMatchPrefix p w) (patMatchPrefix q w))
+                   (sameFoundOpt (patFind p w) (patFind q w))))
+        ws)
+
+-- Layer L/C equality on a sample text list (forgets order): patMatchWhole and patContains.
+def eqLC : Pattern Text -> Pattern Text -> List Text -> Bool :=
+  fun (p : Pattern Text) (q : Pattern Text) (ws : List Text) =>
+    allTrue
+      (map
+        (fun (w : Text) =>
+          boolAnd (boolEq (isWhole p w) (isWhole q w))
+                  (boolEq (patContains p w) (patContains q w)))
+        ws)
+
+-- Derivations from patScan (design section 4).
+def scanJoin : Text -> List (Piece Text) -> Text :=
+  fun (w : Text) (ps : List (Piece Text)) =>
+    textJoin ""
+      (map
+        (fun (pc : Piece Text) =>
+          fold (fun (g : Text) => g)
+               (fun (f : Found Text) => textSlice w (foundStart f) (foundEnd f))
+               pc)
+        ps)
+
+def scanFindAll : List (Piece Text) -> List (Found Text) :=
+  fun (ps : List (Piece Text)) =>
+    fold
+      (fun (pc : Piece Text) (acc : List (Found Text)) =>
+        fold (fun (_ : Text) => acc)
+             (fun (f : Found Text) => cons f acc)
+             pc)
+      []
+      ps
+
+def scanCount : List (Piece Text) -> Nat :=
+  fun (ps : List (Piece Text)) => listLen (scanFindAll ps)
+
+def scanSplit : List (Piece Text) -> List Text :=
+  fun (ps : List (Piece Text)) =>
+    fold
+      (fun (pc : Piece Text) (acc : List Text) =>
+        fold (fun (g : Text) => cons g acc)
+             (fun (_ : Found Text) => acc)
+             pc)
+      []
+      ps
+
+def scanReplaceAll : (Text -> Text) -> List (Piece Text) -> Text :=
+  fun (r : Text -> Text) (ps : List (Piece Text)) =>
+    textJoin ""
+      (map
+        (fun (pc : Piece Text) =>
+          fold (fun (g : Text) => g)
+               (fun (f : Found Text) => r (foundValue f))
+               pc)
+        ps)
+
+def revPieces : List (Piece Text) -> List (Piece Text) :=
+  fun (pcs : List (Piece Text)) =>
+    fold (fun (x : Piece Text) (a : List (Piece Text)) => listAppend a [x]) [] pcs
+
+def revTexts : List Text -> List Text :=
+  fun (xs : List Text) =>
+    fold (fun (x : Text) (a : List Text) => listAppend a [x]) [] xs
+
+def scanReplaceFirstState : Text -> (Text -> Text) -> List (Piece Text) -> Prod Bool (List Text) :=
+  fun (w : Text) (r : Text -> Text) (pcs : List (Piece Text)) =>
+    fold
+      (fun (pc : Piece Text) (st : Prod Bool (List Text)) =>
+        fold
+          (fun (g : Text) => pair (first st) (cons g (second st)))
+          (fun (f : Found Text) =>
+            boolIf (first st)
+              (pair true (cons (textSlice w (foundStart f) (foundEnd f)) (second st)))
+              (pair true (cons (r (foundValue f)) (second st))))
+          pc)
+      (pair false [])
+      (revPieces pcs)
+
+def scanReplaceFirst : Text -> (Text -> Text) -> List (Piece Text) -> Text :=
+  fun (w : Text) (r : Text -> Text) (ps : List (Piece Text)) =>
+    textJoin "" (revTexts (second (scanReplaceFirstState w r ps)))
+
+def checkScanLawsWith : Pattern Text -> (Text -> Text) -> Text -> List (Piece Text) -> Bool :=
+  fun (p : Pattern Text) (r : Text -> Text) (w : Text) (ps : List (Piece Text)) =>
+    boolAnd (textEq (scanJoin w ps) w)
+    (boolAnd (sameFoundList (scanFindAll ps) (patFindAll p w))
+    (boolAnd (natEqB (scanCount ps) (patCount p w))
+    (boolAnd (sameTextList (scanSplit ps) (patSplit p w))
+    (boolAnd (textEq (scanReplaceAll r ps) (patReplaceAll p r w))
+             (textEq (scanReplaceFirst w r ps) (patReplaceFirst p r w))))))
+
+def checkScanLaws : Pattern Text -> (Text -> Text) -> Text -> Bool :=
+  fun (p : Pattern Text) (r : Text -> Text) (w : Text) =>
+    checkScanLawsWith p r w (patScan p w)
+
+def sampleTexts : List Text :=
+  ["", "a", "b", "aa", "ab", "ba", "aba", "aab", "abc", "abbc", "cab"]
+
+-- 1. Primitives and ASCII character sets (Q-S4-13).
+def t_primitives_basic : Bool :=
+  boolAnd (boolNot (patContains nothing ""))
+  (boolAnd (boolNot (patContains nothing "abc"))
+  (boolAnd (isWhole (matched empty) "")
+  (boolAnd (boolNot (isWhole (matched empty) "a"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched empty) "abc"))
+  (boolAnd (isWhole (matched (literal "")) "")
+  (boolAnd (isWhole (matched (literal "abc")) "abc")
+  (boolAnd (isWhole (matched (literal "a\u{e9}\u{20ac}\u{1f600}z")) "a\u{e9}\u{20ac}\u{1f600}z")
+  (boolAnd (isFoundAt 1 4 (patFind (matched (literal "bcd")) "abcde"))
+           (isNoneFound (patFind (matched (literal "xyz")) "abcde"))))))))))
+
+def t_char_sets_ascii : Bool :=
+  boolAnd (isWhole (matched anyChar) "a")
+  (boolAnd (isWhole (matched anyChar) "\n")
+  (boolAnd (isWhole (matched anyChar) "\u{1f600}")
+  (boolAnd (boolNot (isWhole (matched anyChar) ""))
+  (boolAnd (isWhole (matched notNewline) "a")
+  (boolAnd (isWhole (matched notNewline) "\r")
+  (boolAnd (isWhole (matched notNewline) "\u{1f600}")
+  (boolAnd (boolNot (isWhole (matched notNewline) "\n"))
+  (boolAnd (isWhole (matched (exactly 10 digit)) "0123456789")
+  (boolAnd (boolNot (isWhole (matched digit) "/"))
+  (boolAnd (boolNot (isWhole (matched digit) ":"))
+  (boolAnd (boolNot (isWhole (matched digit) "\u{0660}"))
+  (boolAnd (isWhole (matched (oneOrMore letter)) "AZaz")
+  (boolAnd (boolNot (isWhole (matched letter) "_"))
+  (boolAnd (boolNot (isWhole (matched letter) "\u{e9}"))
+  (boolAnd (isWhole (matched (exactly 6 whitespace)) " \t\n\u{0b}\u{0c}\r")
+  (boolAnd (boolNot (isWhole (matched whitespace) "\u{00a0}"))
+  (boolAnd (isWhole (matched (oneOrMore wordChar)) "AZaz09_")
+  (boolAnd (boolNot (isWhole (matched wordChar) "-"))
+           (boolNot (isWhole (matched wordChar) "\u{e9}"))))))))))))))))))))
+
+def t_oneof_inrange : Bool :=
+  boolAnd (boolNot (patContains (oneOf "") "abc"))
+  (boolAnd (isWhole (matched (oneOrMore (oneOf "aeiou"))) "uoiea")
+  (boolAnd (boolNot (isWhole (matched (oneOf "aeiou")) "x"))
+  (boolAnd (isWhole (matched (exactly 2 (oneOf "\u{e9}\u{1f600}"))) "\u{1f600}\u{e9}")
+  (boolAnd (isWhole (matched (oneOrMore (inRange "a" "f"))) "abcdef")
+  (boolAnd (boolNot (isWhole (matched (inRange "a" "f")) "g"))
+  (boolAnd (eqP (matched (inRange "0" "9")) (matched digit) ["", "0", "5", "9", "/", ":", "a"])
+  (boolAnd (boolNot (patContains (inRange "z" "a") "abcdefz"))
+  (boolAnd (isWhole (matched (inRange "\u{00e0}" "\u{00ff}")) "\u{00e9}")
+  (boolAnd (boolNot (isWhole (matched (inRange "\u{00e0}" "\u{00ff}")) "a"))
+           (isWhole (matched (exactly 2 (inRange "a" "\u{00e9}"))) "z\u{00e9}"))))))))))
+
+def csTexts : List Text :=
+  ["", "0", "9", "a", "\n", " ", "\u{e9}", "\u{1f600}", "a0", "ab", "ac", "xaby"]
+
+def t_any_char_except : Bool :=
+  boolAnd (eqP (matched (anyCharExcept (literal "\n"))) (matched notNewline) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept nothing)) (matched anyChar) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept anyChar)) (matched nothing) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept (anyCharExcept digit))) (matched digit) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept digit)) (matched (then (notAhead digit) anyChar)) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept (or digit whitespace))) (matched (then (notAhead (or digit whitespace)) anyChar)) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept (oneOf "\u{e9}"))) (matched (then (notAhead (oneOf "\u{e9}")) anyChar)) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept (literal "ab"))) (matched (then (notAhead (literal "ab")) anyChar)) csTexts)
+  (boolAnd (eqP (matched (anyCharExcept empty)) (matched nothing) csTexts)
+  (boolAnd (isFoundAt 0 1 (patMatchPrefix (matched (anyCharExcept (literal "ab"))) "ac"))
+  (boolAnd (isNoneFound (patMatchPrefix (matched (anyCharExcept (literal "ab"))) "ab"))
+           (isFoundAt 1 2 (patFind (matched (anyCharExcept (literal "ab"))) "ab"))))))))))))
+
+-- 2. Kleene algebra laws (design section 5).
+def pAab : Pattern Unit := or (literal "a") (literal "ab")
+def pB : Pattern Unit := literal "b"
+def pCa : Pattern Unit := or (literal "c") (literal "a")
+
+def t_kleene_laws : Bool :=
+  boolAnd (eqP (matched (or (or pAab pB) pCa)) (matched (or pAab (or pB pCa))) sampleTexts)
+  (boolAnd (eqP (matched (or pAab nothing)) (matched pAab) sampleTexts)
+  (boolAnd (eqP (matched (or nothing pAab)) (matched pAab) sampleTexts)
+  (boolAnd (eqP (matched (or pAab pAab)) (matched pAab) sampleTexts)
+  (boolAnd (eqP (matched (then (then pAab pB) pCa)) (matched (then pAab (then pB pCa))) sampleTexts)
+  (boolAnd (eqP (matched (then pAab empty)) (matched pAab) sampleTexts)
+  (boolAnd (eqP (matched (then empty pAab)) (matched pAab) sampleTexts)
+  (boolAnd (eqP (matched (then pAab nothing)) (matched nothing) sampleTexts)
+  (boolAnd (eqP (matched (then nothing pAab)) (matched nothing) sampleTexts)
+  (boolAnd (eqP (matched (then (or pAab pB) pCa)) (matched (or (then pAab pCa) (then pB pCa))) sampleTexts)
+  (boolAnd (eqLC (matched (or pAab pB)) (matched (or pB pAab)) sampleTexts)
+           (eqLC (matched (then pAab (or (literal "c") (literal "b"))))
+                 (matched (or (then pAab (literal "c")) (then pAab (literal "b"))))
+                 sampleTexts)))))))))))
+
+-- Layer P counter-vectors (design section 5): commutativity of or and left distributivity fail.
+def t_layer_p_counter_vectors : Bool :=
+  boolAnd (isFoundAt 0 1 (patMatchPrefix (matched (or (literal "a") (literal "ab"))) "ab"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (or (literal "ab") (literal "a"))) "ab"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (then pAab (or (literal "c") (literal "b")))) "abc"))
+           (isFoundAt 0 3 (patMatchPrefix (matched (or (then pAab (literal "c")) (then pAab (literal "b")))) "abc"))))
+
+-- Kleene star and derived combinator laws.
+def pA : Pattern Unit := literal "a"
+def starTexts : List Text := ["", "a", "aa", "aaa", "aaaa", "b", "aab"]
+
+def t_derived_laws : Bool :=
+  boolAnd (eqP (matched (zeroOrMore nothing)) (matched empty) starTexts)
+  (boolAnd (eqP (matched (zeroOrMore empty)) (matched empty) starTexts)
+  (boolAnd (eqP (matched (zeroOrMore pA)) (or (matched (then pA (zeroOrMore pA))) (matched empty)) starTexts)
+  (boolAnd (eqP (matched (zeroOrMoreFewest pA)) (or (matched empty) (matched (then pA (zeroOrMoreFewest pA)))) starTexts)
+  (boolAnd (eqP (matched (oneOrMore pA)) (matched (then pA (zeroOrMore pA))) starTexts)
+  (boolAnd (eqP (matched (oneOrMoreFewest pA)) (matched (then pA (zeroOrMoreFewest pA))) starTexts)
+  (boolAnd (eqP (matched (optional pA)) (matched (or pA empty)) starTexts)
+  (boolAnd (eqP (matched (optionalFewest pA)) (matched (or empty pA)) starTexts)
+  (boolAnd (eqP (matched (exactly 0 pA)) (matched empty) starTexts)
+  (boolAnd (eqP (matched (exactly 1 pA)) (matched pA) starTexts)
+  (boolAnd (eqP (matched (exactly 3 pA)) (matched (then pA (then pA pA))) starTexts)
+  (boolAnd (eqP (matched (atLeast 0 pA)) (matched (zeroOrMore pA)) starTexts)
+  (boolAnd (eqP (matched (atLeast 1 pA)) (matched (oneOrMore pA)) starTexts)
+  (boolAnd (eqP (matched (atLeastFewest 0 pA)) (matched (zeroOrMoreFewest pA)) starTexts)
+  (boolAnd (eqP (matched (atLeastFewest 1 pA)) (matched (oneOrMoreFewest pA)) starTexts)
+  (boolAnd (eqP (matched (between 3 2 pA)) (matched nothing) starTexts)
+  (boolAnd (eqP (matched (between 0 0 pA)) (matched empty) starTexts)
+  (boolAnd (eqP (matched (between 2 2 pA)) (matched (exactly 2 pA)) starTexts)
+  (boolAnd (eqP (matched (between 0 1 pA)) (matched (optional pA)) starTexts)
+           (eqP (matched (betweenFewest 0 1 pA)) (matched (optionalFewest pA)) starTexts)))))))))))))))))))
+
+-- 3. Layer P preference vectors (more vs fewer, left-first or, left-first then).
+def t_preference : Bool :=
+  boolAnd (isFoundAt 0 4 (patMatchPrefix (matched (zeroOrMore pA)) "aaaa"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (zeroOrMoreFewest pA)) "aaaa"))
+  (boolAnd (isFoundAt 0 4 (patMatchPrefix (matched (oneOrMore pA)) "aaaa"))
+  (boolAnd (isFoundAt 0 1 (patMatchPrefix (matched (oneOrMoreFewest pA)) "aaaa"))
+  (boolAnd (isFoundAt 0 1 (patMatchPrefix (matched (optional pA)) "a"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (optionalFewest pA)) "a"))
+  (boolAnd (isFoundAt 0 5 (patMatchPrefix (matched (atLeast 2 pA)) "aaaaa"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (atLeastFewest 2 pA)) "aaaaa"))
+  (boolAnd (isFoundAt 0 4 (patMatchPrefix (matched (between 1 4 pA)) "aaaaa"))
+  (boolAnd (isFoundAt 0 1 (patMatchPrefix (matched (betweenFewest 1 4 pA)) "aaaaa"))
+  (boolAnd (isFoundAt 0 4 (patMatchPrefix (matched (then (oneOrMore anyChar) (literal "x"))) "axbxc"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (then (oneOrMoreFewest anyChar) (literal "x"))) "axbxc"))
+  (boolAnd (isFoundAt 0 7 (patMatchPrefix (matched (then (zeroOrMore anyChar) (literal "b"))) "aabaaab"))
+           (isFoundAt 0 3 (patMatchPrefix (matched (then (zeroOrMoreFewest anyChar) (literal "b"))) "aabaaab"))))))))))))))
+
+-- 4. Empty iteration vectors (nonempty iteration rule).
+def t_empty_iteration : Bool :=
+  boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (zeroOrMore (zeroOrMore pA))) "aa"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (zeroOrMore (zeroOrMore pA))) "b"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (zeroOrMore (optional pA))) "aa"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (zeroOrMoreFewest (optional pA))) "aa"))
+  (boolAnd (isFoundAt 0 3 (patMatchPrefix (matched (then (zeroOrMoreFewest (optional pA)) pB)) "aab"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (zeroOrMore (or empty pA))) "aa"))
+  (boolAnd (isFoundAt 0 1 (patMatchPrefix (matched (oneOrMore (or empty pA))) "a"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (oneOrMore empty)) "abc"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (zeroOrMore (zeroOrMore empty))) "abc"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (oneOrMore textStart)) "a"))
+  (boolAnd (natEqB (patCount (oneOrMore textStart) "abc") 1)
+  (boolAnd (isFoundAt 0 3 (patMatchPrefix (matched (zeroOrMore (then (optional pA) (optional pB)))) "abb"))
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (atLeast 2 (optional pA))) ""))
+           (isFoundAt 0 3 (patMatchPrefix (matched (atLeast 2 (optional pA))) "aaa"))))))))))))))
+
+-- 5. Anchors, word boundaries, lookarounds, and test Boolean algebra laws.
+def pyEndPat : Pattern (Option Unit) := thenSkip (optional (literal "\n")) textEnd
+
+def t_anchors_boundaries : Bool :=
+  boolAnd (isWhole (matched (then textStart (then (literal "ab") textEnd))) "ab")
+  (boolAnd (boolNot (patContains (then (literal "a") textEnd) "a\n"))
+  (boolAnd (patContains (then (literal "a") pyEndPat) "a\n")
+  (boolAnd (textEq (patReplaceAll lineStart (fun (_ : Unit) => ">") "a\nb\n") ">a\n>b\n>")
+  (boolAnd (textEq (patReplaceAll lineEnd (fun (_ : Unit) => "$") "a\nb") "a$\nb$")
+  (boolAnd (isFoundAt 2 3 (patFind (matched (then lineStart (literal "b"))) "a\nb\nc"))
+  (boolAnd (isFoundAt 0 1 (patFind (matched (then (literal "a") lineEnd)) "a\nb"))
+  (boolAnd (boolNot (patContains wordBoundary ""))
+  (boolAnd (patContains notWordBoundary "")
+  (boolAnd (natEqB (patCount (then wordBoundary (then (oneOrMore wordChar) wordBoundary)) "foo bar_2 baz!") 3)
+  (boolAnd (isFoundAt 0 3 (patFind (matched (then wordBoundary (then (literal "foo") wordBoundary))) "foo-bar"))
+  (boolAnd (isNoneFound (patFind (matched (then wordBoundary (then (literal "foo") wordBoundary))) "foobar"))
+           (isFoundAt 0 3 (patFind (matched (then (literal "foo") notWordBoundary)) "foobar")))))))))))))
+
+def t_lookaround : Bool :=
+  boolAnd (isFoundAt 3 4 (patFind (matched (then (literal "a") (ahead (literal "b")))) "ac ab"))
+  (boolAnd (isFoundAt 3 4 (patFind (matched (then (literal "a") (notAhead (literal "b")))) "ab ac"))
+  (boolAnd (isFoundAt 3 4 (patFind (matched (then (behind (literal "a")) (literal "b"))) "cbab"))
+  (boolAnd (isFoundAt 3 4 (patFind (matched (then (notBehind (literal "a")) (literal "b"))) "abcb"))
+  -- Variable-length lookbehind (linear forward pass).
+  (boolAnd (isFoundAt 4 5 (patFind (matched (then (behind (then (literal "x") (oneOrMore digit))) (literal "z"))) "x123z"))
+  (boolAnd (isNoneFound (patFind (matched (then (behind (then (literal "x") (oneOrMore digit))) (literal "z"))) "xz"))
+  -- Nested lookarounds (post-order evaluation).
+  (boolAnd (isFoundAt 0 0 (patMatchPrefix (matched (ahead (then (literal "a") (ahead (literal "b"))))) "ab"))
+  (boolAnd (isNoneFound (patMatchPrefix (matched (ahead (then (literal "a") (ahead (literal "b"))))) "ac"))
+  (boolAnd (isFoundAt 3 3 (patFind (matched (behind (then (behind (literal "a")) (literal "b")))) "cab"))
+  (boolAnd (isNoneFound (patFind (matched (behind (then (behind (literal "a")) (literal "b")))) "ccb"))
+           (isFoundAt 1 1 (patFind (matched (ahead (behind (literal "a")))) "ab")))))))))))
+
+def testLawTexts : List Text := ["", "a", "ab", "a\nb", "foo bar", "ab12cd"]
+def testWordStart : Pattern Unit := ahead wordChar
+
+def t_test_laws : Bool :=
+  boolAnd (eqP (matched (then wordBoundary testWordStart)) (matched (then testWordStart wordBoundary)) testLawTexts)
+  (boolAnd (eqP (matched (then wordBoundary wordBoundary)) (matched wordBoundary) testLawTexts)
+  (boolAnd (eqP (matched (then testWordStart testWordStart)) (matched testWordStart) testLawTexts)
+  (boolAnd (eqP (matched (then wordBoundary notWordBoundary)) (matched nothing) testLawTexts)
+  (boolAnd (eqP (matched (or wordBoundary notWordBoundary)) (matched empty) testLawTexts)
+  (boolAnd (eqP (matched (then (ahead pB) (notAhead pB))) (matched nothing) testLawTexts)
+  (boolAnd (eqP (matched (or (ahead pB) (notAhead pB))) (matched empty) testLawTexts)
+  (boolAnd (eqP (matched (then (behind pB) (notBehind pB))) (matched nothing) testLawTexts)
+  (boolAnd (eqP (matched (or (behind pB) (notBehind pB))) (matched empty) testLawTexts)
+  (boolAnd (eqP (matched (ahead nothing)) (matched nothing) testLawTexts)
+  (boolAnd (eqP (matched (notAhead nothing)) (matched empty) testLawTexts)
+  (boolAnd (eqP (matched (ahead empty)) (matched empty) testLawTexts)
+  (boolAnd (eqP (matched (notAhead empty)) (matched nothing) testLawTexts)
+  (boolAnd (eqP (matched (behind nothing)) (matched nothing) testLawTexts)
+  (boolAnd (eqP (matched (notBehind nothing)) (matched empty) testLawTexts)
+  (boolAnd (eqP (matched (behind empty)) (matched empty) testLawTexts)
+           (eqP (matched (notBehind empty)) (matched nothing) testLawTexts))))))))))))))))
+
+-- 6. Scan laws and 5 derived functions (patFindAll, patReplaceAll, patReplaceFirst, patSplit, patCount).
+def repX : Text -> Text := fun (_ : Text) => "X"
+def repDash : Text -> Text := fun (_ : Text) => "-"
+
+def t_scan_laws : Bool :=
+  boolAnd (checkScanLaws (matched (literal ",")) repX ",a,,b,")
+  (boolAnd (checkScanLaws (matched (literal ",")) repX "")
+  (boolAnd (checkScanLaws (matched (literal ",")) repX "abc")
+  (boolAnd (checkScanLaws (matched (oneOrMore digit)) repX "a12b345c")
+  (boolAnd (checkScanLaws (matched nothing) repX "abc")
+  (boolAnd (checkScanLaws (matched nothing) repX "")
+  (boolAnd (checkScanLaws (matched empty) repDash "")
+  (boolAnd (checkScanLaws (matched empty) repDash "ab")
+  (boolAnd (checkScanLaws (matched (zeroOrMore (literal "a"))) repDash "aba")
+  (boolAnd (checkScanLaws (matched (zeroOrMore (literal "a"))) repDash "a")
+  (boolAnd (checkScanLaws (matched textStart) repDash "abc")
+  (boolAnd (checkScanLaws (matched lineStart) repDash "a\nb\n")
+  (boolAnd (checkScanLaws (matched wordBoundary) repDash "hi there")
+  (boolAnd (checkScanLaws (matched (literal "\u{e9}")) repX "\u{e9}a\u{1f600}\u{e9}")
+  (boolAnd (checkScanLaws (matched (then (behind (literal "a")) (literal "b"))) repX "abab")
+  -- Concrete checks on patSplit / patReplaceAll / patReplaceFirst.
+  (boolAnd (sameTextList (patSplit (literal ",") ",a,,b,") ["", "a", "", "b", ""])
+  (boolAnd (textEq (patReplaceAll empty (fun (_ : Unit) => "-") "ab") "-a-b-")
+  (boolAnd (textEq (patReplaceFirst empty (fun (_ : Unit) => "-") "ab") "-ab")
+           (textEq (patReplaceFirst (oneOrMore digit) (fun (_ : List Unit) => "X") "a12b34c") "aXb34c"))))))))))))))))))
+
+-- 7. Position law: code point indices matching textSlice and textFind on multi-byte UTF-8.
+def posText : Text := "a\u{e9}\u{20ac}\u{1f600}z\u{e9}"
+
+def checkSliceFound : Text -> Text -> Option (Found Text) -> Bool :=
+  fun (w : Text) (want : Text) (o : Option (Found Text)) =>
+    option false (fun (f : Found Text) => textEq (textSlice w (foundStart f) (foundEnd f)) want) o
+
+def idxEqFound : Option Nat -> Option (Found Text) -> Bool :=
+  fun (on : Option Nat) (ofnd : Option (Found Text)) =>
+    option false
+      (fun (n : Nat) => option false (fun (f : Found Text) => natEqB n (foundStart f)) ofnd)
+      on
+
+def t_position_law : Bool :=
+  boolAnd (isFoundAt 2 4 (patFind (matched (literal "\u{20ac}\u{1f600}")) posText))
+  (boolAnd (checkSliceFound posText "\u{20ac}\u{1f600}" (patFind (matched (literal "\u{20ac}\u{1f600}")) posText))
+  (boolAnd (idxEqFound (textFind "\u{20ac}\u{1f600}" posText) (patFind (matched (literal "\u{20ac}\u{1f600}")) posText))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (then (literal "a") anyChar)) posText))
+  (boolAnd (checkSliceFound posText "a\u{e9}" (patMatchPrefix (matched (then (literal "a") anyChar)) posText))
+  (boolAnd (natEqB (listLen (patFindAll (literal "\u{e9}") posText)) 2)
+  (boolAnd (isFoundAt 1 2 (listGet (patFindAll (matched (literal "\u{e9}")) posText) 0))
+           (isFoundAt 5 6 (listGet (patFindAll (matched (literal "\u{e9}")) posText) 1))))))))
+
+-- 8. Resource rule vector (Q-S4-15): between 0 4600 on a character set.
+def d10 : Text := "0123456789"
+def d20 : Text := textConcat d10 d10
+def d40 : Text := textConcat d20 d20
+def d80 : Text := textConcat d40 d40
+def d160 : Text := textConcat d80 d80
+def d320 : Text := textConcat d160 d160
+def d640 : Text := textConcat d320 d320
+def d1280 : Text := textConcat d640 d640
+def d2560 : Text := textConcat d1280 d1280
+def d5120 : Text := textConcat d2560 d2560
+def d4600 : Text := textSlice d5120 0 4600
+def d4601 : Text := textSlice d5120 0 4601
+
+def pat4600 : Pattern Text := matched (between 0 4600 digit)
+def pat1to4600 : Pattern (List Unit) := between 1 4600 digit
+def guard4600 : Pattern Text := matched (then (between 0 4600 (anyCharExcept (literal "\n"))) (literal "Z"))
+
+def t_between_4600_set : Bool :=
+  boolAnd (natEqB (textLen d4600) 4600)
+  (boolAnd (isWhole pat4600 d4600)
+  (boolAnd (boolNot (isWhole pat4600 d4601))
+  (boolAnd (isFoundAt 0 4600 (patMatchPrefix pat4600 d4601))
+  (boolAnd (natEqB (patCount pat1to4600 d4601) 2)
+  (boolAnd (isFoundAt 0 4601 (patFind guard4600 (textConcat d4600 "Z")))
+  (boolAnd (isFoundAt 1 4602 (patFind guard4600 (textConcat d4601 "Z")))
+  (boolAnd (isNoneFound (patFind guard4600 (textConcat d4600 "X")))
+           (boolNot (patContains (then textStart guard4600) (textConcat d4601 "Z"))))))))))
+
+-- 9. Adversarial bounded-repeat and lookaround-repeat vectors.
+def guard4600Fewest : Pattern Text := matched (then (betweenFewest 0 4600 (anyCharExcept (literal "\n"))) (literal "Z"))
+
+def t_rep_cs_adversarial : Bool :=
+  boolAnd (isFoundAt 0 4 (patMatchPrefix (matched (then (or (literal "aa") (literal "a")) (between 0 2 (literal "a")))) "aaaa"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (then (or (literal "aa") (literal "a")) (betweenFewest 0 2 (literal "a")))) "aaaa"))
+  (boolAnd (isFoundAt 0 4 (patMatchPrefix (matched (then (between 1 3 digit) (or (literal "23") (literal "34")))) "1234"))
+  (boolAnd (isFoundAt 0 3 (patMatchPrefix (matched (then (betweenFewest 1 3 digit) (or (literal "23") (literal "34")))) "1234"))
+  (boolAnd (isFoundAt 0 3 (patFind (matched (then (between 1 3 digit) (or (literal "x") (literal "1y")))) "11y"))
+  (boolAnd (isFoundAt 1 5 (patFind (matched (then (between 1 3 digit) (literal "a"))) "1234a"))
+  (boolAnd (isFoundAt 1 5 (patFind (matched (then (betweenFewest 1 3 digit) (literal "a"))) "1234a"))
+  (boolAnd (isFoundAt 0 4 (patMatchPrefix (matched (then (between 0 2 pA) (between 0 2 pA))) "aaaaa"))
+  (boolAnd (isFoundAt 0 2 (patMatchPrefix (matched (then (betweenFewest 1 3 pA) pA)) "aaaa"))
+  (boolAnd (isFoundAt 0 4601 (patFind guard4600Fewest (textConcat d4600 "Z")))
+  (boolAnd (isFoundAt 1 4602 (patFind guard4600Fewest (textConcat d4601 "Z")))
+  (boolAnd (isFoundAt 0 1 (patFind (matched (then (literal "A") (ahead (then (between 0 4600 digit) (literal "Z"))))) (textConcat "A" (textConcat d4600 "Z"))))
+  (boolAnd (isFoundAt 4601 4602 (patFind (matched (then (behind (then (literal "A") (between 0 4600 digit))) (literal "Z"))) (textConcat "A" (textConcat d4600 "Z"))))
+           (isNoneFound (patFind (matched (then (behind (then (literal "A") (between 0 4600 digit))) (literal "Z"))) (textConcat "A" (textConcat d4601 "Z"))))))))))))))))
+
+-- 10. Found and Piece C-core constructors, projections, fold, and definitional Path laws (Q-S4-20 (a)).
+def mkGap : Piece Unit := pieceGap "abc"
+def mkHit : Piece Unit := pieceHit (found 2 5 unit)
+
+def t_found_piece_ops : Bool :=
+  boolAnd (natEqB (foundStart (found 2 5 unit)) 2)
+  (boolAnd (natEqB (foundEnd (found 2 5 unit)) 5)
+  (boolAnd (textEq (fold (fun (t : Text) => t) (fun (_ : Found Unit) => "") mkGap) "abc")
+           (natEqB (fold (fun (_ : Text) => 0) (fun (f : Found Unit) => foundEnd f) mkHit) 5)))
+
+def p_pat_contains_refl : Path Bool (patContains (oneOrMore digit) "ab12cd") true := refl
+def p_pat_count_refl : Path Nat (patCount (oneOrMore digit) "1a22b333") 3 := refl
+def p_pat_split_refl : Path (List Text) (patSplit (literal ",") "a,b,c") ["a", "b", "c"] := refl
+def p_pat_replace_refl : Path Text (patReplaceAll (oneOrMore digit) (fun (_ : List Unit) => "#") "a12b3") "a#b#" := refl

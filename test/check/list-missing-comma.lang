@@ -1,0 +1,2 @@
+-- S4 U3: missing comma between two literals parses as application and fails at check.
+def bad : List Int := [1 2]

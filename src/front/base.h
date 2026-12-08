@@ -36,4 +36,15 @@ int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ..
 /* Prints `langc: CODE: DEF: message`. */
 void diag_print(const Diag *diag, FILE *out);
 
+/* RFC 3629 UTF-8 helpers (S4 U2, Q-S4-3 (a)). */
+/* Returns byte width 1..4 of the valid UTF-8 scalar at S[POS], or 0 on error. */
+size_t utf8_step(const unsigned char *s, size_t len, size_t pos, uint32_t *cp);
+/* Returns 1 when S[0..LEN) is valid UTF-8, else 0. */
+int utf8_valid(const unsigned char *s, size_t len);
+/* Checks S[0..LEN) for valid UTF-8. On failure, sets *OFFSET to the first bad
+   byte offset and *TRUNCATED to 1 when a suffix could complete valid UTF-8. */
+int utf8_check(const unsigned char *s, size_t len, size_t *offset, int *truncated);
+/* Encodes valid Unicode scalar CP into OUT[0..4). Returns width 1..4, or 0 on invalid scalar. */
+size_t utf8_encode(uint32_t cp, unsigned char out[4]);
+
 #endif

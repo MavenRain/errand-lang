@@ -1,0 +1,2 @@
+-- S4 U3: inferred mapInsert key type must be Text, Bytes, Int or Nat.
+def bad : Nat := mapSize (mapInsert mapEmpty true 1)

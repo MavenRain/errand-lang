@@ -1,0 +1,2 @@
+-- S4 U5c: pattern combinators reject non-Pattern arguments.
+def bad : Pattern Text := matched "abc"

@@ -1,0 +1,2 @@
+-- S4 U3: kit mapGet remains kit-only in guest mode.
+def bad : Map Nat Nat -> Nat := fun (m : Map Nat Nat) => mapGet m 0

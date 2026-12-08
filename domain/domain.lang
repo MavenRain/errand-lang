@@ -283,3 +283,62 @@ family DepW := depLeaf (depVal : Nat) | depNode (depStep : (n : Nat) -> Fin n ->
 family MiniScript (A : Type 0) := msPure (msVal : A) | msAsk (msNext : Sum Unit Unit -> MiniScript A)
 -- One-constructor W-type record for the OP_PROJ lowering refusal (Q-S2-1, D-6).
 family WRec := wRec (wRecTag : Nat) (wRecNext : Sum Unit Unit -> WRec)
+
+-- S4 B2 (Q-S4-1 (a)): fallible Result E A cell and monad operations.
+family Result (E : Type 0) (A : Type 0) := resOk (resOkVal : A) | resErr (resErrVal : E)
+def resultPure : (E : Type 0) -> (A : Type 0) -> A -> Result E A :=
+  fun (E : Type 0) (A : Type 0) (a : A) => resOk E A a
+def resultCase : (E : Type 0) -> (A : Type 0) -> (B : Type 0) -> (E -> B) -> (A -> B) -> Result E A -> B :=
+  fun (E : Type 0) (A : Type 0) (B : Type 0) (onErr : E -> B) (onOk : A -> B) (r : Result E A) =>
+    fold onOk onErr r
+def resultMap : (E : Type 0) -> (A : Type 0) -> (B : Type 0) -> (A -> B) -> Result E A -> Result E B :=
+  fun (E : Type 0) (A : Type 0) (B : Type 0) (f : A -> B) (r : Result E A) =>
+    fold (fun (a : A) => resOk E B (f a)) (fun (e : E) => resErr E B e) r
+def resultBind : (E : Type 0) -> (A : Type 0) -> (B : Type 0) -> Result E A -> (A -> Result E B) -> Result E B :=
+  fun (E : Type 0) (A : Type 0) (B : Type 0) (r : Result E A) (f : A -> Result E B) =>
+    fold f (fun (e : E) => resErr E B e) r
+
+-- S4 B1 (Q-S4-1 (a), E-5): UTF-8 decode error sum and total decoder.
+family Utf8Err := utf8InvalidByte (utf8BadOffset : Nat) | utf8Truncated (utf8TruncOffset : Nat)
+def bytesDecodeUtf8 : Bytes -> Result Utf8Err Text :=
+  fun (b : Bytes) =>
+    option
+      (option
+        (resErr Utf8Err Text (utf8InvalidByte 0))
+        (fun (p : Prod Nat Bool) =>
+          resErr Utf8Err Text (boolIf (second p) (utf8Truncated (first p)) (utf8InvalidByte (first p))))
+        (bytesUtf8Error b))
+      (fun (s : Text) => resOk Utf8Err Text s)
+      (bytesToText b)
+
+-- S4 B5 (Q-S4-1 (a), Q-S4-7 (a)): RFC 8259 JSON parse error sum and total parser.
+family JsonErr :=
+  jsonUnexpected (jsonUnexpectedAt : Nat)
+  | jsonTruncated (jsonTruncatedAt : Nat)
+  | jsonTrailing (jsonTrailingAt : Nat)
+  | jsonBadEscape (jsonBadEscapeAt : Nat)
+  | jsonBadSurrogate (jsonBadSurrogateAt : Nat)
+  | jsonControlChar (jsonControlCharAt : Nat)
+  | jsonBadNumber (jsonBadNumberAt : Nat)
+  | jsonDuplicateKey (jsonDuplicateKeyAt : Nat)
+  | jsonTooDeep (jsonTooDeepAt : Nat)
+
+def jsonParse : Text -> Result JsonErr Json :=
+  fun (t : Text) =>
+    option
+      (option
+        (resErr JsonErr Json (jsonUnexpected 0))
+        (fun (p : Prod Nat Nat) =>
+          resErr JsonErr Json
+            (boolIf (intEq (natToInt (first p)) 1) (jsonTruncated (second p))
+            (boolIf (intEq (natToInt (first p)) 2) (jsonTrailing (second p))
+            (boolIf (intEq (natToInt (first p)) 3) (jsonBadEscape (second p))
+            (boolIf (intEq (natToInt (first p)) 4) (jsonBadSurrogate (second p))
+            (boolIf (intEq (natToInt (first p)) 5) (jsonControlChar (second p))
+            (boolIf (intEq (natToInt (first p)) 6) (jsonBadNumber (second p))
+            (boolIf (intEq (natToInt (first p)) 7) (jsonDuplicateKey (second p))
+            (boolIf (intEq (natToInt (first p)) 8) (jsonTooDeep (second p))
+                    (jsonUnexpected (second p)))))))))))
+        (jsonError t))
+      (fun (j : Json) => resOk JsonErr Json j)
+      (jsonDecode t)

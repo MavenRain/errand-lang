@@ -1,0 +1,101 @@
+-- S4 U4 B3 Text interpolation evaluation vectors (guest mode, Q-S4-3 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def greet : Text -> Text :=
+  fun (name : Text) => "hello, {name}!"
+
+def fmt3 : Text -> Text -> Text -> Text :=
+  fun (a : Text) (b : Text) (c : Text) => "a={a}, b={b}, c={c}"
+
+def adj2 : Text -> Text -> Text :=
+  fun (a : Text) (b : Text) => "{a}{b}"
+
+def adj3 : Text -> Text -> Text -> Text :=
+  fun (a : Text) (b : Text) (c : Text) => "{a}{b}{c}"
+
+def holeOnly : Text -> Text :=
+  fun (x : Text) => "{x}"
+
+-- A single hole with empty surrounding parts compiles directly to the hole term.
+def p_hole_only_id : (x : Text) -> Path Text (holeOnly x) x :=
+  fun (x : Text) => refl
+
+def t_interp_basic : Bool :=
+  boolAnd (textEq (greet "world") "hello, world!")
+          (textEq (greet "") "hello, !")
+
+def t_interp_multi_holes : Bool :=
+  boolAnd (textEq (fmt3 "1" "2" "3") "a=1, b=2, c=3")
+          (textEq "p={fmt3 "x" "y" "z"}; q={greet "ok"}" "p=a=x, b=y, c=z; q=hello, ok!")
+
+def t_interp_adjacent : Bool :=
+  boolAnd (textEq (adj2 "foo" "bar") "foobar")
+  (boolAnd (textEq (adj2 "" "bar") "bar")
+  (boolAnd (textEq (adj2 "foo" "") "foo")
+           (textEq (adj3 "a" "b" "c") "abc")))
+
+def t_interp_nested_string : Bool :=
+  boolAnd (textEq "{textUpper "x"}" "X")
+  (boolAnd (textEq "items=[{textJoin "," ["a", "b", "c"]}]" "items=[a,b,c]")
+  (boolAnd (textEq "r={textConcat "}" "!"}" "r=}!")
+           (textEq "b={option "" (fun (s : Text) => s) (bytesToText b"}")}" "b=}")))
+
+def t_interp_nested_interp : Bool :=
+  boolAnd (textEq "a={"{"b"}"}c" "a=bc")
+  (boolAnd (textEq "outer={textConcat "l={"left"}" ",r={"right"}"}" "outer=l=left,r=right")
+           (textEq "wrap={greet "inner={intToText 7}"}" "wrap=hello, inner=7!"))
+
+def t_interp_escaped_brace : Bool :=
+  boolAnd (textEq "\{x}" (textConcat "\{" "x}"))
+  (boolAnd (textEq "\{x}={"val"}" "\{x}=val")
+  (boolAnd (textEq "\{\{{"v"}}" "\{\{v}")
+  (boolAnd (textEq "a}b" "a}b")
+           (textEq "{"v"}}" "v}"))))
+
+def t_interp_empty_parts : Bool :=
+  boolAnd (textEq "{""}" "")
+  (boolAnd (textEq "a{""}b" "ab")
+  (boolAnd (textEq "{""}{"mid"}{""}" "mid")
+  (boolAnd (textEq "{"a"}{""}{"b"}" "ab")
+           (textEq (holeOnly "solo") "solo"))))
+
+-- Local binders named textConcat cannot shadow interpolation desugaring.
+def shadowInt : Nat -> Text -> Text :=
+  fun (textConcat : Nat) (x : Text) => "n={intToText (natToInt textConcat)}:{x}"
+
+def shadowFun : (Text -> Text -> Text) -> Text -> Text :=
+  fun (textConcat : Text -> Text -> Text) (x : Text) => "a={x}, b={textConcat x x}"
+
+def t_interp_shadow_concat : Bool :=
+  boolAnd (textEq (shadowInt 42 "hi") "n=42:hi")
+          (textEq (shadowFun (fun (_ : Text) (_ : Text) => "BAD") "ok") "a=ok, b=BAD")
+
+-- Bytes literals never interpolate braces: b"{x}" stays 3 raw bytes.
+def t_interp_bytes_literal_no_interp : Bool :=
+  boolAnd (natEqB (bytesLen b"{x}") 3)
+  (boolAnd (bytesEq b"{x}" b"\x7b\x78\x7d")
+           (bytesEq (textToBytes "\{x}") b"{x}"))
+
+def t_interp_int_to_text : Bool :=
+  boolAnd (textEq "sum={intToText (intAdd 1 2)}!" "sum=3!")
+  (boolAnd (textEq "neg={intToText -98765432109876543210}" "neg=-98765432109876543210")
+           (textEq "{intToText 0}+{intToText 1}={intToText 1}" "0+1=1"))
+
+def t_interp_utf8 : Bool :=
+  boolAnd (textEq "caf\u{e9}={"ok"}\u{1f600}" "caf\u{e9}=ok\u{1f600}")
+          (natEqB (textLen "a={"\u{20ac}"}\u{1f600}") 4)
+
+def multilineHole : Text -> Text :=
+  fun (x : Text) =>
+    "val={
+      -- comment inside interpolation hole
+      textUpper x
+    }!"
+
+def t_interp_multiline_and_contexts : Bool :=
+  boolAnd (textEq (multilineHole "ab") "val=AB!")
+  (boolAnd (textEq (textJoin ":" ["{"a"}", "{"b"}"]) "a:b")
+           (textEq (textUpper "hi {"ok"}") "HI OK"))

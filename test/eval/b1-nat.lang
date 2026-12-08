@@ -1,0 +1,63 @@
+-- S4 U2 B1 guest Nat evaluation vectors (guest mode, Q-S4-2 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneNat : Option Nat -> Bool :=
+  fun (o : Option Nat) => option true (fun (_ : Nat) => false) o
+
+def isSomeNat : Nat -> Option Nat -> Bool :=
+  fun (want : Nat) (o : Option Nat) => option false (fun (n : Nat) => natEqB n want) o
+
+-- Hinted Nat literals at 0, 2^32 edges, and 2^64 - 1.
+def n0 : Nat := 0
+def n1 : Nat := 1
+def n32max : Nat := 4294967295
+def n32hi : Nat := 4294967296
+def n64max : Nat := 18446744073709551615
+
+def t_nat_to_int_edges : Bool :=
+  boolAnd (intEq (natToInt n0) 0)
+  (boolAnd (intEq (natToInt n1) 1)
+  (boolAnd (intEq (natToInt n32max) 4294967295)
+  (boolAnd (intEq (natToInt n32hi) 4294967296)
+           (intEq (natToInt n64max) 18446744073709551615))))
+
+-- intToNat at 0, -0, negative, 2^32 edges, 2^64 - 1, 2^64, 2^128.
+def t_int_to_nat_valid : Bool :=
+  boolAnd (isSomeNat n0 (intToNat 0))
+  (boolAnd (isSomeNat n0 (intToNat -0))
+  (boolAnd (isSomeNat n1 (intToNat 1))
+  (boolAnd (isSomeNat n32max (intToNat 4294967295))
+  (boolAnd (isSomeNat n32hi (intToNat 4294967296))
+           (isSomeNat n64max (intToNat 18446744073709551615))))))
+
+def t_int_to_nat_oob : Bool :=
+  boolAnd (isNoneNat (intToNat -1))
+  (boolAnd (isNoneNat (intToNat -18446744073709551616))
+  (boolAnd (isNoneNat (intToNat 18446744073709551616))
+           (isNoneNat (intToNat 340282366920938463463374607431768211456))))
+
+-- Roundtrip intToNat (natToInt n) = some n.
+def t_roundtrip : Bool :=
+  boolAnd (isSomeNat n0 (intToNat (natToInt n0)))
+  (boolAnd (isSomeNat n32hi (intToNat (natToInt n32hi)))
+           (isSomeNat n64max (intToNat (natToInt n64max))))
+
+-- Guest Nat as fold fuel (2^10 = 1024).
+def pow2 : Nat -> Int :=
+  fun (n : Nat) => fold (fun (acc : Int) => intAdd acc acc) 1 n
+
+def t_fuel_fold : Bool :=
+  boolAnd (intEq (pow2 0) 1)
+  (boolAnd (intEq (pow2 10) 1024)
+           (intEq (fold (fun (acc : Int) => intAdd acc acc) 1 8) 256))
+
+def n7 : Nat := 7
+
+-- Guest NonZero Nat (both hinted variable and bidirectional literal).
+def t_nonzero_nat : Bool :=
+  boolAnd (option true (fun (d : NonZero Nat) => false) (nonZero n0))
+  (boolAnd (option false (fun (d : NonZero Nat) => natEqB (nonZeroValue d) n7) (nonZero n7))
+           (option false (fun (d : NonZero Nat) => natEqB (nonZeroValue d) n7) (nonZero 7)))

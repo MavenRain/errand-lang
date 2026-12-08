@@ -1,0 +1,361 @@
+-- S4 U6 B5 strict RFC 8259 JSON evaluation vectors (guest mode, Q-S4-1 (a), Q-S4-7 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneBool : Option Bool -> Bool :=
+  fun (o : Option Bool) => option true (fun (_ : Bool) => false) o
+
+def isSomeBool : Bool -> Option Bool -> Bool :=
+  fun (want : Bool) (o : Option Bool) => option false (fun (b : Bool) => boolEq b want) o
+
+def isNoneInt : Option Int -> Bool :=
+  fun (o : Option Int) => option true (fun (_ : Int) => false) o
+
+def isSomeInt : Int -> Option Int -> Bool :=
+  fun (want : Int) (o : Option Int) => option false (fun (x : Int) => intEq x want) o
+
+def isNoneText : Option Text -> Bool :=
+  fun (o : Option Text) => option true (fun (_ : Text) => false) o
+
+def isSomeText : Text -> Option Text -> Bool :=
+  fun (want : Text) (o : Option Text) => option false (fun (s : Text) => textEq s want) o
+
+def isNoneJson : Option Json -> Bool :=
+  fun (o : Option Json) => option true (fun (_ : Json) => false) o
+
+def isSomeJsonPrint : Text -> Option Json -> Bool :=
+  fun (want : Text) (o : Option Json) => option false (fun (j : Json) => textEq (jsonPrint j) want) o
+
+def isNoneArr : Option (List Json) -> Bool :=
+  fun (o : Option (List Json)) => option true (fun (_ : List Json) => false) o
+
+def isNoneObj : Option (Map Text Json) -> Bool :=
+  fun (o : Option (Map Text Json)) => option true (fun (_ : Map Text Json) => false) o
+
+def isOkPrint : Text -> Result JsonErr Json -> Bool :=
+  fun (want : Text) (r : Result JsonErr Json) =>
+    resultCase JsonErr Json Bool (fun (_ : JsonErr) => false) (fun (j : Json) => textEq (jsonPrint j) want) r
+
+def jsonErrTag : JsonErr -> Nat :=
+  fun (e : JsonErr) =>
+    fold
+      (fun (_ : Nat) => 0)
+      (fun (_ : Nat) => 1)
+      (fun (_ : Nat) => 2)
+      (fun (_ : Nat) => 3)
+      (fun (_ : Nat) => 4)
+      (fun (_ : Nat) => 5)
+      (fun (_ : Nat) => 6)
+      (fun (_ : Nat) => 7)
+      (fun (_ : Nat) => 8)
+      e
+
+def jsonErrOff : JsonErr -> Nat :=
+  fun (e : JsonErr) =>
+    fold
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      e
+
+def isErr : Nat -> Nat -> Result JsonErr Json -> Bool :=
+  fun (wantTag : Nat) (wantOff : Nat) (r : Result JsonErr Json) =>
+    resultCase JsonErr Json Bool
+      (fun (e : JsonErr) => boolAnd (natEqB (jsonErrTag e) wantTag) (natEqB (jsonErrOff e) wantOff))
+      (fun (_ : Json) => false)
+      r
+
+def dupText : Text -> Text :=
+  fun (s : Text) => textConcat s s
+
+def lb64 : Text := dupText (dupText (dupText (dupText (dupText (dupText "[")))))
+def rb64 : Text := dupText (dupText (dupText (dupText (dupText (dupText "]")))))
+def lb512 : Text := dupText (dupText (dupText lb64))
+def rb512 : Text := dupText (dupText (dupText rb64))
+def deep512 : Text := textConcat lb512 rb512
+def deep513 : Text := textConcat "[" (textConcat deep512 "]")
+
+def sampleArr : Json :=
+  jsonArray (cons (jsonInt 10) (cons (jsonText "hi") (cons jsonNull nil)))
+
+def sampleMap : Map Text Json :=
+  mapInsert (mapInsert (mapInsert mapEmpty "z" (jsonInt 1)) "a" (jsonBool true)) "m" sampleArr
+
+def sampleObj : Json := jsonObject sampleMap
+
+def sampleDec : Json :=
+  option jsonNull (fun (j : Json) => j) (jsonDecimal "1.25e-3")
+
+-- Total typed accessors (E-4) on matching and non-matching variants.
+def t_accessors_null_bool : Bool :=
+  boolAnd (jsonIsNull jsonNull)
+  (boolAnd (boolNot (jsonIsNull (jsonBool false)))
+  (boolAnd (boolNot (jsonIsNull (jsonInt 0)))
+  (boolAnd (isNoneBool (jsonAsBool jsonNull))
+  (boolAnd (isSomeBool true (jsonAsBool (jsonBool true)))
+  (boolAnd (isSomeBool false (jsonAsBool (jsonBool false)))
+  (boolAnd (isNoneInt (jsonAsInt jsonNull))
+  (boolAnd (isNoneText (jsonAsDecimal jsonNull))
+  (boolAnd (isNoneText (jsonAsText jsonNull))
+  (boolAnd (isNoneArr (jsonAsArray jsonNull))
+           (isNoneObj (jsonAsObject jsonNull)))))))))))
+
+def t_accessors_scalars : Bool :=
+  boolAnd (isSomeInt 42 (jsonAsInt (jsonInt 42)))
+  (boolAnd (isSomeInt (intNeg 7) (jsonAsInt (jsonInt (intNeg 7))))
+  (boolAnd (isNoneText (jsonAsDecimal (jsonInt 42)))
+  (boolAnd (isSomeText "1.25e-3" (jsonAsDecimal sampleDec))
+  (boolAnd (isNoneInt (jsonAsInt sampleDec))
+  (boolAnd (isSomeText "hello" (jsonAsText (jsonText "hello")))
+  (boolAnd (isNoneText (jsonAsDecimal (jsonText "1.5")))
+  (boolAnd (isNoneText (jsonAsText sampleDec))
+           (isNoneBool (jsonAsBool (jsonInt 1))))))))))
+
+def t_accessors_containers : Bool :=
+  boolAnd (option false (fun (xs : List Json) => natEqB (listLen xs) 3) (jsonAsArray sampleArr))
+  (boolAnd (isNoneObj (jsonAsObject sampleArr))
+  (boolAnd (option false (fun (m : Map Text Json) => natEqB (mapSize m) 3) (jsonAsObject sampleObj))
+  (boolAnd (isNoneArr (jsonAsArray sampleObj))
+  (boolAnd (isSomeJsonPrint "10" (jsonIndex sampleArr 0))
+  (boolAnd (isSomeJsonPrint "\"hi\"" (jsonIndex sampleArr 1))
+  (boolAnd (isSomeJsonPrint "null" (jsonIndex sampleArr 2))
+  (boolAnd (isNoneJson (jsonIndex sampleArr 3))
+  (boolAnd (isNoneJson (jsonIndex sampleObj 0))
+  (boolAnd (isNoneJson (jsonIndex jsonNull 0))
+  (boolAnd (isSomeJsonPrint "true" (jsonField sampleObj "a"))
+  (boolAnd (isSomeJsonPrint "1" (jsonField sampleObj "z"))
+  (boolAnd (isSomeJsonPrint "[10,\"hi\",null]" (jsonField sampleObj "m"))
+  (boolAnd (isNoneJson (jsonField sampleObj "missing"))
+  (boolAnd (isNoneJson (jsonField sampleArr "a"))
+           (isNoneJson (jsonField jsonNull "a"))))))))))))))))
+
+-- Q-S4-7 numbers: Int (including -0 and big ints) and strict decimal text.
+def t_numbers_q_s4_7 : Bool :=
+  boolAnd (isOkPrint "0" (jsonParse "0"))
+  (boolAnd (isOkPrint "0" (jsonParse "-0"))
+  (boolAnd (isOkPrint "9999999999999999999999999999999999999999" (jsonParse "9999999999999999999999999999999999999999"))
+  (boolAnd (isOkPrint "-9999999999999999999999999999999999999999" (jsonParse "-9999999999999999999999999999999999999999"))
+  (boolAnd (isOkPrint "1.0" (jsonParse "1.0"))
+  (boolAnd (isOkPrint "1.00" (jsonParse "1.00"))
+  (boolAnd (isOkPrint "-0.0" (jsonParse "-0.0"))
+  (boolAnd (isOkPrint "1e10" (jsonParse "1e10"))
+  (boolAnd (isOkPrint "1E+10" (jsonParse "1E+10"))
+  (boolAnd (isOkPrint "1.25e-3" (jsonParse "1.25e-3"))
+  (boolAnd (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false) (fun (j : Json) => isSomeInt 0 (jsonAsInt j)) (jsonParse "-0"))
+  (boolAnd (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false) (fun (j : Json) => isSomeText "1.00" (jsonAsDecimal j)) (jsonParse "1.00"))
+  (boolAnd (isSomeJsonPrint "42" (jsonDecimal "42"))
+  (boolAnd (option false (fun (j : Json) => isSomeInt 42 (jsonAsInt j)) (jsonDecimal "42"))
+  (boolAnd (option false (fun (j : Json) => isSomeInt 0 (jsonAsInt j)) (jsonDecimal "-0"))
+  (boolAnd (option false (fun (j : Json) => isSomeText "1.0" (jsonAsDecimal j)) (jsonDecimal "1.0"))
+  (boolAnd (isNoneJson (jsonDecimal ""))
+  (boolAnd (isNoneJson (jsonDecimal "01"))
+  (boolAnd (isNoneJson (jsonDecimal "+1"))
+  (boolAnd (isNoneJson (jsonDecimal ".5"))
+  (boolAnd (isNoneJson (jsonDecimal "1."))
+  (boolAnd (isNoneJson (jsonDecimal "1e+"))
+  (boolAnd (isNoneJson (jsonDecimal " 1.0"))
+  (boolAnd (isNoneJson (jsonDecimal "1.0 "))
+           (isNoneJson (jsonDecimal "1.2.3")))))))))))))))))))))))))
+
+-- Canonical print, key order (unsigned byte order), fixed point and idempotence.
+def t_canonical_print : Bool :=
+  boolAnd (textEq (jsonPrint sampleObj) "\{\"a\":true,\"m\":[10,\"hi\",null],\"z\":1}")
+  (boolAnd (isOkPrint "\{\"\":0,\"a\":2,\"b\":5,\"m\":3,\"z\":1,\"é\":4}"
+                      (jsonParse " \{ \"z\" : 1 , \"a\" : 2 , \"m\" : 3 , \"\" : 0 , \"\\u00e9\" : 4 , \"b\" : 5 } "))
+  (boolAnd (isOkPrint "[]" (jsonParse " [ \n\t\r ] "))
+  (boolAnd (isOkPrint "\{}" (jsonParse " \{ \r\n } "))
+  (boolAnd (isOkPrint (jsonPrint sampleObj) (jsonParse (jsonPrint sampleObj)))
+           (option false
+             (fun (j1 : Json) =>
+               option false
+                 (fun (j2 : Json) => textEq (jsonPrint j1) (jsonPrint j2))
+                 (jsonDecode (jsonPrint j1)))
+             (jsonDecode "\{ \"k2\": [1.0, 1.00, -0, \"a\\nb\"], \"k1\": false }"))))))
+
+-- Escapes, control-char quoting, UTF-8, and UTF-16 surrogate pairs.
+def t_strings_escapes : Bool :=
+  boolAnd (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false)
+             (fun (j : Json) => isSomeText "\"\\/\u{8}\u{c}\n\r\t" (jsonAsText j))
+             (jsonParse "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\""))
+  (boolAnd (textEq (jsonPrint (jsonText "\"\\/\u{8}\u{c}\n\r\t\u{0}\u{1f} é€\u{1f600}"))
+                   "\"\\\"\\\\/\\b\\f\\n\\r\\t\\u0000\\u001f é€\u{1f600}\"")
+  (boolAnd (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false)
+             (fun (j : Json) => isSomeText "\u{1f600}" (jsonAsText j))
+             (jsonParse "\"\\uD83D\\uDE00\""))
+  (boolAnd (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false)
+             (fun (j : Json) => isSomeText "\u{10000}\u{10ffff}" (jsonAsText j))
+             (jsonParse "\"\\ud800\\udc00\\udbff\\udfff\""))
+  (boolAnd (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false)
+             (fun (j : Json) => isSomeText "\u{0}Aé€" (jsonAsText j))
+             (jsonParse "\"\\u0000\\u0041\\u00e9\\u20AC\""))
+           (isOkPrint "\"\\\"\\\\/\\b\\f\\n\\r\\t\\u0000\\u001f é€\u{1f600}\""
+             (jsonParse (jsonPrint (jsonText "\"\\/\u{8}\u{c}\n\r\t\u{0}\u{1f} é€\u{1f600}"))))))))
+
+-- Depth boundary: 512 accepted, 513 refused with jsonTooDeep at offset 512.
+def t_depth_limit : Bool :=
+  boolAnd (isOkPrint deep512 (jsonParse deep512))
+  (boolAnd (isErr 8 512 (jsonParse deep513))
+           (isErr 8 513 (jsonParse (textConcat " " deep513))))
+
+-- Refusal vectors for all 9 JsonErr arms with exact code-point offsets.
+def t_err_unexpected_truncated_trailing : Bool :=
+  boolAnd (isErr 0 0 (jsonParse ".5"))
+  (boolAnd (isErr 0 0 (jsonParse "+1"))
+  (boolAnd (isErr 0 0 (jsonParse "NaN"))
+  (boolAnd (isErr 0 0 (jsonParse "'a'"))
+  (boolAnd (isErr 0 3 (jsonParse "[1,]"))
+  (boolAnd (isErr 0 1 (jsonParse "\{a:1}"))
+  (boolAnd (isErr 0 2 (jsonParse "  @"))
+  (boolAnd (isErr 1 0 (jsonParse ""))
+  (boolAnd (isErr 1 3 (jsonParse "   "))
+  (boolAnd (isErr 1 1 (jsonParse "["))
+  (boolAnd (isErr 1 4 (jsonParse "\"abc"))
+  (boolAnd (isErr 1 5 (jsonParse "\"\\u12"))
+  (boolAnd (isErr 1 2 (jsonParse "\"é"))
+  (boolAnd (isErr 2 2 (jsonParse "1 2"))
+  (boolAnd (isErr 2 5 (jsonParse "true false"))
+           (isErr 2 3 (jsonParse "\"é\"x"))))))))))))))))
+
+def t_err_string_number_dup : Bool :=
+  boolAnd (isErr 3 1 (jsonParse "\"\\a\""))
+  (boolAnd (isErr 3 1 (jsonParse "\"\\x41\""))
+  (boolAnd (isErr 3 1 (jsonParse "\"\\u123g\""))
+  (boolAnd (isErr 3 2 (jsonParse "\"é\\q\""))
+  (boolAnd (isErr 4 1 (jsonParse "\"\\uD800\""))
+  (boolAnd (isErr 4 1 (jsonParse "\"\\uDC00\""))
+  (boolAnd (isErr 4 1 (jsonParse "\"\\uD800abc\""))
+  (boolAnd (isErr 4 1 (jsonParse "\"\\uD800\\u0041\""))
+  (boolAnd (isErr 4 1 (jsonParse "\"\\uD800\\uD800\""))
+  (boolAnd (isErr 5 1 (jsonParse "\"\u{0}\""))
+  (boolAnd (isErr 5 1 (jsonParse "\"\n\""))
+  (boolAnd (isErr 5 1 (jsonParse "\"\t\""))
+  (boolAnd (isErr 5 1 (jsonParse "\"\u{1f}\""))
+  (boolAnd (isErr 5 2 (jsonParse "\"é\n\""))
+  (boolAnd (isErr 6 0 (jsonParse "01"))
+  (boolAnd (isErr 6 0 (jsonParse "-"))
+  (boolAnd (isErr 6 0 (jsonParse "1."))
+  (boolAnd (isErr 6 0 (jsonParse "1e+"))
+  (boolAnd (isErr 6 0 (jsonParse "-01"))
+  (boolAnd (isErr 6 1 (jsonParse "[01, ]"))
+  (boolAnd (isErr 7 7 (jsonParse "\{\"a\":1,\"a\":2}"))
+  (boolAnd (isErr 7 7 (jsonParse "\{\"a\":1,\"\\u0061\":2}"))
+           (isErr 7 7 (jsonParse "\{\"é\":1,\"é\":2}")))))))))))))))))))))))
+
+-- jsonError returns none on valid JSON and some (pair code cpOffset) on invalid JSON.
+def t_json_error_direct : Bool :=
+  boolAnd (option true (fun (_ : Prod Nat Nat) => false) (jsonError "\{\"ok\":true}"))
+  (boolAnd (option false (fun (p : Prod Nat Nat) => boolAnd (natEqB (first p) 7) (natEqB (second p) 7))
+                   (jsonError "\{\"é\":1,\"é\":2}"))
+           (option false (fun (p : Prod Nat Nat) => boolAnd (natEqB (first p) 2) (natEqB (second p) 3))
+                   (jsonError "\"é\"x")))
+
+-- 12-key object exercises JsonObj capacity growth (> 8 keys), key sort, and duplicate after grow.
+def t_obj_grow_and_open : Bool :=
+  boolAnd (isOkPrint "\{\"k01\":1,\"k02\":2,\"k03\":3,\"k04\":4,\"k05\":5,\"k06\":6,\"k07\":7,\"k08\":8,\"k09\":9,\"k10\":10,\"k11\":11,\"k12\":12}"
+            (jsonParse "\{\"k12\":12,\"k11\":11,\"k10\":10,\"k09\":9,\"k08\":8,\"k07\":7,\"k06\":6,\"k05\":5,\"k04\":4,\"k03\":3,\"k02\":2,\"k01\":1}"))
+  (boolAnd (isErr 7 84
+            (jsonParse "\{\"k12\":12,\"k11\":11,\"k10\":10,\"k09\":9,\"k08\":8,\"k07\":7,\"k06\":6,\"k05\":5,\"k04\":4,\"k03\":3,\"k12\":99}"))
+           (textEq ((fun (n : Int) => jsonPrint (jsonArray (cons (jsonInt n) nil))) 7) "[7]"))
+
+-- Definitional Path laws on closed and open B5 terms.
+def p_roundtrip_arr : Path (Result JsonErr Json)
+  (jsonParse (jsonPrint (jsonArray (cons (jsonInt 1) (cons (jsonBool true) nil)))))
+  (resOk JsonErr Json (jsonArray (cons (jsonInt 1) (cons (jsonBool true) nil)))) := refl
+
+def p_neg_zero : Path (Result JsonErr Json) (jsonParse "-0") (resOk JsonErr Json (jsonInt 0)) := refl
+
+def p_key_order : Path Text
+  (jsonPrint (jsonObject (mapInsert (mapInsert mapEmpty "b" (jsonInt 2)) "a" (jsonInt 1))))
+  "\{\"a\":1,\"b\":2}" := refl
+
+def p_dec_int : Path (Option Json) (jsonDecimal "42") (some (jsonInt 42)) := refl
+def p_dec_bad : Path (Option Json) (jsonDecimal "01") none := refl
+
+def p_dup_key : Path (Result JsonErr Json)
+  (jsonParse "\{\"a\":1,\"a\":2}")
+  (resErr JsonErr Json (jsonDuplicateKey 7)) := refl
+
+def p_field_ok : Path (Option Json)
+  (jsonField (jsonObject (mapInsert mapEmpty "k" (jsonText "v"))) "k")
+  (some (jsonText "v")) := refl
+
+def p_index_ok : Path (Option Json)
+  (jsonIndex (jsonArray (cons (jsonInt 10) (cons (jsonInt 20) nil))) 1)
+  (some (jsonInt 20)) := refl
+
+def p_as_bool_open : (b : Bool) -> Path (Option Bool) (jsonAsBool (jsonBool b)) (some b) :=
+  fun (b : Bool) => refl
+
+def p_is_null_open : (b : Bool) -> Path Bool (jsonIsNull (jsonBool b)) false :=
+  fun (b : Bool) => refl
+
+-- S4 U7 kill vectors for mutant catalog J (j01..j09).
+
+-- j01: a leading zero before a fraction is jsonBadNumber at the number start; jsonDecimal refuses it too.
+def t_u7_j01_lead_zero_frac : Bool :=
+  boolAnd (isErr 6 0 (jsonParse "01.5"))
+  (boolAnd (isErr 6 0 (jsonParse "-00.5"))
+  (boolAnd (isErr 6 1 (jsonParse "[01.5]"))
+           (isNoneJson (jsonDecimal "01.5"))))
+
+-- j02: a trailing comma in an object is jsonUnexpected at the closing brace.
+def t_u7_j02_obj_trailing_comma : Bool :=
+  boolAnd (isErr 0 7 (jsonParse "\{\"a\":1,}"))
+  (boolAnd (isErr 0 9 (jsonParse "\{\"a\":1 , }"))
+           (isErr 0 1 (jsonParse "\{,}")))
+
+-- j03: a raw carriage return (0x0d) in a string is jsonControlChar at its code point offset.
+def t_u7_j03_raw_cr : Bool :=
+  boolAnd (isErr 5 2 (jsonParse "\"a\rb\""))
+           (isErr 5 2 (jsonParse "\"\u{e9}\r\""))
+
+-- j04: a high surrogate followed by an escape above the low surrogate range is jsonBadSurrogate.
+def t_u7_j04_low_above_range : Bool :=
+  boolAnd (isErr 4 1 (jsonParse "\"\\uD800\\uE000\""))
+           (isErr 4 2 (jsonParse "[\"\\uDBFF\\uFFFF\"]"))
+
+-- j05: an object as the 513th nested container is jsonTooDeep at offset 512, the same as an array.
+def t_u7_j05_depth_object : Bool :=
+  boolAnd (isErr 8 512 (jsonParse (textConcat lb512 (textConcat "\{}" rb512))))
+           (isOkPrint (textConcat lb64 (textConcat "\{}" rb64)) (jsonParse (textConcat lb64 (textConcat "\{}" rb64))))
+
+-- j06: jsonPrint writes control characters without a short escape as lower-case hex escapes.
+def t_u7_j06_quote_lower_hex : Bool :=
+  boolAnd (textEq (jsonPrint (jsonText "\u{b}")) "\"\\u000b\"")
+  (boolAnd (textEq (jsonPrint (jsonText "\u{1b}")) "\"\\u001b\"")
+           (textEq (jsonPrint (jsonText "\u{e}\u{1a}")) "\"\\u000e\\u001a\""))
+
+-- j07: jsonDecimal on negative integer text gives a jsonInt that keeps the sign.
+def t_u7_j07_dec_neg_int : Bool :=
+  boolAnd (isSomeJsonPrint "-7" (jsonDecimal "-7"))
+  (boolAnd (option false (fun (j : Json) => isSomeInt (intNeg 7) (jsonAsInt j)) (jsonDecimal "-7"))
+           (isSomeJsonPrint "-12345678901234567890" (jsonDecimal "-12345678901234567890")))
+
+-- j08: error offsets count a 4-byte character (U+1F600) and a 2-byte character (U+00F0) as 1 code point each.
+def t_u7_j08_cp_offset_multibyte : Bool :=
+  boolAnd (isErr 3 2 (jsonParse "\"\u{1f600}\\q\""))
+  (boolAnd (option false (fun (p : Prod Nat Nat) => boolAnd (natEqB (first p) 3) (natEqB (second p) 2))
+                   (jsonError "\"\u{1f600}\\q\""))
+           (isErr 2 3 (jsonParse "\"\u{f0}\"x")))
+
+-- j09: a key that sorts into the middle of 6 keys prints in unsigned byte order.
+def t_u7_j09_obj_mid_insert : Bool :=
+  isOkPrint "\{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"d1\":7,\"e\":5,\"f\":6}"
+    (jsonParse "\{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"d1\":7}")
+
+-- S4 U8 Q-S4-23 (working answer (a)): input that ends inside the second \u
+-- escape after a high surrogate gives jsonBadSurrogate at the high surrogate,
+-- not jsonTruncated.
+def t_u8_surrogate_trunc_second_u : Bool :=
+  boolAnd (isErr 4 1 (jsonParse "\"\\uD83D\\"))
+  (boolAnd (isErr 4 1 (jsonParse "\"\\uD83D\\u"))
+  (boolAnd (isErr 4 1 (jsonParse "\"\\uD83D\\uDE"))
+           (isErr 1 5 (jsonParse "\"\\uD8"))))

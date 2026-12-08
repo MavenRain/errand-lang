@@ -1,0 +1,2 @@
+-- S4 U5c: patMap requires a function whose domain matches the pattern's value type.
+def bad : Pattern Nat := patMap (fun (n : Nat) => n) digit

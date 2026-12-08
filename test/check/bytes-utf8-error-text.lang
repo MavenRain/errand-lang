@@ -1,0 +1,2 @@
+-- bytesUtf8Error requires Bytes, not Text.
+def e : Option (Prod Nat Bool) := bytesUtf8Error "x"

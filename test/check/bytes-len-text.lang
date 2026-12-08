@@ -1,0 +1,2 @@
+-- bytesLen requires Bytes, not Text.
+def n : Nat := bytesLen "x"

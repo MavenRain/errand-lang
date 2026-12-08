@@ -506,11 +506,11 @@ int main(void) {
                "def brLaw : Path Lab (brHere Lab (brNext Lab brAll l1)) l1 := refl", NULL);
   ok &= normal_roundtrip("Nat -> (A : Type 0) -> A -> A",
     "fun (i0 : Nat) (A : Type 0) (a : A) => transp (fun (i : I) => A) (~i1) a");
-  /* Guest mode (orbit-lang S3): a program with no kit name checks, and a Nat
-     literal is a kit item. The second row passes in kit mode only if the mode
-     is wrong. */
+  /* Guest mode (orbit-lang S3, errand-lang S4 U2 Q-S4-2 (a)): guest Nat and
+     integer literals are guest-visible; Flag and nat* ops stay kit-only. */
   ok &= guest("def keep : Sum Unit Unit -> Sum Unit Unit := fun c => c", NULL);
-  ok &= guest("def three : Nat := 3", "REFUSE_KIT");
+  ok &= guest("def three : Nat := 3", NULL);
+  ok &= guest("def yes : Flag := flagYes", "REFUSE_KIT");
   /* General W-types with strictly positive function fields (Q-S2-1). */
   /* Positive: Flag-branching tree, Ord, 2-ary dependent domain, earlier field
      and value parameter in domain, indexed family, mutual block, parameterized

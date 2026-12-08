@@ -1,0 +1,284 @@
+-- S4 U4 B1 Bytes evaluation vectors (guest mode, Q-S4-1 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneText : Option Text -> Bool :=
+  fun (o : Option Text) => option true (fun (_ : Text) => false) o
+
+def isSomeText : Text -> Option Text -> Bool :=
+  fun (want : Text) (o : Option Text) => option false (fun (s : Text) => textEq s want) o
+
+def maxNat : Nat := 18446744073709551615
+
+-- bytesLen: the byte count.
+def t_bytes_len : Bool :=
+  boolAnd (natEqB (bytesLen b"") 0)
+  (boolAnd (natEqB (bytesLen b"abc") 3)
+  (boolAnd (natEqB (bytesLen b"\x00\xff") 2)
+           (natEqB (bytesLen b"\x00\x00\x00\x00\x00") 5)))
+
+-- bytesSlice b start end: the range [start, end), clamped to the length.
+def t_bytes_slice_mid : Bool :=
+  boolAnd (bytesEq (bytesSlice b"abcdef" 1 4) b"bcd")
+  (boolAnd (bytesEq (bytesSlice b"abcdef" 0 6) b"abcdef")
+  (boolAnd (bytesEq (bytesSlice b"abcdef" 0 1) b"a")
+           (bytesEq (bytesSlice b"abcdef" 5 6) b"f")))
+
+def t_bytes_slice_clamp : Bool :=
+  boolAnd (bytesEq (bytesSlice b"abc" 0 99) b"abc")
+  (boolAnd (bytesEq (bytesSlice b"abc" 1 maxNat) b"bc")
+  (boolAnd (bytesEq (bytesSlice b"abc" 3 9) b"")
+  (boolAnd (bytesEq (bytesSlice b"abc" 4 9) b"")
+  (boolAnd (bytesEq (bytesSlice b"abc" maxNat maxNat) b"")
+           (bytesEq (bytesSlice b"" 0 5) b"")))))
+
+def t_bytes_slice_empty_range : Bool :=
+  boolAnd (bytesEq (bytesSlice b"abc" 2 2) b"")
+  (boolAnd (bytesEq (bytesSlice b"abc" 2 1) b"")
+  (boolAnd (bytesEq (bytesSlice b"abc" 0 0) b"")
+           (bytesEq (bytesSlice b"abc" maxNat 0) b"")))
+
+def t_bytes_slice_of_slice : Bool :=
+  boolAnd (bytesEq (bytesSlice (bytesSlice b"abcdef" 1 5) 1 3) b"cd")
+          (natEqB (bytesLen (bytesSlice (bytesSlice b"abcdef" 1 5) 2 99)) 2)
+
+def t_bytes_slice_zero_byte : Bool :=
+  bytesEq (bytesSlice b"a\x00b\x00c" 1 4) b"\x00b\x00"
+
+-- bytesConcat.
+def t_bytes_concat : Bool :=
+  boolAnd (bytesEq (bytesConcat b"ab" b"cd") b"abcd")
+  (boolAnd (bytesEq (bytesConcat b"" b"cd") b"cd")
+  (boolAnd (bytesEq (bytesConcat b"ab" b"") b"ab")
+  (boolAnd (bytesEq (bytesConcat b"" b"") b"")
+  (boolAnd (bytesEq (bytesConcat b"\x00" b"\xff\x00") b"\x00\xff\x00")
+           (natEqB (bytesLen (bytesConcat b"abc" b"de")) 5)))))
+
+def t_bytes_concat_assoc : Bool :=
+  bytesEq (bytesConcat (bytesConcat b"a" b"bc") b"def")
+          (bytesConcat b"a" (bytesConcat b"bc" b"def"))
+
+def t_bytes_concat_slices : Bool :=
+  bytesEq (bytesConcat (bytesSlice b"abcdef" 0 2) (bytesSlice b"abcdef" 4 6)) b"abef"
+
+-- bytesEq.
+def t_bytes_eq : Bool :=
+  boolAnd (bytesEq b"" b"")
+  (boolAnd (bytesEq b"abc" b"abc")
+  (boolAnd (boolNot (bytesEq b"abc" b"abd"))
+  (boolAnd (boolNot (bytesEq b"abc" b"ab"))
+  (boolAnd (boolNot (bytesEq b"ab" b"abc"))
+  (boolAnd (boolNot (bytesEq b"" b"\x00"))
+           (boolNot (bytesEq b"a\x00" b"a\x01")))))))
+
+-- bytesLt: the unsigned byte order, then the length (the Map Bytes order).
+def t_bytes_lt_basic : Bool :=
+  boolAnd (bytesLt b"" b"a")
+  (boolAnd (boolNot (bytesLt b"a" b""))
+  (boolAnd (boolNot (bytesLt b"" b""))
+  (boolAnd (boolNot (bytesLt b"abc" b"abc"))
+  (boolAnd (bytesLt b"a" b"ab")
+  (boolAnd (boolNot (bytesLt b"ab" b"a"))
+  (boolAnd (bytesLt b"ab" b"b")
+           (boolNot (bytesLt b"b" b"ab"))))))))
+
+def t_bytes_lt_unsigned : Bool :=
+  boolAnd (bytesLt b"\x7f" b"\x80")
+  (boolAnd (boolNot (bytesLt b"\x80" b"\x7f"))
+  (boolAnd (bytesLt b"\x00" b"\xff")
+  (boolAnd (boolNot (bytesLt b"\xff" b"\x00"))
+  (boolAnd (bytesLt b"\x00" b"\x00\x00")
+           (bytesLt b"a\xfe" b"a\xff")))))
+
+-- textToBytes: the UTF-8 bytes of the Text.
+def t_text_to_bytes : Bool :=
+  boolAnd (bytesEq (textToBytes "") b"")
+  (boolAnd (bytesEq (textToBytes "abc") b"abc")
+  (boolAnd (bytesEq (textToBytes "\u{e9}") b"\xc3\xa9")
+  (boolAnd (bytesEq (textToBytes "\u{20ac}") b"\xe2\x82\xac")
+  (boolAnd (bytesEq (textToBytes "\u{1f600}") b"\xf0\x9f\x98\x80")
+           (bytesEq (textToBytes "a\u{0}b") b"a\x00b")))))
+
+-- bytesToText: some for valid UTF-8.
+def t_bytes_to_text_valid : Bool :=
+  boolAnd (isSomeText "" (bytesToText b""))
+  (boolAnd (isSomeText "abc" (bytesToText b"abc"))
+  (boolAnd (isSomeText "\u{e9}" (bytesToText b"\xc3\xa9"))
+  (boolAnd (isSomeText "\u{20ac}" (bytesToText b"\xe2\x82\xac"))
+  (boolAnd (isSomeText "\u{1f600}" (bytesToText b"\xf0\x9f\x98\x80"))
+           (isSomeText "a\u{0}b" (bytesToText b"a\x00b"))))))
+
+def t_bytes_to_text_bounds : Bool :=
+  boolAnd (isSomeText "\u{7f}" (bytesToText b"\x7f"))
+  (boolAnd (isSomeText "\u{80}" (bytesToText b"\xc2\x80"))
+  (boolAnd (isSomeText "\u{7ff}" (bytesToText b"\xdf\xbf"))
+  (boolAnd (isSomeText "\u{800}" (bytesToText b"\xe0\xa0\x80"))
+  (boolAnd (isSomeText "\u{d7ff}" (bytesToText b"\xed\x9f\xbf"))
+  (boolAnd (isSomeText "\u{e000}" (bytesToText b"\xee\x80\x80"))
+  (boolAnd (isSomeText "\u{ffff}" (bytesToText b"\xef\xbf\xbf"))
+  (boolAnd (isSomeText "\u{10000}" (bytesToText b"\xf0\x90\x80\x80"))
+           (isSomeText "\u{10ffff}" (bytesToText b"\xf4\x8f\xbf\xbf")))))))))
+
+-- bytesToText: none for ill-formed UTF-8 (E-5).
+def t_bytes_to_text_overlong : Bool :=
+  boolAnd (isNoneText (bytesToText b"\xc0\x80"))
+  (boolAnd (isNoneText (bytesToText b"\xc1\xbf"))
+  (boolAnd (isNoneText (bytesToText b"\xe0\x80\x80"))
+  (boolAnd (isNoneText (bytesToText b"\xe0\x9f\xbf"))
+  (boolAnd (isNoneText (bytesToText b"\xf0\x80\x80\x80"))
+           (isNoneText (bytesToText b"\xf0\x8f\xbf\xbf"))))))
+
+def t_bytes_to_text_surrogate : Bool :=
+  boolAnd (isNoneText (bytesToText b"\xed\xa0\x80"))
+  (boolAnd (isNoneText (bytesToText b"\xed\xbf\xbf"))
+           (isNoneText (bytesToText b"\xed\xa0\xbd\xed\xb8\x80")))
+
+def t_bytes_to_text_truncated : Bool :=
+  boolAnd (isNoneText (bytesToText b"\xc3"))
+  (boolAnd (isNoneText (bytesToText b"\xe2\x82"))
+  (boolAnd (isNoneText (bytesToText b"\xf0\x9f\x98"))
+  (boolAnd (isNoneText (bytesToText b"abc\xe2"))
+           (isNoneText (bytesToText b"\xe2\x82z")))))
+
+def t_bytes_to_text_continuation : Bool :=
+  boolAnd (isNoneText (bytesToText b"\x80"))
+  (boolAnd (isNoneText (bytesToText b"\xbf"))
+  (boolAnd (isNoneText (bytesToText b"a\x80b"))
+           (isNoneText (bytesToText b"\xc3\xa9\xa9"))))
+
+def t_bytes_to_text_too_large : Bool :=
+  boolAnd (isNoneText (bytesToText b"\xf4\x90\x80\x80"))
+  (boolAnd (isNoneText (bytesToText b"\xf5\x80\x80\x80"))
+  (boolAnd (isNoneText (bytesToText b"\xf8\x88\x80\x80\x80"))
+  (boolAnd (isNoneText (bytesToText b"\xfe"))
+           (isNoneText (bytesToText b"\xff")))))
+
+-- The bridge laws: bytesToText (textToBytes s) is some s.
+def t_bytes_text_roundtrip : Bool :=
+  boolAnd (isSomeText "a\u{e9}\u{20ac}\u{1f600}z" (bytesToText (textToBytes "a\u{e9}\u{20ac}\u{1f600}z")))
+  (boolAnd (isSomeText "" (bytesToText (textToBytes "")))
+           (option false (fun (s : Text) => bytesEq (textToBytes s) b"\xe2\x82\xac") (bytesToText b"\xe2\x82\xac")))
+
+-- A slice of Bytes can split a code point: bytesToText then gives none.
+def t_bytes_slice_splits_code_point : Bool :=
+  boolAnd (isNoneText (bytesToText (bytesSlice (textToBytes "\u{20ac}") 0 2)))
+  (boolAnd (isNoneText (bytesToText (bytesSlice (textToBytes "\u{20ac}") 1 3)))
+           (isSomeText "\u{20ac}" (bytesToText (bytesSlice (textToBytes "a\u{20ac}b") 1 4))))
+
+-- Utf8Err and bytesDecodeUtf8 : Bytes -> Result Utf8Err Text (E-5).
+def isDecodeOk : Text -> Result Utf8Err Text -> Bool :=
+  fun (want : Text) (r : Result Utf8Err Text) =>
+    resultCase Utf8Err Text Bool (fun (_ : Utf8Err) => false) (fun (s : Text) => textEq s want) r
+
+def isDecodeInvalid : Nat -> Result Utf8Err Text -> Bool :=
+  fun (wantOff : Nat) (r : Result Utf8Err Text) =>
+    resultCase Utf8Err Text Bool
+      (fun (e : Utf8Err) => fold (fun (off : Nat) => natEqB off wantOff) (fun (_ : Nat) => false) e)
+      (fun (_ : Text) => false) r
+
+def isDecodeTruncated : Nat -> Result Utf8Err Text -> Bool :=
+  fun (wantOff : Nat) (r : Result Utf8Err Text) =>
+    resultCase Utf8Err Text Bool
+      (fun (e : Utf8Err) => fold (fun (_ : Nat) => false) (fun (off : Nat) => natEqB off wantOff) e)
+      (fun (_ : Text) => false) r
+
+def isNoneErr : Option (Prod Nat Bool) -> Bool :=
+  fun (o : Option (Prod Nat Bool)) => option true (fun (_ : Prod Nat Bool) => false) o
+
+def isSomeErr : Nat -> Bool -> Option (Prod Nat Bool) -> Bool :=
+  fun (wantOff : Nat) (wantTrunc : Bool) (o : Option (Prod Nat Bool)) =>
+    option false (fun (p : Prod Nat Bool) => boolAnd (natEqB (first p) wantOff) (boolEq (second p) wantTrunc)) o
+
+def prefixValidOnErr : Bytes -> Bool :=
+  fun (b : Bytes) =>
+    resultCase Utf8Err Text Bool
+      (fun (e : Utf8Err) =>
+        fold
+          (fun (off : Nat) => option false (fun (_ : Text) => true) (bytesToText (bytesSlice b 0 off)))
+          (fun (off : Nat) => option false (fun (_ : Text) => true) (bytesToText (bytesSlice b 0 off)))
+          e)
+      (fun (_ : Text) => false)
+      (bytesDecodeUtf8 b)
+
+def t_bytes_decode_utf8_valid : Bool :=
+  boolAnd (isDecodeOk "" (bytesDecodeUtf8 b""))
+  (boolAnd (isDecodeOk "abc" (bytesDecodeUtf8 b"abc"))
+  (boolAnd (isDecodeOk "\u{e9}" (bytesDecodeUtf8 b"\xc3\xa9"))
+  (boolAnd (isDecodeOk "\u{20ac}" (bytesDecodeUtf8 b"\xe2\x82\xac"))
+  (boolAnd (isDecodeOk "\u{1f600}" (bytesDecodeUtf8 b"\xf0\x9f\x98\x80"))
+  (boolAnd (isDecodeOk "a\u{0}b" (bytesDecodeUtf8 b"a\x00b"))
+           (isDecodeOk "\u{10ffff}" (bytesDecodeUtf8 b"\xf4\x8f\xbf\xbf")))))))
+
+def t_bytes_decode_utf8_overlong : Bool :=
+  boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xc0\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xc1\xbf"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xe0\x80\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xe0\x9f\xbf"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf0\x80\x80\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf0\x8f\xbf\xbf"))
+  (boolAnd (isDecodeInvalid 2 (bytesDecodeUtf8 b"ab\xe0\x80\x80"))
+           (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xe0\x80"))))))))
+
+def t_bytes_decode_utf8_surrogate : Bool :=
+  boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xed\xa0\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xed\xbf\xbf"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xed\xa0\xbd\xed\xb8\x80"))
+  (boolAnd (isDecodeInvalid 1 (bytesDecodeUtf8 b"x\xed\xbf\xbf"))
+           (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xed\xa0")))))
+
+def t_bytes_decode_utf8_truncated : Bool :=
+  boolAnd (isDecodeTruncated 0 (bytesDecodeUtf8 b"\xc3"))
+  (boolAnd (isDecodeTruncated 0 (bytesDecodeUtf8 b"\xe2\x82"))
+  (boolAnd (isDecodeTruncated 0 (bytesDecodeUtf8 b"\xf0\x9f"))
+  (boolAnd (isDecodeTruncated 0 (bytesDecodeUtf8 b"\xf0\x9f\x98"))
+  (boolAnd (isDecodeTruncated 3 (bytesDecodeUtf8 b"abc\xe2"))
+           (isDecodeTruncated 3 (bytesDecodeUtf8 b"\xe2\x82\xac\xc3"))))))
+
+def t_bytes_decode_utf8_bad_seq_tail : Bool :=
+  boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xe2\x82z"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf0\x9fz"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf0\x9f\x98z"))
+           (isDecodeInvalid 1 (bytesDecodeUtf8 b"a\xc3z"))))
+
+def t_bytes_decode_utf8_continuation : Bool :=
+  boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xbf"))
+  (boolAnd (isDecodeInvalid 1 (bytesDecodeUtf8 b"a\x80b"))
+           (isDecodeInvalid 2 (bytesDecodeUtf8 b"\xc3\xa9\xa9"))))
+
+def t_bytes_decode_utf8_too_large : Bool :=
+  boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf4\x90\x80\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf4\x90"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf5\x80\x80\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xf8\x88\x80\x80\x80"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xfe"))
+  (boolAnd (isDecodeInvalid 0 (bytesDecodeUtf8 b"\xff"))
+           (isDecodeInvalid 2 (bytesDecodeUtf8 b"\xc3\xa9\xf4\x90\x80\x80")))))))
+
+def t_bytes_decode_utf8_prefix_valid : Bool :=
+  boolAnd (prefixValidOnErr b"abc\xe2")
+  (boolAnd (prefixValidOnErr b"\xc3\xa9\xa9")
+  (boolAnd (prefixValidOnErr b"ab\xe0\x80\x80")
+           (prefixValidOnErr b"\xe2\x82\xac\xc3")))
+
+def t_bytes_utf8_error_direct : Bool :=
+  boolAnd (isNoneErr (bytesUtf8Error b"hello"))
+  (boolAnd (isNoneErr (bytesUtf8Error b"\xe2\x82\xac"))
+  (boolAnd (isSomeErr 3 true (bytesUtf8Error b"abc\xe2"))
+           (isSomeErr 2 false (bytesUtf8Error b"\xc3\xa9\xa9"))))
+
+def p_decode_ok : Path (Result Utf8Err Text) (bytesDecodeUtf8 b"hi") (resOk Utf8Err Text "hi") := refl
+def p_decode_invalid : Path (Result Utf8Err Text) (bytesDecodeUtf8 b"a\x80") (resErr Utf8Err Text (utf8InvalidByte 1)) := refl
+def p_decode_trunc : Path (Result Utf8Err Text) (bytesDecodeUtf8 b"a\xc3") (resErr Utf8Err Text (utf8Truncated 1)) := refl
+
+-- U7 a04: lead 0xED followed by an ASCII byte is ill-formed UTF-8, so bytesToText gives none.
+def t_u7_a04_ed_then_ascii_none : Bool :=
+  boolAnd (isNoneText (bytesToText b"\xed\x41\x80"))
+          (isNoneText (bytesToText b"a\xed\x41\x80"))
+
+-- U7 a05: a 4-byte lead with 2 good continuation bytes at the end is truncated at the lead offset.
+def t_u7_a05_utf8_error_truncated_4byte : Bool :=
+  boolAnd (isSomeErr 0 true (bytesUtf8Error b"\xf0\x9f\x98"))
+          (isSomeErr 2 true (bytesUtf8Error b"ab\xf0\x9f\x98"))

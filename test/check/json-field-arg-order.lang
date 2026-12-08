@@ -1,0 +1,2 @@
+-- jsonField takes Json first, then Text (mapLookup order).
+def bad : Option Json := jsonField "k" jsonNull

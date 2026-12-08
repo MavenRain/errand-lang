@@ -1,0 +1,25 @@
+-- S4 U2 DB roundtrip fixture: Int, Text, Bytes literals, Bool, guest Nat, and ops.
+def natZero : Nat := 0
+def intZero : Int := 0
+def intNegZero : Int := -0
+def intSmallPos : Int := 42
+def intSmallNeg : Int := -42
+def intPow8 : Int := 256
+def intNegPow8 : Int := -256
+def intBigPos : Int := 340282366920938463463374607431768211456
+def intBigNeg : Int := -340282366920938463463374607431768211457
+def textEmpty : Text := ""
+def textPlain : Text := "hello world"
+def textEsc : Text := "a\nb\tc\r\\d\"e\{f\u{0}\u{1f}\u{7f}café😀"
+def bytesEmpty : Bytes := b""
+def bytesPlain : Bytes := b"abc123"
+def bytesEsc : Bytes := b"\x00\x01\n\t\r\\\"\x7f\x80\xff"
+def boolOps : Bool -> Bool -> Bool :=
+  fun (a : Bool) (b : Bool) => boolIf (boolAnd a (boolNot b)) (boolOr a b) (boolEq a b)
+def intOps : Int -> NonZero Int -> Option Nat :=
+  fun (a : Int) (d : NonZero Int) =>
+    intToNat (intSub (intMul (intAdd a (intNeg a)) (natToInt 3))
+                     (boolIf (intLt a 0) (first (intDivMod a d)) (second (intDivMod a d))))
+-- Int equality: the plain DB export must accept intEq.
+def intEqDef : Int -> Int -> Bool :=
+  fun (a : Int) (b : Int) => intEq a b

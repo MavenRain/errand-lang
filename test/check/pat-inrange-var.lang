@@ -1,0 +1,2 @@
+-- Q-S4-11: inRange requires a Text literal; a run-time variable is refused.
+def bad : Text -> Pattern Unit := fun (s : Text) => inRange s "z"

@@ -1,0 +1,2 @@
+-- S4 U3: guest Map rejects Bool keys (only Text, Bytes, Int, Nat admitted).
+def bad : Type 0 := Map Bool Int

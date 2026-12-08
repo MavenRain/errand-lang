@@ -17,7 +17,8 @@ enum {
   EX_NONE = 0x00, EX_VAR = 0x01, EX_DEF = 0x02, EX_ITEM = 0x03, EX_NAT = 0x04,
   EX_UNIV = 0x05, EX_LAM = 0x06, EX_PI = 0x07, EX_SIGMA = 0x08, EX_APP = 0x09,
   EX_OP = 0x0a, EX_PLAM = 0x0b, EX_PAPP = 0x0c, EX_PATHP = 0x0d, EX_IZERO = 0x0e,
-  EX_IONE = 0x0f, EX_INEG = 0x10, EX_IMEET = 0x11, EX_IJOIN = 0x12
+  EX_IONE = 0x0f, EX_INEG = 0x10, EX_IMEET = 0x11, EX_IJOIN = 0x12,
+  EX_INT = 0x13, EX_TEXT = 0x14, EX_BYTES = 0x15
 };
 
 enum { EX_OP_FAMILY = 1, EX_OP_CTOR = 2, EX_OP_PROJ = 3, EX_OP_FOLD = 4, EX_OP_CARRIER = 5, EX_OP_PLAIN = 6, EX_OP_ELIM = 7 };
@@ -30,8 +31,11 @@ struct ExNode {
   unsigned tag;
   unsigned sub;
   unsigned carrier;
+  int neg; /* EX_INT: 0 or 1 */
   uint64_t num; /* VAR index, NAT, UNIV level, PROJ field */
   const unsigned char *hash; /* DEF: 32 bytes in the arena */
+  const unsigned char *bytes; /* EX_INT magnitude, EX_TEXT, EX_BYTES */
+  size_t byte_len;
   const char *name; /* ITEM, OP */
   const ExNode *a;
   const ExNode *b;
@@ -94,7 +98,39 @@ static const char *const EX_PLAIN_OK[] = {
   "AddFits", "MulFits", "fits", "addFits", "mulFits", "NonZero", "nonZero", "nonZeroValue",
   "Fin", "finAdd", "finNeg", "Nat", "Flag", "flagYes", "flagNo", "flagIf",
   "natAdd", "natMul", "natSub", "natDiv", "natMod", "natEq", "natLe",
-  "List", "nil", "cons", "unfold", "Map", "I"
+  "List", "nil", "cons", "unfold", "Map", "I",
+  "Bool", "true", "false", "boolAnd", "boolOr", "boolNot", "boolEq", "boolIf",
+  "Int", "Text", "Bytes",
+  "intAdd", "intSub", "intMul", "intNeg", "intEq", "intLt", "intLe", "intDivMod",
+  "natToInt", "intToNat",
+  "listLen", "listAppend", "listGet",
+  "mapEmpty", "mapInsert", "mapDelete", "mapLookup", "mapFold", "mapSize",
+  "bytesLen", "bytesSlice", "bytesConcat", "bytesEq", "bytesLt", "textToBytes", "bytesToText",
+  "bytesUtf8Error",
+  "textLen", "textByteLen", "textConcat", "textEq", "textLt", "textSlice", "textSplit", "textJoin",
+  "textTrim", "textReplace", "textFind", "textStartsWith", "textEndsWith", "textLines",
+  "textUpper", "textLower", "intToText", "textToInt",
+  "Pattern",
+  "nothing", "empty", "literal", "anyChar", "notNewline",
+  "digit", "letter", "whitespace", "wordChar",
+  "oneOf", "inRange", "anyCharExcept",
+  "then", "or",
+  "zeroOrMore", "oneOrMore", "optional", "exactly", "atLeast", "between",
+  "zeroOrMoreFewest", "oneOrMoreFewest", "optionalFewest", "atLeastFewest", "betweenFewest",
+  "textStart", "textEnd", "lineStart", "lineEnd", "wordBoundary", "notWordBoundary",
+  "ahead", "notAhead", "behind", "notBehind",
+  "ignoreCase", "thenSkip", "skipThen", "patPure", "patMap", "matched", "span",
+  "patMatchWhole", "patMatchPrefix", "patFind", "patContains", "patScan",
+  "patFindAll", "patReplaceAll", "patReplaceFirst", "patSplit", "patCount",
+  "Found", "found", "foundStart", "foundEnd", "foundValue",
+  "Piece", "pieceGap", "pieceHit",
+  "Sha256Digest", "sha256", "sha256Of", "sha256ToBytes",
+  "hexEncode", "hexDecode", "base64Encode", "base64Decode",
+  "Json", "jsonNull", "jsonBool", "jsonInt", "jsonDecimal", "jsonDecimalOf",
+  "jsonText", "jsonArray", "jsonObject",
+  "jsonIsNull", "jsonAsBool", "jsonAsInt", "jsonAsDecimal",
+  "jsonAsText", "jsonAsArray", "jsonAsObject",
+  "jsonField", "jsonIndex", "jsonDecode", "jsonError", "jsonPrint"
 };
 
 /* ---- decoder ---- */
@@ -214,6 +250,45 @@ static void ex_fields(ExReader *r, ExNode *n) {
       return;
     case EX_IZERO:
     case EX_IONE: return;
+    case EX_INT: {
+      unsigned sign = ex_byte(r);
+      uint64_t len = ex_leb(r);
+      if (r->failed || (sign != 0u && sign != 1u) || !ex_room(r, len)) {
+        r->failed = 1;
+        return;
+      }
+      if ((len == 0u && sign != 0u) || (len != 0u && r->bytes[r->pos] == 0u)) {
+        r->failed = 1;
+        return;
+      }
+      n->neg = (int)sign;
+      n->bytes = len == 0u ? NULL : r->bytes + r->pos;
+      n->byte_len = (size_t)len;
+      r->pos += (size_t)len;
+      return;
+    }
+    case EX_TEXT: {
+      uint64_t len = ex_leb(r);
+      if (r->failed || !ex_room(r, len) || !utf8_valid(r->bytes + r->pos, (size_t)len)) {
+        r->failed = 1;
+        return;
+      }
+      n->bytes = len == 0u ? NULL : r->bytes + r->pos;
+      n->byte_len = (size_t)len;
+      r->pos += (size_t)len;
+      return;
+    }
+    case EX_BYTES: {
+      uint64_t len = ex_leb(r);
+      if (r->failed || !ex_room(r, len)) {
+        r->failed = 1;
+        return;
+      }
+      n->bytes = len == 0u ? NULL : r->bytes + r->pos;
+      n->byte_len = (size_t)len;
+      r->pos += (size_t)len;
+      return;
+    }
     default: r->failed = 1; return;
   }
 }
@@ -507,7 +582,9 @@ static int ex_op_word(ExPrinter *p, const ExNode *n) {
   switch (n->sub) {
     case EX_OP_FAMILY:
     case EX_OP_CTOR: return ex_text(p, n->name);
-    case EX_OP_PLAIN: return ex_plain_ok(n->name) ? ex_text(p, n->name) : ex_refuse_op(p, "op", n->name);
+    case EX_OP_PLAIN:
+      if (ex_same(n->name, "foldPiece")) return ex_text(p, "fold");
+      return ex_plain_ok(n->name) ? ex_text(p, n->name) : ex_refuse_op(p, "op", n->name);
     case EX_OP_PROJ: return ex_proj_word(p, n);
     case EX_OP_ELIM: return ex_text(p, "elim");
     case EX_OP_FOLD: return ex_refuse_op(p, "fold of family", n->name);
@@ -516,12 +593,28 @@ static int ex_op_word(ExPrinter *p, const ExNode *n) {
   }
 }
 
+/* Prints canonical non-empty OP_GMAP_OF pairs as nested mapInsert calls. */
+static int ex_gmap_pairs(ExPrinter *p, const ExNode *const *args, uint32_t pairs) {
+  if (pairs == 0u) return ex_text(p, "mapEmpty");
+  if (pairs == 1u) {
+    return ex_text(p, "mapInsert mapEmpty ") && ex_print(p, args[0], EX_LV_ATOM) &&
+           ex_text(p, " ") && ex_print(p, args[1], EX_LV_ATOM);
+  }
+  return ex_text(p, "mapInsert (") && ex_gmap_pairs(p, args, pairs - 1u) && ex_text(p, ") ") &&
+         ex_print(p, args[(pairs - 1u) * 2u], EX_LV_ATOM) && ex_text(p, " ") &&
+         ex_print(p, args[(pairs - 1u) * 2u + 1u], EX_LV_ATOM);
+}
+
 static int ex_op_print(ExPrinter *p, const ExNode *n) {
   uint32_t i;
   int ok;
   if (n->sub == EX_OP_FOLD) {
     if (n->name == NULL || strchr(n->name, '.') != NULL) return ex_refuse_op(p, "op name", n->name);
     return ex_fold_print(p, n);
+  }
+  if (n->sub == EX_OP_PLAIN && ex_same(n->name, "mapEmpty") && n->argc != 0u) {
+    if (n->argc % 2u != 0u) return ex_refuse_op(p, "op", n->name);
+    return ex_gmap_pairs(p, n->args, n->argc / 2u);
   }
   ok = ex_op_word(p, n);
   for (i = 0; i < n->argc && ok; i++) ok = ex_text(p, " ") && ex_print(p, n->args[i], EX_LV_ATOM);
@@ -544,6 +637,78 @@ static int ex_nat(ExPrinter *p, uint64_t val) {
   return ex_text(p, text);
 }
 
+static int ex_int(ExPrinter *p, const ExNode *n) {
+  BigInt bi;
+  char *dec = NULL;
+  int oom_flag = 0;
+  if (!bigint_from_be_bytes(p->arena, n->neg, n->bytes, n->byte_len, &bi, &oom_flag))
+    return ex_refuse(p, oom_flag ? "no memory" : "bad Int encoding");
+  if (!bigint_to_dec(p->arena, &bi, &dec, NULL))
+    return ex_refuse(p, "no memory");
+  return ex_text(p, dec);
+}
+
+static int ex_text_lit(ExPrinter *p, const unsigned char *bytes, size_t len) {
+  size_t i = 0u;
+  char esc[16];
+  ex_put(p->out, "\"");
+  while (i < len) {
+    unsigned char b = bytes[i];
+    if (b == '\\') { ex_put(p->out, "\\\\"); i++; }
+    else if (b == '"') { ex_put(p->out, "\\\""); i++; }
+    else if (b == '\n') { ex_put(p->out, "\\n"); i++; }
+    else if (b == '\t') { ex_put(p->out, "\\t"); i++; }
+    else if (b == '\r') { ex_put(p->out, "\\r"); i++; }
+    else if (b == '{') { ex_put(p->out, "\\{"); i++; }
+    else if (b < 0x20u || b == 0x7Fu) {
+      snprintf(esc, sizeof esc, "\\u{%x}", (unsigned)b);
+      ex_put(p->out, esc);
+      i++;
+    } else if (b < 0x80u) {
+      char ch[2];
+      ch[0] = (char)b;
+      ch[1] = '\0';
+      ex_put(p->out, ch);
+      i++;
+    } else {
+      size_t w = utf8_step(bytes, len, i, NULL);
+      char utf[5];
+      if (w == 0u || w > 4u) return ex_refuse(p, "invalid UTF-8 Text");
+      memcpy(utf, bytes + i, w);
+      utf[w] = '\0';
+      ex_put(p->out, utf);
+      i += w;
+    }
+  }
+  ex_put(p->out, "\"");
+  return 1;
+}
+
+static int ex_bytes_lit(ExPrinter *p, const unsigned char *bytes, size_t len) {
+  size_t i;
+  char esc[8];
+  ex_put(p->out, "b\"");
+  for (i = 0u; i < len; i++) {
+    unsigned char b = bytes[i];
+    if (b == '\\') ex_put(p->out, "\\\\");
+    else if (b == '"') ex_put(p->out, "\\\"");
+    else if (b == '\n') ex_put(p->out, "\\n");
+    else if (b == '\t') ex_put(p->out, "\\t");
+    else if (b == '\r') ex_put(p->out, "\\r");
+    else if (b >= 0x20u && b < 0x7Fu) {
+      char ch[2];
+      ch[0] = (char)b;
+      ch[1] = '\0';
+      ex_put(p->out, ch);
+    } else {
+      snprintf(esc, sizeof esc, "\\x%02x", (unsigned)b);
+      ex_put(p->out, esc);
+    }
+  }
+  ex_put(p->out, "\"");
+  return 1;
+}
+
 static int ex_univ(ExPrinter *p, uint64_t level) {
   char text[32];
   snprintf(text, sizeof text, "Type %llu", (unsigned long long)level);
@@ -556,6 +721,9 @@ static int ex_shape(ExPrinter *p, const ExNode *n) {
     case EX_DEF: return ex_def_ref(p, n->hash);
     case EX_ITEM: return ex_text(p, n->name);
     case EX_NAT: return ex_nat(p, n->num);
+    case EX_INT: return ex_int(p, n);
+    case EX_TEXT: return ex_text_lit(p, n->bytes, n->byte_len);
+    case EX_BYTES: return ex_bytes_lit(p, n->bytes, n->byte_len);
     case EX_UNIV: return ex_univ(p, n->num);
     case EX_LAM:
     case EX_PLAM: return ex_lam(p, n);
@@ -600,6 +768,13 @@ static int ex_node_eq_shift(const ExNode *a, const ExNode *b, uint64_t depth, ui
     case EX_NAT:
     case EX_UNIV:
       return a->num == b->num;
+    case EX_INT:
+      return a->neg == b->neg && a->byte_len == b->byte_len &&
+             (a->byte_len == 0u || memcmp(a->bytes, b->bytes, a->byte_len) == 0);
+    case EX_TEXT:
+    case EX_BYTES:
+      return a->byte_len == b->byte_len &&
+             (a->byte_len == 0u || memcmp(a->bytes, b->bytes, a->byte_len) == 0);
     case EX_OP:
       if (a->sub != b->sub || a->carrier != b->carrier || a->num != b->num || !ex_same(a->name, b->name))
         return 0;

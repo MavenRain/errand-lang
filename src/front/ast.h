@@ -7,7 +7,10 @@
 
 typedef enum {
   TERM_VAR,   /* name */
-  TERM_NAT,   /* nat */
+  TERM_NAT,   /* unsigned decimal literal (Int or hinted Nat) */
+  TERM_INT,   /* negative decimal literal (Int) */
+  TERM_TEXT,  /* UTF-8 text literal */
+  TERM_BYTES, /* raw bytes literal */
   TERM_APP,   /* left applied to right */
   TERM_LAM,   /* fun (name : left) => right; left is NULL for a bare binder */
   TERM_PI,    /* (name : left) -> right; name is NULL for left -> right */
@@ -20,6 +23,13 @@ typedef enum {
   /* [ k1 -> t1, ... ]: a list of TERM_SYSTEM cells. Left is a TERM_BRANCH
      (NULL in the cell of `[ ]`), right the next cell or NULL. Only the
      body of a `fun` can be a system (the tube of hcomp, S2 R2 (a)). */
+  /* [a, b, c] or []: a list of TERM_LIST cells. Left is an item (NULL for
+     []), right the next cell or NULL (S4 B2, Q-S4-5 (a)). */
+  TERM_LIST,
+  /* "...{e1}...{e2}...": a list of TERM_INTERP cells in source order. Left is
+     a part (TERM_TEXT literal segment or hole term), right is the next cell
+     or NULL (S4 B3, Q-S4-3 (a)). */
+  TERM_INTERP,
   TERM_SYSTEM,
   TERM_BRANCH /* left -> right: left the key, right the branch */
 } TermKind;
@@ -31,6 +41,11 @@ struct Term {
   int col;
   const char *name;
   uint64_t nat;
+  int nat_fits;
+  const char *text;
+  size_t text_len;
+  const unsigned char *bytes;
+  size_t byte_len;
   const Term *left;
   const Term *right;
 };

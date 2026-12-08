@@ -29,6 +29,7 @@ typedef struct {
   const char *def;
   Origin origin;
   int depth;
+  int stop_bracket; /* stop parse_app before `[` for constructor boundaries */
 } Parser;
 
 /* One binder group: `(x y : A)` gives two names that share one type. */
@@ -131,12 +132,19 @@ static int starts_atom(TokKind kind) {
   switch (kind) {
     case TOK_IDENT:
     case TOK_NAT:
+    case TOK_INT:
+    case TOK_TEXT:
+    case TOK_TEXT_HEAD:
+    case TOK_BYTES:
     case TOK_LPAREN:
+    case TOK_LBRACKET:
     case TOK_KW_TYPE:
     case TOK_KW_SIGMA:
     case TOK_TILDE:
       return 1;
     case TOK_EOF:
+    case TOK_TEXT_MID:
+    case TOK_TEXT_TAIL:
     case TOK_RPAREN:
     case TOK_COLON:
     case TOK_DEFINE:
@@ -147,7 +155,6 @@ static int starts_atom(TokKind kind) {
     case TOK_AT:
     case TOK_MEET:
     case TOK_JOIN:
-    case TOK_LBRACKET:
     case TOK_RBRACKET:
     case TOK_COMMA:
     case TOK_KW_DEF:
@@ -310,7 +317,7 @@ static const Term *parse_universe(Parser *p) {
   }
   Term *term = make_term(p, TERM_UNIV, tok->line, tok->col);
   if (term == NULL) return NULL;
-  term->nat = cur(p)->nat;
+  term->nat = cur(p)->nat_fits ? cur(p)->nat : UINT64_MAX;
   bump(p);
   return term;
 }
@@ -336,8 +343,11 @@ static const Term *parse_sigma(Parser *p) {
 }
 
 static const Term *parse_paren(Parser *p) {
+  int saved = p->stop_bracket;
+  p->stop_bracket = 0;
   bump(p);
   const Term *inner = parse_term(p);
+  p->stop_bracket = saved;
   return inner != NULL && expect(p, TOK_RPAREN, "')'") ? inner : NULL;
 }
 
@@ -346,7 +356,15 @@ static const Term *parse_leaf(Parser *p, TermKind kind) {
   Term *term = make_term(p, kind, tok->line, tok->col);
   if (term == NULL) return NULL;
   term->nat = tok->nat;
+  term->nat_fits = tok->nat_fits;
+  term->bytes = tok->bytes;
+  term->byte_len = tok->byte_len;
   term->name = kind == TERM_VAR ? token_text(p, tok) : NULL;
+  if (kind == TERM_NAT || kind == TERM_INT) {
+    term->text = token_text(p, tok);
+    term->text_len = tok->len;
+    if (term->text == NULL) return NULL;
+  }
   bump(p);
   return kind == TERM_VAR && term->name == NULL ? NULL : term;
 }
@@ -363,16 +381,136 @@ static const Term *parse_neg(Parser *p) {
   return term;
 }
 
+/* One item of a list literal. An unparenthesized `->` is refused here so a
+   misplaced system `[ i1 -> 0 ]` stays a parse error (PARSE_EXPECT). */
+static const Term *parse_list_item(Parser *p) {
+  if (at(p, TOK_KW_FUN)) return parse_fun(p);
+  if (at_binder_group(p)) return parse_binder_type(p);
+  return parse_join(p);
+}
+
+/* `[a, b, c]` or `[]`: a list literal (S4 B2, Q-S4-5 (a)). After
+   `fun ... =>` and at a constructor boundary a `[` starts a system
+   (parse_system), so a list literal in those 2 places takes parentheses. */
+static const Term *parse_list(Parser *p) {
+  const Token *open = cur(p);
+  int saved = p->stop_bracket;
+  Term *head = NULL;
+  Term *tail = NULL;
+  bump(p);
+  if (eat(p, TOK_RBRACKET))
+    return make_term(p, TERM_LIST, open->line, open->col);
+  if (!enter(p))
+    return NULL;
+  p->stop_bracket = 0;
+  for (;;) {
+    const Token *item_tok = cur(p);
+    const Term *item = parse_list_item(p);
+    Term *cell = item == NULL ? NULL : make_term(p, TERM_LIST, item_tok->line, item_tok->col);
+    if (cell == NULL) {
+      p->stop_bracket = saved;
+      p->depth--;
+      return NULL;
+    }
+    cell->left = item;
+    if (head == NULL)
+      head = cell;
+    else
+      tail->right = cell;
+    tail = cell;
+    if (eat(p, TOK_COMMA))
+      continue;
+    if (!expect(p, TOK_RBRACKET, "',' or ']'")) {
+      p->stop_bracket = saved;
+      p->depth--;
+      return NULL;
+    }
+    break;
+  }
+  p->stop_bracket = saved;
+  p->depth--;
+  return head;
+}
+
+/* Interpolated Text literal `"a{e1}b{e2}c"` (S4 B3, Q-S4-3 (a)). Builds a list
+   of TERM_INTERP cells in source order, alternating literal TERM_TEXT segments
+   and hole expressions. */
+static const Term *parse_interp(Parser *p) {
+  const Token *seg = cur(p);
+  int saved = p->stop_bracket;
+  Term *head = NULL;
+  Term *tail = NULL;
+  if (!enter(p))
+    return NULL;
+  p->stop_bracket = 0;
+  for (;;) {
+    Term *lit = make_term(p, TERM_TEXT, seg->line, seg->col);
+    Term *cell = lit == NULL ? NULL : make_term(p, TERM_INTERP, seg->line, seg->col);
+    const Token *hole_tok;
+    const Term *hole;
+    if (cell == NULL)
+      goto fail;
+    lit->bytes = seg->bytes;
+    lit->byte_len = seg->byte_len;
+    cell->left = lit;
+    if (head == NULL)
+      head = cell;
+    else
+      tail->right = cell;
+    tail = cell;
+    bump(p);
+    hole_tok = cur(p);
+    hole = parse_term(p);
+    cell = hole == NULL ? NULL : make_term(p, TERM_INTERP, hole_tok->line, hole_tok->col);
+    if (cell == NULL)
+      goto fail;
+    cell->left = hole;
+    tail->right = cell;
+    tail = cell;
+    seg = cur(p);
+    if (seg->kind == TOK_TEXT_MID)
+      continue;
+    if (seg->kind == TOK_TEXT_TAIL) {
+      lit = make_term(p, TERM_TEXT, seg->line, seg->col);
+      cell = lit == NULL ? NULL : make_term(p, TERM_INTERP, seg->line, seg->col);
+      if (cell == NULL)
+        goto fail;
+      lit->bytes = seg->bytes;
+      lit->byte_len = seg->byte_len;
+      cell->left = lit;
+      tail->right = cell;
+      bump(p);
+      break;
+    }
+    fail_at(p, seg, "'}' to close interpolation hole");
+    goto fail;
+  }
+  p->stop_bracket = saved;
+  p->depth--;
+  return head;
+fail:
+  p->stop_bracket = saved;
+  p->depth--;
+  return NULL;
+}
+
 static const Term *parse_atom(Parser *p) {
   const Token *tok = cur(p);
   switch (tok->kind) {
+    case TOK_LBRACKET: return parse_list(p);
     case TOK_IDENT: return parse_leaf(p, TERM_VAR);
     case TOK_NAT: return parse_leaf(p, TERM_NAT);
+    case TOK_INT: return parse_leaf(p, TERM_INT);
+    case TOK_TEXT: return parse_leaf(p, TERM_TEXT);
+    case TOK_TEXT_HEAD: return parse_interp(p);
+    case TOK_BYTES: return parse_leaf(p, TERM_BYTES);
     case TOK_LPAREN: return parse_paren(p);
     case TOK_KW_TYPE: return parse_universe(p);
     case TOK_KW_SIGMA: return parse_sigma(p);
     case TOK_TILDE: return parse_neg(p);
     case TOK_EOF:
+    case TOK_TEXT_MID:
+    case TOK_TEXT_TAIL:
     case TOK_RPAREN:
     case TOK_COLON:
     case TOK_DEFINE:
@@ -383,7 +521,6 @@ static const Term *parse_atom(Parser *p) {
     case TOK_AT:
     case TOK_MEET:
     case TOK_JOIN:
-    case TOK_LBRACKET:
     case TOK_RBRACKET:
     case TOK_COMMA:
     case TOK_KW_DEF:
@@ -404,7 +541,7 @@ static const Term *parse_atom(Parser *p) {
 
 static const Term *parse_app(Parser *p) {
   const Term *head = parse_atom(p);
-  while (head != NULL && starts_atom(cur(p)->kind)) {
+  while (head != NULL && starts_atom(cur(p)->kind) && !(p->stop_bracket && at(p, TOK_LBRACKET))) {
     const Term *arg = parse_atom(p);
     Term *app = arg == NULL ? NULL : make_term(p, TERM_APP, head->line, head->col);
     if (app == NULL) return NULL;
@@ -549,7 +686,13 @@ static int parse_family(Parser *p, Decl *d) {
     ctor->col = cur(p)->col;
     ctor->name = take_name(p, "a constructor name");
     if (ctor->name == NULL || !parse_fields(p, d->is_state, &ctor->fields, &ctor->field_count)) return 0;
-    ctor->result = eat(p, TOK_COLON) ? parse_term(p) : NULL;
+    if (eat(p, TOK_COLON)) {
+      p->stop_bracket = 1;
+      ctor->result = parse_term(p);
+      p->stop_bracket = 0;
+    } else {
+      ctor->result = NULL;
+    }
     if (ctor->result == NULL && p->diag->set) return 0;
     ctor->boundary = at(p, TOK_LBRACKET) ? parse_system(p) : NULL;
     if (ctor->boundary == NULL && p->diag->set) return 0;
@@ -606,6 +749,12 @@ static int parse_decl(Parser *p, Decl *d) {
     case TOK_EOF:
     case TOK_IDENT:
     case TOK_NAT:
+    case TOK_INT:
+    case TOK_TEXT:
+    case TOK_TEXT_HEAD:
+    case TOK_TEXT_MID:
+    case TOK_TEXT_TAIL:
+    case TOK_BYTES:
     case TOK_LPAREN:
     case TOK_RPAREN:
     case TOK_COLON:
@@ -634,7 +783,7 @@ static int parse_decl(Parser *p, Decl *d) {
 int parse_source(Arena *arena, const char *source, Origin origin, const TokenList *toks, DeclList *list, Diag *diag) {
   Parser p = {
     .toks = toks->items, .count = toks->count, .pos = 0, .arena = arena, .diag = diag,
-    .source = source, .def = NULL, .origin = origin, .depth = 0,
+    .source = source, .def = NULL, .origin = origin, .depth = 0, .stop_bracket = 0,
   };
   Decl *items = list->items;
   size_t count = list->count;
@@ -663,7 +812,7 @@ int parse_source(Arena *arena, const char *source, Origin origin, const TokenLis
 const Term *parse_term_only(Arena *arena, const char *source, const TokenList *toks, Diag *diag) {
   Parser p = {
     .toks = toks->items, .count = toks->count, .pos = 0, .arena = arena, .diag = diag,
-    .source = source, .def = NULL, .origin = ORIGIN_PROGRAM, .depth = 0,
+    .source = source, .def = NULL, .origin = ORIGIN_PROGRAM, .depth = 0, .stop_bracket = 0,
   };
   const Term *term = parse_term(&p);
   if (term == NULL) return NULL;

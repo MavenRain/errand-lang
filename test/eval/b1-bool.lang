@@ -1,0 +1,60 @@
+-- S4 U2 B1 Bool evaluation vectors and Text/Bytes literal checks (guest mode).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+-- Entry ABI defs for Bool and Text (tested by gate.sh).
+def entryFlip : Bool -> Bool := fun (b : Bool) => boolNot b
+def entryEcho : Text -> Text := fun (s : Text) => s
+def entryGreet : Bool -> Text := fun (b : Bool) => boolIf b "yes" "no"
+
+-- Truth tables.
+def t_not : Bool :=
+  boolAnd (boolEq (boolNot true) false)
+          (boolEq (boolNot false) true)
+
+def t_and : Bool :=
+  boolAnd (boolEq (boolAnd true true) true)
+  (boolAnd (boolEq (boolAnd true false) false)
+  (boolAnd (boolEq (boolAnd false true) false)
+           (boolEq (boolAnd false false) false)))
+
+def t_or : Bool :=
+  boolAnd (boolEq (boolOr true true) true)
+  (boolAnd (boolEq (boolOr true false) true)
+  (boolAnd (boolEq (boolOr false true) true)
+           (boolEq (boolOr false false) false)))
+
+def t_eq : Bool :=
+  boolAnd (boolEq (boolEq true true) true)
+  (boolAnd (boolEq (boolEq false false) true)
+  (boolAnd (boolEq (boolEq true false) false)
+           (boolEq (boolEq false true) false)))
+
+-- Polymorphic boolIf and bidirectional pair projection.
+def t_if_int : Bool :=
+  boolAnd (intEq (boolIf true 10 -20) 10)
+          (intEq (boolIf false 10 -20) -20)
+
+def t_if_pair : Bool :=
+  boolAnd (intEq (first (boolIf true (pair 1 2) (pair 3 4))) 1)
+          (intEq (second (boolIf false (pair 1 2) (pair 3 4))) 4)
+
+-- De Morgan law on all 4 combinations.
+def dm : Bool -> Bool -> Bool :=
+  fun (a : Bool) (b : Bool) =>
+    boolEq (boolNot (boolAnd a b)) (boolOr (boolNot a) (boolNot b))
+
+def t_demorgan : Bool :=
+  boolAnd (dm true true)
+  (boolAnd (dm true false)
+  (boolAnd (dm false true) (dm false false)))
+
+-- Literal normalization laws for Text and Bytes (Q-S4-3 (a) escapes).
+def textEscLaw : Path Text "a\nb\tc\r\\d\"e\{f" "a\u{a}b\u{9}c\u{d}\u{5c}d\u{22}e\u{7b}f" := refl
+def textUtf8Law : Path Text "caf\u{e9}" "café" := refl
+def textEmojiLaw : Path Text "\u{1f600}" "😀" := refl
+def bytesEscLaw : Path Bytes b"A\n\t\r\\\"\x00\x7f\x80\xff" b"\x41\x0a\x09\x0d\x5c\x22\x00\x7f\x80\xff" := refl
+def boolTranspLaw : Path Bool (transp (fun (_ : I) => Bool) i0 true) true := refl
+def textTranspLaw : Path Text (transp (fun (_ : I) => Text) i0 "ok") "ok" := refl
+def bytesTranspLaw : Path Bytes (transp (fun (_ : I) => Bytes) i0 b"ok") b"ok" := refl
+
+def t_literals_ok : Bool := true

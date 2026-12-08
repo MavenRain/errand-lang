@@ -1,0 +1,2 @@
+-- Q-S4-11: inRange requires a 1-code-point Text literal; 2 code points in the upper bound are refused.
+def bad : Pattern Unit := inRange "a" "yz"

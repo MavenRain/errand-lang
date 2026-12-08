@@ -1,4 +1,4 @@
-# AGENTS.md (DRAFT, S3)
+# AGENTS.md (DRAFT, S4)
 
 Guidance for coding agents (claude, codex, antigravity) in this repo and on
 this computer.
@@ -31,8 +31,8 @@ signature covers the task (`docs/PLAN.md` section 5). Until S6 ships
 
 ## Repo rules
 
-- `make check` is the gate. It must exit 0 (26 DB rows, 3 S1 probes
-  `PROBE OK`, 0 failures).
+- `make check` is the gate. It must exit 0 (264 B-group eval vectors across
+  14 files, 32 DB rows, 3 S1 probes `PROBE OK`, 0 failures).
 - No em-dashes or en-dashes, except in `design/DESIGN.md` (verbatim).
 - Do not edit `design/DESIGN.md`.
 

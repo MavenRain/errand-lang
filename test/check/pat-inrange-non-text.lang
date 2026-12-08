@@ -1,0 +1,2 @@
+-- Q-S4-11: inRange requires Text bounds; an Int is refused with TYPE_MISMATCH.
+def bad : Pattern Unit := inRange 0 "z"

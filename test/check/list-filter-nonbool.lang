@@ -1,0 +1,2 @@
+-- S4 U3: guest filter predicate must return Bool.
+def bad : List Int := filter (fun (x : Int) => x) [1, 2]

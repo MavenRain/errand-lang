@@ -1,0 +1,2 @@
+-- hexEncode requires Bytes, not Text.
+def bad : Text := hexEncode "abc"

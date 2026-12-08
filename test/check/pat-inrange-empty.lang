@@ -1,0 +1,2 @@
+-- Q-S4-11: inRange requires a 1-code-point Text literal; empty string is refused.
+def bad : Pattern Unit := inRange "" "z"

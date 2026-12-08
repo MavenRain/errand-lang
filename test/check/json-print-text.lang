@@ -1,0 +1,2 @@
+-- jsonPrint requires Json, not Text.
+def bad : Text := jsonPrint "null"

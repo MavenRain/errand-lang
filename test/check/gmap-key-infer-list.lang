@@ -1,0 +1,2 @@
+-- S4 U7: inferred mapInsert key type must be Text, Bytes, Int or Nat; a List key is refused.
+def bad : Nat := mapSize (mapInsert mapEmpty [1] 1)

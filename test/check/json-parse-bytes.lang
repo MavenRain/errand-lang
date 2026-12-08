@@ -1,0 +1,2 @@
+-- jsonParse requires Text, not Bytes.
+def bad : Result JsonErr Json := jsonParse b"null"

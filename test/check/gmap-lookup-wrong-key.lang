@@ -1,0 +1,2 @@
+-- S4 U3: mapLookup key type must match Map K V key type.
+def bad : Map Text Int -> Option Int := fun (m : Map Text Int) => mapLookup m 1

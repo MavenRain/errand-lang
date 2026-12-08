@@ -1,0 +1,69 @@
+-- S4 U6 DB roundtrip fixture: B5 Json ops, JsonErr and jsonParse.
+def mkSample : Bool -> Int -> Text -> Json :=
+  fun (b : Bool) (n : Int) (s : Text) =>
+    jsonObject
+      (mapInsert
+        (mapInsert
+          (mapInsert mapEmpty "flag" (jsonBool b))
+          "num" (jsonInt n))
+        "arr" (jsonArray (cons jsonNull (cons (jsonText s) nil))))
+
+def mkDec : Text -> Option Json :=
+  fun (t : Text) => jsonDecimal t
+
+def readNull : Json -> Bool :=
+  fun (j : Json) => jsonIsNull j
+
+def readBool : Json -> Option Bool :=
+  fun (j : Json) => jsonAsBool j
+
+def readInt : Json -> Option Int :=
+  fun (j : Json) => jsonAsInt j
+
+def readDec : Json -> Option Text :=
+  fun (j : Json) => jsonAsDecimal j
+
+def readText : Json -> Option Text :=
+  fun (j : Json) => jsonAsText j
+
+def readArr : Json -> Option (List Json) :=
+  fun (j : Json) => jsonAsArray j
+
+def readObj : Json -> Option (Map Text Json) :=
+  fun (j : Json) => jsonAsObject j
+
+def lookupField : Json -> Text -> Option Json :=
+  fun (j : Json) (k : Text) => jsonField j k
+
+def lookupIdx : Json -> Nat -> Option Json :=
+  fun (j : Json) (i : Nat) => jsonIndex j i
+
+def rawDecode : Text -> Option Json :=
+  fun (t : Text) => jsonDecode t
+
+def rawError : Text -> Option (Prod Nat Nat) :=
+  fun (t : Text) => jsonError t
+
+def parseText : Text -> Result JsonErr Json :=
+  fun (t : Text) => jsonParse t
+
+def printJson : Json -> Text :=
+  fun (j : Json) => jsonPrint j
+
+def errOffset : JsonErr -> Nat :=
+  fun (e : JsonErr) =>
+    fold
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      (fun (n : Nat) => n)
+      e
+
+def closedJsonOk : Path (Result JsonErr Json) (jsonParse "0") (resOk JsonErr Json (jsonInt 0)) := refl
+def closedJsonErr : Path (Result JsonErr Json) (jsonParse "01") (resErr JsonErr Json (jsonBadNumber 0)) := refl
+def closedDecimal : Path (Option Json) (jsonDecimal "1.25") (jsonDecimal "1.25") := refl

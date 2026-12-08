@@ -1,0 +1,42 @@
+-- S4 U4 DB roundtrip fixture: the B1 Bytes ops and the B3 Text ops.
+def bytesOps : Bytes -> Bytes -> Nat -> Nat :=
+  fun (x : Bytes) (y : Bytes) (n : Nat) => bytesLen (bytesSlice (bytesConcat x y) n (bytesLen x))
+def bytesTests : Bytes -> Bytes -> Bool :=
+  fun (x : Bytes) (y : Bytes) => boolAnd (bytesEq x y) (bytesLt x y)
+def bytesBridge : Text -> Option Text :=
+  fun (s : Text) => bytesToText (textToBytes s)
+
+def textSizes : Text -> Nat -> Text :=
+  fun (s : Text) (n : Nat) => textSlice (textConcat s s) n (textLen s)
+def textByteSize : Text -> Nat :=
+  fun (s : Text) => textByteLen s
+def textTests : Text -> Text -> Bool :=
+  fun (x : Text) (y : Text) =>
+    boolAnd (boolAnd (textEq x y) (textLt x y)) (boolAnd (textStartsWith x y) (textEndsWith x y))
+def textParts : Text -> Text -> Text :=
+  fun (sep : Text) (s : Text) => textJoin sep (textSplit sep s)
+def textLineList : Text -> List Text :=
+  fun (s : Text) => textLines (textTrim s)
+def textEdit : Text -> Text -> Text -> Text :=
+  fun (needle : Text) (rep : Text) (s : Text) => textUpper (textLower (textReplace needle rep s))
+def textWhere : Text -> Text -> Option Nat :=
+  fun (needle : Text) (s : Text) => textFind needle s
+def intText : Int -> Option Int :=
+  fun (x : Int) => textToInt (intToText x)
+
+def closedText : Text := textJoin ", " (textSplit "," "a,b,c")
+def closedLines : List Text := textLines "a\r\nb\n"
+def closedBytes : Bytes := bytesSlice b"abc\x00\xff" 1 4
+def closedEq : Path Text (textConcat "ab" "cd") "abcd" := refl
+
+def utf8ErrInfo : Bytes -> Option (Prod Nat Bool) :=
+  fun (b : Bytes) => bytesUtf8Error b
+def utf8Decode : Bytes -> Result Utf8Err Text :=
+  fun (b : Bytes) => bytesDecodeUtf8 b
+def utf8ErrOffset : Utf8Err -> Nat :=
+  fun (e : Utf8Err) => fold (fun (n : Nat) => n) (fun (n : Nat) => n) e
+def interpBrace : Text -> Text -> Text :=
+  fun (a : Text) (b : Text) => "\{a={a}, b={b}}"
+def closedDecodeOk : Path (Result Utf8Err Text) (bytesDecodeUtf8 b"ok") (resOk Utf8Err Text "ok") := refl
+def closedDecodeErr : Path (Result Utf8Err Text) (bytesDecodeUtf8 b"ab\xe2") (resErr Utf8Err Text (utf8Truncated 2)) := refl
+def closedInterp : Path Text (interpBrace "x" "y") "\{a=x, b=y}" := refl

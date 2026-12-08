@@ -1,0 +1,2 @@
+-- jsonIndex takes Json first, then Nat (listGet order).
+def bad : Option Json := jsonIndex 0 jsonNull

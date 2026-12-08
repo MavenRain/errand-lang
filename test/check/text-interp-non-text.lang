@@ -1,0 +1,2 @@
+-- An interpolation hole requires Text, with no implicit show (Q-S4-3 (a)).
+def s : Text := "{123}"

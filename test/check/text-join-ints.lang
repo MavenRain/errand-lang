@@ -1,0 +1,2 @@
+-- textJoin requires List Text, not List Int.
+def s : Text := textJoin "," [1, 2]

@@ -1,0 +1,139 @@
+-- S4 U2 B1 Int evaluation vectors (guest mode, Q-S4-2 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def divOk : Int -> NonZero Int -> Int -> Int -> Bool :=
+  fun (a : Int) (d : NonZero Int) (wq : Int) (wr : Int) =>
+    boolAnd (intEq (first (intDivMod a d)) wq)
+            (intEq (second (intDivMod a d)) wr)
+
+def divLaw : Int -> NonZero Int -> Bool :=
+  fun (a : Int) (d : NonZero Int) =>
+    boolAnd (intEq (intAdd (intMul (first (intDivMod a d)) (nonZeroValue d))
+                           (second (intDivMod a d))) a)
+            (boolAnd (intLe 0 (second (intDivMod a d)))
+                     (intLt (second (intDivMod a d))
+                            (boolIf (intLt (nonZeroValue d) 0) (intNeg (nonZeroValue d)) (nonZeroValue d))))
+
+-- Entry ABI defs for Int (tested by gate.sh).
+def entryAdd : Int -> Int -> Int := fun (a : Int) (b : Int) => intAdd a b
+def entryPos : Int -> Option Int := fun (a : Int) => boolIf (intLe 0 a) (some a) none
+
+-- Zero and negative zero normalization.
+def t_neg_zero : Bool := intEq -0 0
+def t_neg_of_zero : Bool := intEq (intNeg 0) 0
+def t_sub_zero : Bool := intEq (intSub 42 42) 0
+def t_add_cancel : Bool := intEq (intAdd -42 42) 0
+def t_mul_zero_big : Bool := intEq (intMul 0 -999999999999999999999999999) 0
+def t_leading_zeros : Bool := intEq 00000000000000000000042 42
+def t_neg_leading_zeros : Bool := intEq -0000000000000000000000 0
+
+-- Small signed arithmetic across all sign pairs.
+def t_add_pos : Bool := intEq (intAdd 17 25) 42
+def t_add_neg : Bool := intEq (intAdd -17 -25) -42
+def t_add_mix1 : Bool := intEq (intAdd 17 -25) -8
+def t_add_mix2 : Bool := intEq (intAdd -17 25) 8
+def t_sub_mix1 : Bool := intEq (intSub 17 25) -8
+def t_sub_mix2 : Bool := intEq (intSub -17 -25) 8
+def t_sub_mix3 : Bool := intEq (intSub 17 -25) 42
+def t_sub_mix4 : Bool := intEq (intSub -17 25) -42
+def t_neg_pos : Bool := intEq (intNeg 123) -123
+def t_neg_neg : Bool := intEq (intNeg -123) 123
+def t_mul_signs : Bool :=
+  boolAnd (intEq (intMul 6 7) 42)
+  (boolAnd (intEq (intMul -6 7) -42)
+  (boolAnd (intEq (intMul 6 -7) -42)
+           (intEq (intMul -6 -7) 42)))
+
+-- Limb boundary carries and borrows (2^32, 2^64, 2^96).
+def t_carry_32 : Bool := intEq (intAdd 4294967295 1) 4294967296
+def t_borrow_32 : Bool := intEq (intSub 4294967296 1) 4294967295
+def t_carry_64 : Bool := intEq (intAdd 18446744073709551615 1) 18446744073709551616
+def t_borrow_64 : Bool := intEq (intSub 18446744073709551616 1) 18446744073709551615
+def t_carry_96 : Bool := intEq (intAdd 79228162514264337593543950335 1) 79228162514264337593543950336
+def t_borrow_96 : Bool := intEq (intSub 79228162514264337593543950336 1) 79228162514264337593543950335
+def t_carry_neg_64 : Bool := intEq (intAdd -18446744073709551615 -1) -18446744073709551616
+def t_borrow_neg_64 : Bool := intEq (intSub -18446744073709551616 -1) -18446744073709551615
+def t_cancel_big : Bool := intEq (intAdd 79228162514264337593543950336 -79228162514264337593543950336) 0
+
+-- Multi-limb multiplication.
+def t_mul_u32max_sq : Bool := intEq (intMul 4294967295 4294967295) 18446744065119617025
+def t_mul_pow64 : Bool := intEq (intMul 18446744073709551616 18446744073709551616) 340282366920938463463374607431768211456
+def t_mul_big_signed : Bool :=
+  intEq (intMul -123456789012345678901234567890 987654321098765432109876543210)
+        -121932631137021795226185032733622923332237463801111263526900
+
+-- Ordering across signs and multi-limb boundaries.
+def t_cmp_signs : Bool :=
+  boolAnd (intLt -1 0)
+  (boolAnd (intLt 0 1)
+  (boolAnd (intLt -100 -5)
+  (boolAnd (boolNot (intLt 0 0))
+  (boolAnd (boolNot (intLt 5 -5))
+           (boolAnd (intLe -5 -5) (boolAnd (intLe -5 5) (boolNot (intLe 5 -5))))))))
+def t_cmp_limbs : Bool :=
+  boolAnd (intLt 4294967295 4294967296)
+  (boolAnd (intLt -4294967296 -4294967295)
+  (boolAnd (intLt 18446744073709551615 18446744073709551616)
+  (boolAnd (intLt -18446744073709551616 -18446744073709551615)
+           (boolAnd (intLe 18446744073709551616 18446744073709551616)
+                    (boolNot (intLt 18446744073709551616 18446744073709551615))))))
+
+-- Euclidean intDivMod across all 4 sign pairs and exact multiples.
+def t_div_pp : Bool := boolAnd (divOk 7 3 2 1) (divLaw 7 3)
+def t_div_np : Bool := boolAnd (divOk -7 3 -3 2) (divLaw -7 3)
+def t_div_pn : Bool := boolAnd (divOk 7 -3 -2 1) (divLaw 7 -3)
+def t_div_nn : Bool := boolAnd (divOk -7 -3 3 2) (divLaw -7 -3)
+def t_div_exact : Bool :=
+  boolAnd (divOk 0 5 0 0)
+  (boolAnd (divOk 0 -5 0 0)
+  (boolAnd (divOk -9 3 -3 0)
+  (boolAnd (divOk 9 -3 -3 0)
+           (divOk -9 -3 3 0))))
+
+-- Multi-limb division: 1-limb divisor, 2-limb divisor, Knuth D6 add-back, signed multi-limb.
+def t_div_small_by_big : Bool :=
+  boolAnd (divOk 100 18446744073709551616 0 100)
+          (divOk -100 18446744073709551616 -1 18446744073709551516)
+def t_div_single_limb : Bool :=
+  boolAnd (divOk 340282366920938463463374607431768211473 4294967295 79228162532711081671548469249 18)
+          (divLaw 340282366920938463463374607431768211473 4294967295)
+def t_div_pow_exact : Bool :=
+  boolAnd (divOk 340282366920938463463374607431768211456 18446744073709551616 18446744073709551616 0)
+          (divOk 340282366920938463463374607431768211455 18446744073709551615 18446744073709551617 0)
+def t_div_knuth_d6 : Bool :=
+  boolAnd (divOk 39614081247908796759917199360 9223372041149743103 4294967293 17179869181)
+          (divLaw 39614081247908796759917199360 9223372041149743103)
+def t_div_multi_neg : Bool :=
+  boolAnd (divOk -340282366920938463463374607431768211473 -18446744073709551623 18446744073709551610 18446744073709551557)
+          (divLaw -340282366920938463463374607431768211473 -18446744073709551623)
+
+-- Runtime nonZero for Int (zero gives none, nonzero gives some).
+def t_nonzero_zero : Bool :=
+  option true (fun (d : NonZero Int) => false) (nonZero 0)
+def t_nonzero_neg : Bool :=
+  option false (fun (d : NonZero Int) =>
+    boolAnd (intEq (nonZeroValue d) -7) (divOk 10 d -1 3)) (nonZero -7)
+
+-- Compile-time conversion law via refl.
+def intReflLaw : Path Int (intAdd 18446744073709551615 1) 18446744073709551616 := refl
+def t_refl_ok : Bool := true
+
+-- U7 a01: a borrow into a 0xFFFFFFFF subtrahend limb must propagate, so 2^k - (2^k - 1) = 1 for k 64 and 96.
+def t_u7_a01_sub_borrow_full_limb : Bool :=
+  boolAnd (intEq (intSub 18446744073709551616 18446744073709551615) 1)
+          (intEq (intSub 79228162514264337593543950336 79228162514264337593543950335) 1)
+
+-- U7 a02: equal magnitudes give quotient 1 or -1 and remainder 0, with 1, 2 and 3 limbs.
+def t_u7_a02_divmod_equal_magnitude : Bool :=
+  boolAnd (divOk 5 5 1 0)
+  (boolAnd (divOk 5 -5 -1 0)
+  (boolAnd (divOk -5 -5 1 0)
+  (boolAnd (divOk 4294967297 -4294967297 -1 0)
+  (boolAnd (divOk 18446744073709551617 18446744073709551617 1 0)
+           (divOk 18446744073709551617 -18446744073709551617 -1 0)))))
+
+-- U7 a03: a carry into a 0xFFFFFFFF limb of either operand must propagate to 2^64.
+def t_u7_a03_add_carry_full_limb : Bool :=
+  boolAnd (intEq (intAdd 1 18446744073709551615) 18446744073709551616)
+  (boolAnd (intEq (intAdd 18446744073709551615 1) 18446744073709551616)
+           (intEq (intSub -1 18446744073709551615) -18446744073709551616))

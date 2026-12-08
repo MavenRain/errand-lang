@@ -1,0 +1,2 @@
+-- S4 U3: guest Map rejects List keys.
+def bad : Type 0 := Map (List Int) Int

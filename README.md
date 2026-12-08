@@ -8,7 +8,7 @@ value that the program must handle. The codebase is one SQLite file of
 checked definitions, keyed by hash. Text is only an input format. TinyCC is
 the host. The language comes from lang-template with the tcc-wasm host.
 
-Status: S3 complete (2026-12-07). `docs/PLAN.md` holds the plan, the
+Status: S4 complete (2026-12-07). `docs/PLAN.md` holds the plan, the
 rulings, the slices and the open questions.
 
 ## Codebase verbs
@@ -56,7 +56,9 @@ build/langc [--kit] [--db PATH] query FORM ARG
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
 - `design/DESIGN.md`: the USER request, verbatim. It is the only source of
   the rulings.
-- `SPEC.md`: the specification (updated through S3).
+- `SPEC.md`: the specification (updated through S4).
+- `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and
+  text functions (Q-S4-8).
 - `formers/FORMERS.md`, `formers/tcc-wasm.md`: the type formers.
 - `probe/CAPABILITY.md`: the host capability probe and S1 probe results.
 - `AGENTS.md`: guidance for coding agents (DRAFT).

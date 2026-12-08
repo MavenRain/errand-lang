@@ -1,0 +1,2 @@
+-- S4 U3: leading comma in list literal is refused.
+def bad : List Int := [,1]

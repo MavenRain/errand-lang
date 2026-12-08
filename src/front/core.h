@@ -10,6 +10,7 @@
 
 #include "front/ast.h"
 #include "front/base.h"
+#include "front/bigint.h"
 
 #define EVAL_DEPTH_LIMIT 2000u
 #define EVAL_FUEL_STEPS 20000000u
@@ -91,7 +92,166 @@ typedef enum {
   OP_FITS,        /* fits: the one closed value of each evidence type */
   OP_ADD_FITS_OF, /* addFits a b: some fits, or none when a + b overflows */
   OP_MUL_FITS_OF, /* mulFits a b: some fits, or none when a * b overflows */
-  OP_NAT_MUL      /* natMul a b w: a * b, with w : MulFits a b */
+  OP_NAT_MUL,     /* natMul a b w: a * b, with w : MulFits a b */
+  /* S4 U2: guest Bool, Int, Text, Bytes (Q-S4-1, Q-S4-2, Q-S4-3). */
+  OP_BOOL,
+  OP_BOOL_TRUE,
+  OP_BOOL_FALSE,
+  OP_BOOL_AND,
+  OP_BOOL_OR,
+  OP_BOOL_NOT,
+  OP_BOOL_EQ,
+  OP_BOOL_IF,
+  OP_INT,
+  OP_TEXT,
+  OP_BYTES,
+  OP_INT_ADD,
+  OP_INT_SUB,
+  OP_INT_MUL,
+  OP_INT_NEG,
+  OP_INT_EQ,
+  OP_INT_LT,
+  OP_INT_LE,
+  OP_INT_DIVMOD,
+  OP_NAT_TO_INT,
+  OP_INT_TO_NAT,
+  OP_LIST_LEN, /* S4 B2: listLen xs */
+  OP_LIST_APPEND, /* S4 B2: listAppend xs ys */
+  OP_LIST_GET, /* S4 B2: listGet xs i, a total index (E-4) */
+  /* S4 B2: guest ordered Map K V (Q-S4-4 (a)). */
+  OP_GMAP,
+  OP_GMAP_OF,
+  OP_MAP_INSERT,
+  OP_MAP_DELETE,
+  OP_MAP_LOOKUP,
+  OP_MAP_FOLD,
+  OP_MAP_SIZE,
+  /* S4 B1 Bytes ops and B3 Text ops (U4). Each op is total. An op with an
+     index takes the subject first (bytesSlice b start end). An op with a
+     Text pattern takes the pattern first and the subject last
+     (textSplit sep s, textFind needle s, textReplace needle new s). */
+  OP_BYTES_LEN,
+  OP_BYTES_SLICE,
+  OP_BYTES_CONCAT,
+  OP_BYTES_EQ,
+  OP_BYTES_LT,
+  OP_TEXT_TO_BYTES,
+  OP_BYTES_TO_TEXT,    /* Option Text: none for ill-formed UTF-8 (E-5) */
+  OP_BYTES_UTF8_ERROR, /* Option (Prod Nat Bool): first UTF-8 error (offset, truncated) */
+  OP_TEXT_LEN,         /* the code point count */
+  OP_TEXT_BYTE_LEN,
+  OP_TEXT_CONCAT,
+  OP_TEXT_EQ,
+  OP_TEXT_LT,
+  OP_TEXT_SLICE,    /* code point indices, clamped */
+  OP_TEXT_SPLIT,
+  OP_TEXT_JOIN,
+  OP_TEXT_TRIM,
+  OP_TEXT_REPLACE,
+  OP_TEXT_FIND,     /* Option Nat: a code point index (E-4) */
+  OP_TEXT_STARTS_WITH,
+  OP_TEXT_ENDS_WITH,
+  OP_TEXT_LINES,
+  OP_TEXT_UPPER,
+  OP_TEXT_LOWER,
+  OP_INT_TO_TEXT,
+  OP_TEXT_TO_INT,   /* Option Int: strict decimal (E-5) */
+  /* S4 B4 Pattern type, vocabulary (U5b, layer L/C/P) and 10 text functions
+     (Q-S4-8 to Q-S4-19, D-1 to D-3). */
+  OP_PATTERN,
+  OP_PAT_NOTHING,
+  OP_PAT_EMPTY,
+  OP_PAT_LITERAL,
+  OP_PAT_ANY_CHAR,
+  OP_PAT_NOT_NEWLINE,
+  OP_PAT_DIGIT,
+  OP_PAT_LETTER,
+  OP_PAT_WHITESPACE,
+  OP_PAT_WORD_CHAR,
+  OP_PAT_ONE_OF,
+  OP_PAT_IN_RANGE,
+  OP_PAT_ANY_CHAR_EXCEPT,
+  OP_PAT_THEN,
+  OP_PAT_OR,
+  OP_PAT_ZERO_OR_MORE,
+  OP_PAT_ONE_OR_MORE,
+  OP_PAT_OPTIONAL,
+  OP_PAT_EXACTLY,
+  OP_PAT_AT_LEAST,
+  OP_PAT_BETWEEN,
+  OP_PAT_ZERO_OR_MORE_FEWEST,
+  OP_PAT_ONE_OR_MORE_FEWEST,
+  OP_PAT_OPTIONAL_FEWEST,
+  OP_PAT_AT_LEAST_FEWEST,
+  OP_PAT_BETWEEN_FEWEST,
+  OP_PAT_TEXT_START,
+  OP_PAT_TEXT_END,
+  OP_PAT_LINE_START,
+  OP_PAT_LINE_END,
+  OP_PAT_WORD_BOUNDARY,
+  OP_PAT_NOT_WORD_BOUNDARY,
+  OP_PAT_AHEAD,
+  OP_PAT_NOT_AHEAD,
+  OP_PAT_BEHIND,
+  OP_PAT_NOT_BEHIND,
+  OP_PAT_IGNORE_CASE,
+  OP_PAT_THEN_SKIP,
+  OP_PAT_SKIP_THEN,
+  OP_PAT_PURE,
+  OP_PAT_MAP,
+  OP_PAT_MATCHED,
+  OP_PAT_SPAN,
+  OP_PAT_MATCH_WHOLE,
+  OP_PAT_MATCH_PREFIX,
+  OP_PAT_FIND,
+  OP_PAT_CONTAINS,
+  OP_PAT_SCAN,
+  OP_PAT_FIND_ALL,
+  OP_PAT_REPLACE_ALL,
+  OP_PAT_REPLACE_FIRST,
+  OP_PAT_SPLIT,
+  OP_PAT_COUNT,
+  /* S4 B4 (Q-S4-20 (a)): C-core Found A and Piece A record/sum types. */
+  OP_FOUND,
+  OP_FOUND_OF,
+  OP_FOUND_START,
+  OP_FOUND_END,
+  OP_FOUND_VALUE,
+  OP_PIECE,
+  OP_PIECE_GAP,
+  OP_PIECE_HIT,
+  OP_FOLD_PIECE,
+  /* S4 B10 (Q-S4-1 (a)): SHA-256, hex and base64. */
+  OP_SHA256_DIGEST,
+  OP_SHA256_OF,
+  OP_SHA256,
+  OP_SHA256_TO_BYTES,
+  OP_HEX_ENCODE,
+  OP_HEX_DECODE,
+  OP_BASE64_ENCODE,
+  OP_BASE64_DECODE,
+  /* S4 B5 (Q-S4-1 (a), Q-S4-7 (a)): strict RFC 8259 JSON. */
+  OP_JSON,
+  OP_JSON_DEC_OF,
+  OP_JSON_NULL,
+  OP_JSON_BOOL,
+  OP_JSON_INT,
+  OP_JSON_DECIMAL,
+  OP_JSON_TEXT,
+  OP_JSON_ARRAY,
+  OP_JSON_OBJECT,
+  OP_JSON_IS_NULL,
+  OP_JSON_AS_BOOL,
+  OP_JSON_AS_INT,
+  OP_JSON_AS_DECIMAL,
+  OP_JSON_AS_TEXT,
+  OP_JSON_AS_ARRAY,
+  OP_JSON_AS_OBJECT,
+  OP_JSON_FIELD,
+  OP_JSON_INDEX,
+  OP_JSON_DECODE,
+  OP_JSON_ERROR,
+  OP_JSON_PRINT
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -118,7 +278,10 @@ typedef enum {
   CORE_IONE,   /* i1 */
   CORE_INEG,   /* ~a */
   CORE_IMEET,  /* a /\ b */
-  CORE_IJOIN   /* a \/ b */
+  CORE_IJOIN,  /* a \/ b */
+  CORE_INT,    /* bigint */
+  CORE_TEXT,   /* bytes, byte_len (valid UTF-8) */
+  CORE_BYTES   /* bytes, byte_len */
 } CoreKind;
 
 typedef struct Core Core;
@@ -126,6 +289,9 @@ struct Core {
   CoreKind kind;
   uint32_t index;
   uint64_t nat;
+  BigInt bigint;
+  const unsigned char *bytes;
+  size_t byte_len;
   Op op;
   /* OP_FAMILY, OP_FOLD_FAMILY: the family. OP_CTOR, OP_PROJ: the
      constructor. OP_PURE, OP_MAP, OP_BIND, OP_FILTER: the Carrier. */
@@ -151,7 +317,10 @@ typedef enum {
   VAL_PLAM,  /* a path abstraction (a closure on an interval variable) */
   VAL_PATHP, /* a path type: the line is the closure, args[0..1] the ends */
   VAL_IVAL,  /* an interval term in normal form */
-  VAL_PAPP   /* neutral: a neutral path at an interval value */
+  VAL_PAPP,  /* neutral: a neutral path at an interval value */
+  VAL_INT,   /* arbitrary-precision signed integer */
+  VAL_TEXT,  /* valid UTF-8 bytes */
+  VAL_BYTES  /* raw bytes */
 } ValKind;
 
 /* An interval literal is level * 2 + 1 for a negated variable, else
@@ -219,6 +388,9 @@ struct Env {
 struct Value {
   ValKind kind;
   uint64_t nat; /* NAT: the number. UNIV: the level. VAR: the level. */
+  BigInt bigint;
+  const unsigned char *bytes;
+  size_t byte_len;
   Op op;        /* OP, STUCK */
   uint32_t inst;
   uint32_t field;
@@ -235,6 +407,8 @@ struct Value {
      one empty conjunction. */
   const IConj *conj;
   uint32_t conj_count;
+  /* Cached compiled Pike VM program for a closed Pattern Value (S4 B4). */
+  const void *pat_prog;
 };
 
 typedef struct {
@@ -341,6 +515,9 @@ typedef struct GlueRec {
 /* Each function returns NULL (or 0) after a diagnostic. A NULL input gives a
    NULL result, so a caller can test once at the end. */
 const Value *val_nat(Machine *m, uint64_t n);
+const Value *val_int(Machine *m, BigInt n);
+const Value *val_text(Machine *m, const unsigned char *bytes, size_t len);
+const Value *val_bytes(Machine *m, const unsigned char *bytes, size_t len);
 const Value *val_var(Machine *m, uint32_t level);
 /* The interval variable at LEVEL. */
 const Value *val_ivar(Machine *m, uint32_t level);

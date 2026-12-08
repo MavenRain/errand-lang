@@ -26,7 +26,10 @@ enum {
   TREE_TAG_IONE = 0x0f,
   TREE_TAG_INEG = 0x10,
   TREE_TAG_IMEET = 0x11,
-  TREE_TAG_IJOIN = 0x12
+  TREE_TAG_IJOIN = 0x12,
+  TREE_TAG_INT = 0x13,
+  TREE_TAG_TEXT = 0x14,
+  TREE_TAG_BYTES = 0x15
 };
 
 /* The sub-tag of an OP node: how the op names its item. */
@@ -150,6 +153,7 @@ static TreeOpKind tree_op_kind(Op op) {
 static const char *tree_plain_name(const Machine *m, Op op) {
   if (op == OP_FOLD_NAT) return "foldNat";
   if (op == OP_FOLD_LIST) return "foldList";
+  if (op == OP_FOLD_PIECE) return "foldPiece";
   return op_name(m, op, 0, 0);
 }
 
@@ -215,6 +219,34 @@ static void tree_pair(TreeBuf *buf, const TreeRefs *refs, unsigned tag, const Co
   tree_encode(buf, refs, c->b);
 }
 
+/* Canonical Int: TREE_TAG_INT, sign byte (0 or 1), LEB128 byte length,
+   minimal big-endian magnitude bytes (empty for 0, first byte nonzero else). */
+static void tree_int(TreeBuf *buf, const BigInt *a) {
+  tree_byte(buf, TREE_TAG_INT);
+  if (a->len == 0u) {
+    tree_byte(buf, 0u);
+    tree_leb(buf, 0u);
+    return;
+  }
+  {
+    uint32_t top = a->limbs[a->len - 1u];
+    size_t top_bytes = (top >> 24) != 0u ? 4u : (top >> 16) != 0u ? 3u : (top >> 8) != 0u ? 2u : 1u;
+    size_t total = ((size_t)(a->len - 1u) * 4u) + top_bytes;
+    uint32_t i;
+    tree_byte(buf, a->neg ? 1u : 0u);
+    tree_leb(buf, total);
+    for (i = (uint32_t)top_bytes; i > 0u; i--)
+      tree_byte(buf, (top >> ((i - 1u) * 8u)) & 0xFFu);
+    for (i = a->len - 1u; i > 0u; i--) {
+      uint32_t w = a->limbs[i - 1u];
+      tree_byte(buf, (w >> 24) & 0xFFu);
+      tree_byte(buf, (w >> 16) & 0xFFu);
+      tree_byte(buf, (w >> 8) & 0xFFu);
+      tree_byte(buf, w & 0xFFu);
+    }
+  }
+}
+
 void tree_encode(TreeBuf *buf, const TreeRefs *refs, const Core *c) {
   if (buf->failed) return;
   if (c == NULL) {
@@ -230,6 +262,19 @@ void tree_encode(TreeBuf *buf, const TreeRefs *refs, const Core *c) {
     case CORE_NAT:
       tree_byte(buf, TREE_TAG_NAT);
       tree_be64(buf, c->nat);
+      return;
+    case CORE_INT:
+      tree_int(buf, &c->bigint);
+      return;
+    case CORE_TEXT:
+      tree_byte(buf, TREE_TAG_TEXT);
+      tree_leb(buf, c->byte_len);
+      tree_put(buf, c->bytes, c->byte_len);
+      return;
+    case CORE_BYTES:
+      tree_byte(buf, TREE_TAG_BYTES);
+      tree_leb(buf, c->byte_len);
+      tree_put(buf, c->bytes, c->byte_len);
       return;
     case CORE_UNIV:
       tree_byte(buf, TREE_TAG_UNIV);

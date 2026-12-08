@@ -1,0 +1,2 @@
+-- S4 U3: heterogeneous list literal fails type check.
+def bad : List Int := [1, true]

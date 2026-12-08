@@ -1,0 +1,1 @@
+def bad : Json := jsonDecimalOf "1.25x"

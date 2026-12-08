@@ -1,0 +1,403 @@
+-- S4 U5c B4 Pattern corpus coverage vectors: 1 vector or more for every MAPPED
+-- census class (142 MAPPED classes of W/s4/u5a/coverage.md) plus ruled classes.
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def sameTextList : List Text -> List Text -> Bool :=
+  fun (xs : List Text) (ys : List Text) =>
+    boolAnd (natEqB (listLen xs) (listLen ys))
+            (textEq (textJoin "\u{1}" xs) (textJoin "\u{1}" ys))
+
+def optTextEq : Option Text -> Option Text -> Bool :=
+  fun (a : Option Text) (b : Option Text) =>
+    option (option true (fun (_ : Text) => false) b)
+      (fun (sa : Text) => option false (fun (sb : Text) => textEq sa sb) b)
+      a
+
+def filterLines : (Text -> Bool) -> List Text -> List Text :=
+  fun (pred : Text -> Bool) (xs : List Text) =>
+    fold (fun (x : Text) (acc : List Text) => boolIf (pred x) (cons x acc) acc) [] xs
+
+def emptyStrMap : Map Text Text := mapEmpty
+
+def revTexts : List Text -> List Text :=
+  fun (xs : List Text) =>
+    fold (fun (x : Text) (a : List Text) => listAppend a [x]) [] xs
+
+def takeNState : Int -> List Text -> Prod Int (List Text) :=
+  fun (n : Int) (xs : List Text) =>
+    fold
+      (fun (x : Text) (st : Prod Int (List Text)) =>
+        boolIf (intLt (first st) n)
+          (pair (intAdd (first st) 1) (cons x (second st)))
+          st)
+      (pair 0 [])
+      (revTexts xs)
+
+def takeN : Int -> List Text -> List Text :=
+  fun (n : Int) (xs : List Text) => revTexts (second (takeNState n xs))
+
+def isWholeText : Pattern Text -> Text -> Bool :=
+  fun (p : Pattern Text) (w : Text) => option false (fun (_ : Text) => true) (patMatchWhole p w)
+
+-- 1. awk classes.
+-- covers: awk.fs_char, awk.fs_regex, awk.use.split
+def t_awk_split : Bool :=
+  boolAnd (sameTextList (textSplit ":" "root:x:0:0") ["root", "x", "0", "0"])
+  (boolAnd (sameTextList (patSplit (oneOrMore (oneOf " ,;")) "a, b;  c") ["a", "b", "c"])
+           (sameTextList (patSplit (oneOrMore whitespace) "col1   col2\tcol3") ["col1", "col2", "col3"]))
+
+-- covers: awk.use.filter, awk.use.match_op, awk.use.match
+def t_awk_filter_match : Bool :=
+  boolAnd
+    (sameTextList
+      (filterLines (fun (ln : Text) => patContains (then textStart (literal "ERR:")) ln)
+        (textLines "OK: 1\nERR: disk\nOK: 2\nERR: net"))
+      ["ERR: disk", "ERR: net"])
+  (boolAnd
+    (patContains (oneOrMore digit) "status=200")
+    (option false
+      (fun (f : Found (Prod Nat Nat)) =>
+        boolAnd (natEqB (first (foundValue f)) 4) (natEqB (second (foundValue f)) 7))
+      (patFind (span (oneOrMore digit)) "pid=123 ok")))
+
+-- covers: awk.use.sub, awk.use.gsub
+def t_awk_sub_gsub : Bool :=
+  boolAnd
+    (textEq (patReplaceFirst (oneOrMore digit) (fun (_ : List Unit) => "N") "a1b22c3") "aNb22c3")
+    (textEq (patReplaceAll (oneOrMore digit) (fun (_ : List Unit) => "N") "a1b22c3") "aNbNcN")
+
+-- 2. bash_match classes.
+def bashSemverPat : Pattern (Prod Text (Prod Text Text)) :=
+  then (skipThen (optional (literal "v")) (matched (oneOrMore digit)))
+       (then (skipThen (literal ".") (matched (oneOrMore digit)))
+             (skipThen (literal ".") (matched (oneOrMore digit))))
+
+-- covers: bash_match.pat.static, bash_match.pat.static_var, bash_match.rematch_file
+def t_bash_match : Bool :=
+  boolAnd (patContains (then textStart (literal "release-")) "release-4")
+  (option false
+    (fun (f : Found (Prod Text (Prod Text Text))) =>
+      boolAnd (textEq (first (foundValue f)) "1")
+      (boolAnd (textEq (first (second (foundValue f))) "23")
+               (textEq (second (second (foundValue f))) "4")))
+    (patFind bashSemverPat "tag v1.23.4 ready"))
+
+-- 3. feat classes (and bound classes).
+-- covers: feat.anchor_A, feat.anchor_Z, feat.anchor_caret, feat.anchor_dollar, feat.any_char, feat.word_boundary, feat.word_start_end
+def t_feat_anchors_any : Bool :=
+  boolAnd (patContains (then textStart (literal "ab")) "ab\ncd")
+  (boolAnd (boolNot (patContains (then textStart (literal "cd")) "ab\ncd"))
+  (boolAnd (patContains (then (literal "cd") textEnd) "ab\ncd")
+  (boolAnd (natEqB (patCount (then lineStart (then (oneOrMore letter) lineEnd)) "ab\ncd\nef") 3)
+  (boolAnd (boolNot (patContains (then (literal "a") (then notNewline (literal "b"))) "a\nb"))
+  (boolAnd (patContains (then (literal "a") (then anyChar (literal "b"))) "a\nb")
+  (boolAnd (natEqB (patCount (then wordBoundary (then (literal "cat") wordBoundary)) "cat scatter cat") 2)
+           (natEqB (patCount (then wordBoundary (ahead wordChar)) "one two three") 3)))))))
+
+-- covers: feat.cat_digit, feat.cat_space, feat.cat_word, feat.class_set, feat.pure_literal, feat.literal_nonascii, feat.cat_not_digit, feat.cat_not_space, feat.cat_not_word, feat.class_negated, feat.class_posix, feat.class_range
+def t_feat_classes_literals : Bool :=
+  boolAnd (isWholeText (matched (oneOrMore digit)) "90210")
+  (boolAnd (isWholeText (matched (oneOrMore whitespace)) " \t\n\r")
+  (boolAnd (isWholeText (matched (oneOrMore wordChar)) "abc_123")
+  (boolAnd (isWholeText (matched (oneOrMore (oneOf "xyz"))) "zxy")
+  (boolAnd (patContains (literal "hello world") "say hello world!")
+  (boolAnd (patContains (literal "caf\u{e9}") "a caf\u{e9} menu")
+  (boolAnd (isWholeText (matched (oneOrMore (anyCharExcept digit))) "abc!")
+  (boolAnd (isWholeText (matched (oneOrMore (anyCharExcept whitespace))) "abc123")
+  (boolAnd (isWholeText (matched (oneOrMore (anyCharExcept wordChar))) "-.,!")
+  (boolAnd (isWholeText (matched (oneOrMore (anyCharExcept (oneOf "aeiou")))) "rhythm")
+  (boolAnd (isWholeText (matched (oneOrMore (or letter digit))) "Ab9")
+           (isWholeText (matched (oneOrMore (inRange "a" "f"))) "deadbeef")))))))))))
+
+def d10 : Text := "0123456789"
+def d100 : Text := textJoin "" [d10, d10, d10, d10, d10, d10, d10, d10, d10, d10]
+def d1000 : Text := textJoin "" [d100, d100, d100, d100, d100, d100, d100, d100, d100, d100]
+def d1005 : Text := textConcat d1000 "12345"
+
+-- covers: feat.alternation, feat.q_optional, feat.q_plus, feat.q_star, feat.lazy_star, feat.lazy_plus, feat.lazy_bounded, feat.q_exact, feat.q_at_least, feat.q_between, bound.le10, bound.le100, bound.le1000, bound.gt1000
+def t_feat_combinators_lazy : Bool :=
+  boolAnd (patContains (or (literal "foo") (literal "bar")) "my bar")
+  (boolAnd (isWholeText (matched (then (optional (literal "+")) (oneOrMore digit))) "42")
+  (boolAnd (isWholeText (matched (then (zeroOrMore (literal "a")) (literal "b"))) "aaab")
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f))
+              (patFind (matched (then (literal "<") (then (zeroOrMoreFewest anyChar) (literal ">")))) "<a><b>"))
+            (some "<a>"))
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f))
+              (patFind (matched (then (literal "[") (then (oneOrMoreFewest anyChar) (literal "]")))) "[x][y]"))
+            (some "[x]"))
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f))
+              (patMatchPrefix (matched (betweenFewest 1 4 (literal "a"))) "aaaa"))
+            (some "a"))
+  (boolAnd (isWholeText (matched (exactly 4 digit)) "2026")
+  (boolAnd (isWholeText (matched (atLeast 3 letter)) "hello")
+  (boolAnd (isWholeText (matched (between 2 4 digit)) "123")
+  (boolAnd (isWholeText (matched (exactly 10 digit)) d10)
+  (boolAnd (isWholeText (matched (exactly 100 digit)) d100)
+  (boolAnd (isWholeText (matched (exactly 1000 digit)) d1000)
+           (isWholeText (matched (between 0 1100 digit)) d1005))))))))))))
+
+-- covers: feat.group_capture, feat.group_named, feat.group_noncapture, feat.flag_scoped, feat.inline_flag_i, feat.inline_flag_m, feat.inline_flag_s, feat.lookahead, feat.lookbehind, feat.neg_lookahead, feat.neg_lookbehind, feat.backref
+def t_feat_groups_flags : Bool :=
+  boolAnd
+    (option false
+      (fun (p : Prod Text Text) => boolAnd (textEq (first p) "host") (textEq (second p) "8080"))
+      (patMatchWhole
+        (then (thenSkip (matched (oneOrMore letter)) (literal ":"))
+              (matched (oneOrMore digit)))
+        "host:8080"))
+  -- Named group via patMap to structured Map Text Text.
+  (boolAnd
+    (option false
+      (fun (mp : Map Text Text) =>
+        boolAnd (optTextEq (mapLookup mp "k") (some "id"))
+                (optTextEq (mapLookup mp "v") (some "7")))
+      (patMatchWhole
+        (patMap
+          (fun (p : Prod Text Text) => mapInsert (mapInsert emptyStrMap "k" (first p)) "v" (second p))
+          (then (thenSkip (matched (oneOrMore letter)) (literal "=")) (matched (oneOrMore digit))))
+        "id=7"))
+  -- Non-capturing grouping is plain combinator nesting.
+  (boolAnd (isWholeText (matched (oneOrMore (then (literal "ab") (literal "c")))) "abcabc")
+  -- Scoped ignoreCase on part of a pattern.
+  (boolAnd (patContains (then (ignoreCase (literal "http")) (literal "://")) "HTTP://x")
+  (boolAnd (boolNot (patContains (then (ignoreCase (literal "http")) (literal "X")) "HTTPx"))
+  -- Inline flags i, m, s.
+  (boolAnd (patContains (ignoreCase (literal "error")) "ERROR")
+  (boolAnd (natEqB (patCount (then lineStart (then (literal "x") lineEnd)) "x\ny\nx") 2)
+  (boolAnd (patContains (then (literal "a") (then anyChar (literal "b"))) "a\nb")
+  -- 4 lookarounds.
+  (boolAnd (patContains (then (literal "foo") (ahead (literal "bar"))) "foobar")
+  (boolAnd (patContains (then (behind (literal "foo")) (literal "bar")) "foobar")
+  (boolAnd (patContains (then (literal "foo") (notAhead (literal "bar"))) "foobaz")
+  (boolAnd (patContains (then (notBehind (literal "foo")) (literal "bar")) "bazbar")
+  -- Backreference replacement (matched + comparison).
+           (option false
+             (fun (p : Prod Text Text) => textEq (first p) (second p))
+             (patMatchWhole
+               (then (thenSkip (matched (oneOrMore letter)) (literal "-"))
+                     (matched (oneOrMore letter)))
+               "ab-ab")))))))))))))
+
+-- 4. grep classes.
+def grepPatVar : Pattern Unit := thenSkip (literal "warn") (oneOrMore digit)
+
+-- covers: grep.flag.F, grep.flag.P, grep.flag.c, grep.flag.i, grep.flag.o, grep.flag.q, grep.flag.v, grep.flag.x, grep.pat.fixed_static, grep.pat.static, grep.pat.static_var
+def t_grep_flags : Bool :=
+  boolAnd (patContains (literal "a.b[0]") "x a.b[0] y")
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f))
+              (patFind (skipThen (behind (literal "id=")) (matched (oneOrMore digit))) "id=42"))
+            (some "42"))
+  (boolAnd (natEqB (listLen (filterLines (fun (ln : Text) => patContains (literal "err") ln) (textLines "ok\nerr1\nerr2"))) 2)
+  (boolAnd (patContains (ignoreCase (literal "warn")) "WARN: low")
+  (boolAnd (sameTextList (map (fun (f : Found Text) => foundValue f) (patFindAll (matched (oneOrMore digit)) "a1b23c4")) ["1", "23", "4"])
+  (boolAnd (patContains (literal "needle") "hay needle stack")
+  (boolAnd (sameTextList (filterLines (fun (ln : Text) => boolNot (patContains (literal "skip") ln)) (textLines "keep1\nskip\nkeep2")) ["keep1", "keep2"])
+  (boolAnd (isWholeText (matched (oneOrMore letter)) "exact")
+           (patContains grepPatVar "code warn77"))))))))
+
+-- 5. perl classes.
+-- covers: perl.flagopt.s, perl.pat.static, perl.repl.groupref, perl.use.m, perl.use.s, perl.use.s.global
+def t_perl_ops : Bool :=
+  boolAnd (patContains (ignoreCase (then (literal "start") (then (zeroOrMore anyChar) (literal "end")))) "START\nmid\nEND")
+  (boolAnd
+    (textEq
+      (patReplaceAll
+        (then (thenSkip (matched (oneOrMore letter)) (literal "=")) (matched (oneOrMore digit)))
+        (fun (p : Prod Text Text) => textConcat (second p) (textConcat "=>" (first p)))
+        "a=1 b=2")
+      "1=>a 2=>b")
+  (boolAnd (patContains (oneOrMore digit) "v9")
+  (boolAnd (textEq (patReplaceFirst (literal "foo") (fun (_ : Unit) => "bar") "foo foo") "bar foo")
+           (textEq (patReplaceAll (literal "foo") (fun (_ : Unit) => "bar") "foo foo") "bar bar"))))
+
+-- 6. py classes.
+def pyCompiled : Pattern Text := matched (oneOrMore wordChar)
+def pyWithFlag : Bool -> Pattern Text -> Pattern Text :=
+  fun (ic : Bool) (p : Pattern Text) => boolIf ic (ignoreCase p) p
+
+-- covers: py.flag.I, py.flag.M, py.flag.S, py.flag.dynamic, py.dollar_without_m
+def t_py_flags : Bool :=
+  boolAnd (patContains (ignoreCase (literal "hello")) "HeLLo")
+  (boolAnd (natEqB (patCount (then lineStart (then (oneOrMore digit) lineEnd)) "1\na\n22") 2)
+  (boolAnd (patContains (then (literal "x") (then anyChar (literal "y"))) "x\ny")
+  (boolAnd (patContains (pyWithFlag true (matched (literal "abc"))) "ABC")
+  (boolAnd (boolNot (patContains (pyWithFlag false (matched (literal "abc"))) "ABC"))
+           (isWholeText (thenSkip (matched (oneOrMore letter)) (thenSkip (optional (literal "\n")) textEnd)) "done\n")))))
+
+-- covers: py.fn.compile, py.fn.escape, py.fn.findall, py.fn.finditer, py.fn.fullmatch, py.fn.match, py.fn.search, py.fn.split, py.fn.sub, py.fn.subn
+def t_py_fn_core : Bool :=
+  boolAnd (patContains (literal "a+b*(c)?") "expr a+b*(c)? end")
+  (boolAnd (sameTextList (map (fun (f : Found Text) => foundValue f) (patFindAll pyCompiled "one two")) ["one", "two"])
+  (boolAnd (natEqB (listLen (patFindAll pyCompiled "a b c")) 3)
+  (boolAnd (optTextEq (patMatchWhole pyCompiled "abc_1") (some "abc_1"))
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f)) (patMatchPrefix pyCompiled "abc 123")) (some "abc"))
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f)) (patFind pyCompiled "  xyz  ")) (some "xyz"))
+  (boolAnd (sameTextList (patSplit (oneOrMore whitespace) "a  b\tc") ["a", "b", "c"])
+  (boolAnd (textEq (patReplaceAll (oneOrMore digit) (fun (_ : List Unit) => "#") "a1b2") "a#b#")
+           (boolAnd (textEq (patReplaceAll (oneOrMore digit) (fun (_ : List Unit) => "#") "a1b2") "a#b#")
+                    (natEqB (patCount (oneOrMore digit) "a1b2") 2)))))))))
+
+-- covers: py.method.findall, py.method.finditer, py.method.fullmatch, py.method.match, py.method.search, py.method.split, py.method.sub, py.method.subn, py.method_unresolved.finditer, py.method_unresolved.fullmatch, py.method_unresolved.search
+def t_py_methods : Bool :=
+  boolAnd (sameTextList (map (fun (f : Found Text) => foundValue f) (patFindAll pyCompiled "x y")) ["x", "y"])
+  (boolAnd (natEqB (listLen (patFindAll pyCompiled "u v")) 2)
+  (boolAnd (optTextEq (patMatchWhole pyCompiled "tok") (some "tok"))
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f)) (patMatchPrefix pyCompiled "tok!")) (some "tok"))
+  (boolAnd (optTextEq (option none (fun (f : Found Text) => some (foundValue f)) (patFind pyCompiled "--tok--")) (some "tok"))
+  (boolAnd (sameTextList (patSplit (literal ",") "1,2,3") ["1", "2", "3"])
+  (boolAnd (textEq (patReplaceAll pyCompiled (fun (s : Text) => textUpper s) "a b") "A B")
+           (natEqB (patCount pyCompiled "a b") 2)))))))
+
+-- covers: py.mo.group_whole, py.mo.group_num, py.mo.groups, py.mo.group_name, py.mo.groupdict, py.mo.group_dynamic, py.mo.start, py.mo.end, py.mo.span
+def t_py_match_obj : Bool :=
+  boolAnd
+    (option false
+      (fun (f : Found Text) =>
+        boolAnd (natEqB (foundStart f) 2)
+        (boolAnd (natEqB (foundEnd f) 6)
+                 (textEq (foundValue f) "ab12")))
+      (patFind (matched (then (oneOrMore letter) (oneOrMore digit))) "--ab12--"))
+  (boolAnd
+    (option false
+      (fun (p : Prod Text Text) => boolAnd (textEq (first p) "ab") (textEq (second p) "12"))
+      (patMatchWhole (then (matched (oneOrMore letter)) (matched (oneOrMore digit))) "ab12"))
+  (boolAnd
+    (option false
+      (fun (xs : List Text) =>
+        boolAnd (optTextEq (listGet xs 0) (some "ab"))
+                (optTextEq (listGet xs 1) (some "12")))
+      (patMatchWhole
+        (patMap (fun (p : Prod Text Text) => ([first p, second p]))
+                (then (matched (oneOrMore letter)) (matched (oneOrMore digit))))
+        "ab12"))
+  (boolAnd
+    (option false
+      (fun (mp : Map Text Text) =>
+        boolAnd (optTextEq (mapLookup mp "user") (some "ada"))
+                (optTextEq (mapLookup mp "host") (some "org")))
+      (patMatchWhole
+        (patMap (fun (p : Prod Text Text) => mapInsert (mapInsert emptyStrMap "user" (first p)) "host" (second p))
+                (then (thenSkip (matched (oneOrMore letter)) (literal "@")) (matched (oneOrMore letter))))
+        "ada@org"))
+    (option false
+      (fun (f : Found (Prod Nat Nat)) =>
+        boolAnd (natEqB (first (foundValue f)) 1) (natEqB (second (foundValue f)) 4))
+      (patFind (span (oneOrMore digit)) "x123y")))))
+
+def pyPartA : Pattern Text := matched (oneOrMore letter)
+def pyPartB : Pattern Text := matched (oneOrMore digit)
+def pyPatTable : List (Pattern Text) := [pyPartA, pyPartB]
+
+def joinEscaped : List Text -> Pattern Unit :=
+  fun (xs : List Text) => fold (fun (s : Text) (acc : Pattern Unit) => or (literal s) acc) nothing xs
+
+def countPatHitsList : List (Pattern Text) -> Text -> List Bool :=
+  fun (ps : List (Pattern Text)) (w : Text) =>
+    fold (fun (p : Pattern Text) (acc : List Bool) => boolIf (patContains p w) (cons true acc) acc) [] ps
+
+def templateEscaped : Text -> Pattern Text :=
+  fun (prefix : Text) => skipThen (literal prefix) (matched (oneOrMore digit))
+
+-- covers: py.pat.static_literal, py.pat.static_composed, py.pat.static_table, py.pat.join_escaped, py.pat.template_escaped
+def t_py_pat_builders : Bool :=
+  boolAnd (patContains (literal "static") "a static pat")
+  (boolAnd
+    (option false (fun (p : Prod Text Text) => boolAnd (textEq (first p) "k") (textEq (second p) "9"))
+      (patMatchWhole (then pyPartA pyPartB) "k9"))
+  (boolAnd
+    (natEqB (listLen (countPatHitsList pyPatTable "42")) 1)
+  (boolAnd (patContains (joinEscaped ["a.b", "c+d"]) "found c+d here")
+  (boolAnd (boolNot (patContains (joinEscaped ["a.b", "c+d"]) "axb"))
+           (optTextEq (option none (fun (f : Found Text) => some (foundValue f)) (patFind (templateEscaped "id:") "x id:77")) (some "77"))))))
+
+def namedRepl : Text -> Text := fun (s : Text) => textConcat "<" (textConcat s ">")
+
+def maxSplit1 : Pattern Unit -> Text -> List Text :=
+  fun (p : Pattern Unit) (w : Text) =>
+    option [w]
+      (fun (f : Found Unit) =>
+        ([textSlice w 0 (foundStart f), textSlice w (foundEnd f) (textLen w)]))
+      (patFind p w)
+
+def dynReplText : Text -> Text -> Text :=
+  fun (tag : Text) (w : Text) => patReplaceAll (matched (oneOrMore digit)) (fun (s : Text) => textConcat tag s) w
+
+-- covers: py.repl.const, py.repl.empty, py.repl.dynamic_text, py.repl.expr, py.repl.groupref, py.repl.lambda, py.repl.name, py.sub.count_arg_1, py.split.maxsplit
+def t_py_repl_split : Bool :=
+  boolAnd (textEq (patReplaceAll (oneOrMore digit) (fun (_ : List Unit) => "X") "a1b2") "aXbX")
+  (boolAnd (textEq (patReplaceAll (oneOrMore digit) (fun (_ : List Unit) => "") "a1b2") "ab")
+  (boolAnd (textEq (dynReplText "#" "a1b2") "a#1b#2")
+  (boolAnd (textEq (patReplaceAll (matched (oneOrMore letter)) (fun (s : Text) => textUpper (textConcat s "!")) "hi") "HI!")
+  (boolAnd (textEq (patReplaceAll (matched (oneOrMore digit)) (fun (s : Text) => textConcat "(" (textConcat s ")")) "x12y3") "x(12)y(3)")
+  (boolAnd (textEq (patReplaceAll (matched (oneOrMore digit)) namedRepl "a5b") "a<5>b")
+  (boolAnd (textEq (patReplaceFirst (oneOrMore digit) (fun (_ : List Unit) => "0") "1 2 3") "0 2 3")
+           (sameTextList (maxSplit1 (literal ":") "a:b:c") ["a", "b:c"])))))))
+
+-- 7. rg classes.
+def rgPatVar : Pattern Unit := thenSkip (literal "fn ") (oneOrMore wordChar)
+def rgFixedRuntime : Text -> Text -> Bool := fun (needle : Text) (hay : Text) => patContains (literal needle) hay
+
+-- covers: rg.flag.F, rg.flag.P, rg.flag.U, rg.flag.c, rg.flag.context, rg.flag.i, rg.flag.l, rg.flag.m, rg.flag.multi_e, rg.flag.o, rg.flag.q, rg.flag.r, rg.flag.v, rg.flag.w, rg.flag.x
+def t_rg_flags : Bool :=
+  boolAnd (patContains (literal "a*b?") "x a*b? y")
+  (boolAnd (patContains (then (literal "foo") (notAhead (literal "bar"))) "foobaz")
+  (boolAnd (patContains (then (literal "start") (then (zeroOrMore anyChar) (literal "end"))) "start\nline2\nend")
+  (boolAnd (natEqB (listLen (filterLines (fun (ln : Text) => patContains (literal "ok") ln) (textLines "ok1\nno\nok2"))) 2)
+  (boolAnd (optTextEq (listGet (textLines "pre\nhit\npost") 0) (some "pre"))
+  (boolAnd (patContains (ignoreCase (literal "todo")) "TODO: fix")
+  (boolAnd (natEqB (listLen (filterLines (fun (doc : Text) => patContains (literal "key") doc) ["has key", "none", "key2"])) 2)
+  (boolAnd (sameTextList (takeN 2 (map (fun (f : Found Text) => foundValue f) (patFindAll (matched digit) "12345"))) ["1", "2"])
+  (boolAnd (patContains (or (literal "alpha") (literal "beta")) "the beta test")
+  (boolAnd (sameTextList (map (fun (f : Found Text) => foundValue f) (patFindAll (matched (oneOrMore digit)) "x10y20")) ["10", "20"])
+  (boolAnd (patContains (literal "yes") "say yes")
+  (boolAnd (textEq (patReplaceAll (matched (oneOrMore digit)) (fun (s : Text) => textConcat "N" s) "a1b2") "aN1bN2")
+  (boolAnd (sameTextList (filterLines (fun (ln : Text) => boolNot (patContains (literal "dbg") ln)) (textLines "a\ndbg\nb")) ["a", "b"])
+  (boolAnd (natEqB (patCount (then wordBoundary (then (literal "go") wordBoundary)) "go good go") 2)
+           (isWholeText (matched (literal "exact")) "exact"))))))))))))))
+
+-- covers: rg.pat.fixed_runtime, rg.pat.fixed_static, rg.pat.static, rg.pat.static_var, rg.repl.groupref
+def t_rg_pats_repl : Bool :=
+  boolAnd (rgFixedRuntime "[v1]" "rel [v1] ok")
+  (boolAnd (patContains (literal "fixed") "a fixed str")
+  (boolAnd (patContains (oneOrMore digit) "n=7")
+  (boolAnd (patContains rgPatVar "pub fn main()")
+           (textEq (patReplaceAll (matched (oneOrMore letter)) (fun (s : Text) => textConcat s s) "ab 1 c") "abab 1 cc"))))
+
+-- 8. sd classes.
+def sdPatVar : Pattern Text := matched (oneOrMore wordChar)
+def sdFixedRuntime : Text -> Text -> Text -> Text :=
+  fun (needle : Text) (rep : Text) (w : Text) => patReplaceAll (literal needle) (fun (_ : Unit) => rep) w
+
+-- covers: sd.flag.F, sd.flagopt.c, sd.flagopt.e, sd.flagopt.i, sd.flagopt.m, sd.flagopt.s, sd.flagopt.w
+def t_sd_flags : Bool :=
+  boolAnd (textEq (patReplaceAll (literal "a.b") (fun (_ : Unit) => "X") "a.b axb") "X axb")
+  (boolAnd (textEq (patReplaceAll (ignoreCase (literal "foo")) (fun (_ : Unit) => "bar") "Foo FOO") "bar bar")
+  (boolAnd (textEq (patReplaceAll (skipThen lineStart (literal "#")) (fun (_ : Unit) => "//") "#a\n#b") "//a\n//b")
+  (boolAnd (textEq (patReplaceAll (thenSkip (literal "a") (then anyChar (literal "b"))) (fun (_ : Unit) => "Z") "a\nb") "Z")
+           (textEq (patReplaceAll (skipThen wordBoundary (thenSkip (literal "id") wordBoundary)) (fun (_ : Unit) => "ID") "id idea id") "ID idea ID"))))
+
+-- covers: sd.pat.fixed_runtime, sd.pat.fixed_static, sd.pat.static, sd.pat.static_var, sd.repl.const, sd.repl.empty, sd.repl.groupref, sd.repl.runtime_text
+def t_sd_pats_repl : Bool :=
+  boolAnd (textEq (sdFixedRuntime "a+b" "c" "a+b aab") "c aab")
+  (boolAnd (textEq (patReplaceAll (literal "old") (fun (_ : Unit) => "new") "old 1 old") "new 1 new")
+  (boolAnd (textEq (patReplaceAll (oneOrMore digit) (fun (_ : List Unit) => "") "a12b3") "ab")
+           (textEq (patReplaceAll sdPatVar (fun (s : Text) => textConcat "[" (textConcat s "]")) "hi ok") "[hi] [ok]")))
+
+-- 9. sed classes.
+def sedLineSub : (Text -> Text) -> Text -> Text :=
+  fun (f : Text -> Text) (doc : Text) => textJoin "\n" (map f (textLines doc))
+
+def sedDynRepl : Text -> Text -> Text :=
+  fun (rep : Text) (doc : Text) => patReplaceAll (literal "OLD") (fun (_ : Unit) => rep) doc
+
+-- covers: sed.flag.in_place, sed.flag.n, sed.line_only, sed.pat.static, sed.repl.const, sed.repl.empty, sed.repl.groupref, sed.repl.runtime_text, sed.s.first, sed.s.global
+def t_sed_ops : Bool :=
+  boolAnd (sameTextList (filterLines (fun (ln : Text) => patContains (literal "KEEP") ln) (textLines "KEEP 1\ndrop\nKEEP 2")) ["KEEP 1", "KEEP 2"])
+  (boolAnd (optTextEq (listGet (textLines "l0\nl1\nl2") 1) (some "l1"))
+  (boolAnd (textEq (sedLineSub (fun (ln : Text) => patReplaceFirst (literal "a") (fun (_ : Unit) => "A") ln) "aa\naba") "Aa\nAba")
+  (boolAnd (textEq (sedLineSub (fun (ln : Text) => patReplaceAll (literal "a") (fun (_ : Unit) => "") ln) "ab\ncad") "b\ncd")
+  (boolAnd (textEq (patReplaceAll (matched (oneOrMore digit)) (fun (s : Text) => textConcat "#" s) "p1 p2") "p#1 p#2")
+           (textEq (sedDynRepl "NEW" "OLD and OLD") "NEW and NEW")))))

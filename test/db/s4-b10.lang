@@ -1,0 +1,17 @@
+-- S4 U6 DB roundtrip fixture: B10 Sha256Digest, hex and base64 ops.
+def hashBytes : Bytes -> Sha256Digest :=
+  fun (b : Bytes) => sha256 b
+
+def digestHex : Sha256Digest -> Text :=
+  fun (d : Sha256Digest) => hexEncode (sha256ToBytes d)
+
+def digestB64 : Sha256Digest -> Text :=
+  fun (d : Sha256Digest) => base64Encode (sha256ToBytes d)
+
+def fromHex : Text -> Option Bytes :=
+  fun (t : Text) => hexDecode t
+
+def fromB64 : Text -> Option Bytes :=
+  fun (t : Text) => base64Decode t
+
+def closedDigest : Path Sha256Digest (sha256 b"a") (sha256 b"a") := refl

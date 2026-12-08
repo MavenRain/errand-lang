@@ -1,0 +1,519 @@
+-- S4 U5c B4 Pattern layer V value semantics, laws, and ignoreCase vectors
+-- (Q-S4-13, Q-S4-17, Q-S4-19, Q-S4-20, Q-S4-21, Q-S4-22, D-2 lift, D-3).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def sameTextList : List Text -> List Text -> Bool :=
+  fun (xs : List Text) (ys : List Text) =>
+    boolAnd (natEqB (listLen xs) (listLen ys))
+            (textEq (textJoin "\u{1}" xs) (textJoin "\u{1}" ys))
+
+def optTextEq : Option Text -> Option Text -> Bool :=
+  fun (a : Option Text) (b : Option Text) =>
+    option (option true (fun (_ : Text) => false) b)
+      (fun (sa : Text) => option false (fun (sb : Text) => textEq sa sb) b)
+      a
+
+def optNatEq : Option Nat -> Option Nat -> Bool :=
+  fun (a : Option Nat) (b : Option Nat) =>
+    option (option true (fun (_ : Nat) => false) b)
+      (fun (na : Nat) => option false (fun (nb : Nat) => natEqB na nb) b)
+      a
+
+def optIntEq : Option Int -> Option Int -> Bool :=
+  fun (a : Option Int) (b : Option Int) =>
+    option (option true (fun (_ : Int) => false) b)
+      (fun (ia : Int) => option false (fun (ib : Int) => intEq ia ib) b)
+      a
+
+def optPairNatEq : Option (Prod Nat Nat) -> Option (Prod Nat Nat) -> Bool :=
+  fun (a : Option (Prod Nat Nat)) (b : Option (Prod Nat Nat)) =>
+    option (option true (fun (_ : Prod Nat Nat) => false) b)
+      (fun (pa : Prod Nat Nat) =>
+        option false
+          (fun (pb : Prod Nat Nat) =>
+            boolAnd (natEqB (first pa) (first pb)) (natEqB (second pa) (second pb)))
+          b)
+      a
+
+def optPairTextEq : Option (Prod Text Text) -> Option (Prod Text Text) -> Bool :=
+  fun (a : Option (Prod Text Text)) (b : Option (Prod Text Text)) =>
+    option (option true (fun (_ : Prod Text Text) => false) b)
+      (fun (pa : Prod Text Text) =>
+        option false
+          (fun (pb : Prod Text Text) =>
+            boolAnd (textEq (first pa) (first pb)) (textEq (second pa) (second pb)))
+          b)
+      a
+
+def optTextListEq : Option (List Text) -> Option (List Text) -> Bool :=
+  fun (a : Option (List Text)) (b : Option (List Text)) =>
+    option (option true (fun (_ : List Text) => false) b)
+      (fun (xa : List Text) => option false (fun (xb : List Text) => sameTextList xa xb) b)
+      a
+
+def foundTextEq : Option (Found Text) -> Nat -> Nat -> Text -> Bool :=
+  fun (o : Option (Found Text)) (lo : Nat) (hi : Nat) (want : Text) =>
+    option false
+      (fun (f : Found Text) =>
+        boolAnd (natEqB (foundStart f) lo)
+        (boolAnd (natEqB (foundEnd f) hi)
+                 (textEq (foundValue f) want)))
+      o
+
+def foundIntEq : Option (Found Int) -> Nat -> Nat -> Int -> Bool :=
+  fun (o : Option (Found Int)) (lo : Nat) (hi : Nat) (want : Int) =>
+    option false
+      (fun (f : Found Int) =>
+        boolAnd (natEqB (foundStart f) lo)
+        (boolAnd (natEqB (foundEnd f) hi)
+                 (intEq (foundValue f) want)))
+      o
+
+def allTrue : List Bool -> Bool :=
+  fun (xs : List Bool) => fold (fun (b : Bool) (acc : Bool) => boolAnd b acc) true xs
+
+-- 1. Functor laws (patMap identity, composition, single-run on winning parse, neutral result).
+def mapIdTestPat : Pattern Text :=
+  matched (then (oneOrMore letter) (oneOrMore digit))
+
+def fLen : Text -> Nat := fun (s : Text) => textLen s
+def fDouble : Nat -> Int := fun (n : Nat) => intMul (natToInt n) 2
+
+def t_functor_laws : Bool :=
+  allTrue
+    (map
+      (fun (w : Text) =>
+        boolAnd
+          (optTextEq (patMatchWhole (patMap (fun (s : Text) => s) mapIdTestPat) w)
+                     (patMatchWhole mapIdTestPat w))
+          (boolAnd
+            (optIntEq (patMatchWhole (patMap fDouble (patMap fLen mapIdTestPat)) w)
+                      (patMatchWhole (patMap (fun (s : Text) => fDouble (fLen s)) mapIdTestPat) w))
+            (optIntEq
+              (option none (fun (f : Found Int) => some (foundValue f))
+                (patFind (patMap fDouble (patMap fLen mapIdTestPat)) w))
+              (option none (fun (f : Found Int) => some (foundValue f))
+                (patFind (patMap (fun (s : Text) => fDouble (fLen s)) mapIdTestPat) w)))))
+      ["", "a1", "abc42", "xx99yy", "123", "abc"])
+
+-- Open term with neutral patMap callback checks cleanly and reduces when closed.
+def openMapHelper : (Text -> Nat) -> Option Nat :=
+  fun (g : Text -> Nat) => patMatchWhole (patMap (fun (s : Text) => g s) (matched (oneOrMore digit))) "1234"
+
+def t_patmap_selected_and_open : Bool :=
+  boolAnd (optNatEq (openMapHelper textLen) (some 4))
+  -- Ambiguous choice: winning arm determines the patMap result.
+  (boolAnd
+    (optIntEq
+      (patMatchWhole
+        (or (patMap (fun (_ : Unit) => 10) (literal "ab"))
+            (patMap (fun (_ : Unit) => 20) (literal "ab")))
+        "ab")
+      (some 10))
+    -- Prefix takes arm 1 ("a"), whole takes arm 2 ("ab").
+    (boolAnd
+      (foundIntEq
+        (patMatchPrefix
+          (or (patMap (fun (_ : Unit) => 1) (literal "a"))
+              (patMap (fun (_ : Unit) => 2) (literal "ab")))
+          "ab")
+        0 1 1)
+      (optIntEq
+        (patMatchWhole
+          (or (patMap (fun (_ : Unit) => 1) (literal "a"))
+              (patMap (fun (_ : Unit) => 2) (literal "ab")))
+          "ab")
+        (some 2))))
+
+-- 2. Applicative laws (patPure, then, thenSkip, skipThen).
+def t_applicative_laws : Bool :=
+  boolAnd (optIntEq (patMatchWhole (patPure 42) "") (some 42))
+  (boolAnd (optIntEq (patMatchWhole (patPure 42) "x") none)
+  (boolAnd (foundIntEq (patMatchPrefix (patPure 7) "abc") 0 0 7)
+  (boolAnd (foundIntEq (patFind (patPure 9) "xy") 0 0 9)
+  -- Homomorphism: patMap f (patPure a) = patPure (f a).
+  (boolAnd (optNatEq (patMatchWhole (patMap fLen (patPure "hello")) "")
+                     (patMatchWhole (patPure (textLen "hello")) ""))
+  -- Left and right identity with thenSkip / skipThen.
+  (boolAnd (optTextEq (patMatchWhole (skipThen (patPure 1) (matched (oneOrMore letter))) "abc")
+                      (patMatchWhole (matched (oneOrMore letter)) "abc"))
+  (boolAnd (optTextEq (patMatchWhole (thenSkip (matched (oneOrMore letter)) (patPure 1)) "abc")
+                      (patMatchWhole (matched (oneOrMore letter)) "abc"))
+  -- Pair construction and associativity.
+  (boolAnd
+    (optPairTextEq
+      (patMatchWhole
+        (then (thenSkip (matched (oneOrMore letter)) (literal "="))
+              (skipThen (optional (literal " ")) (matched (oneOrMore digit))))
+        "key= 99")
+      (some (pair "key" "99")))
+    (optTextEq
+      (patMatchWhole
+        (patMap
+          (fun (p : Prod (Prod Text Text) Text) =>
+            textConcat (first (first p)) (textConcat "-" (textConcat (second (first p)) (textConcat "-" (second p)))))
+          (then (then (matched letter) (matched digit)) (matched letter)))
+        "a1b")
+      (patMatchWhole
+        (patMap
+          (fun (p : Prod Text (Prod Text Text)) =>
+            textConcat (first p) (textConcat "-" (textConcat (first (second p)) (textConcat "-" (second (second p))))))
+          (then (matched letter) (then (matched digit) (matched letter))))
+        "a1b")))))))))
+
+-- 3. or, optional, and optionalFewest values.
+def t_or_optional_values : Bool :=
+  -- Prefix selects longer arm 1 over shorter arm 2 (phase 2 ignores earlier match at pos 1).
+  boolAnd
+    (foundIntEq
+      (patMatchPrefix
+        (or (patMap (fun (_ : Unit) => 1) (literal "ab"))
+            (patMap (fun (_ : Unit) => 2) (literal "a")))
+        "ab")
+      0 2 1)
+  -- Second arm selected when first arm fails.
+  (boolAnd
+    (foundIntEq
+      (patMatchPrefix
+        (or (patMap (fun (_ : Unit) => 1) (literal "ab"))
+            (patMap (fun (_ : Unit) => 2) (literal "a")))
+        "ac")
+      0 1 2)
+  -- optional greedy vs fewest.
+  (boolAnd
+    (option false (fun (o : Option Text) => optTextEq o (some "a"))
+      (patMatchWhole (optional (matched (literal "a"))) "a"))
+  (boolAnd
+    (option false (fun (o : Option Text) => optTextEq o none)
+      (patMatchWhole (optional (matched (literal "a"))) ""))
+  (boolAnd
+    (option false (fun (f : Found (Option Text)) => boolAnd (natEqB (foundEnd f) 0) (optTextEq (foundValue f) none))
+      (patMatchPrefix (optionalFewest (matched (literal "a"))) "a"))
+  (boolAnd
+    (option false (fun (o : Option Text) => optTextEq o (some "a"))
+      (patMatchWhole (optionalFewest (matched (literal "a"))) "a"))
+  -- optional on empty body: greedy takes some unit, fewest takes none.
+  (boolAnd
+    (option false (fun (o : Option Unit) => option false (fun (_ : Unit) => true) o)
+      (patMatchWhole (optional empty) ""))
+    (option false (fun (o : Option Unit) => option true (fun (_ : Unit) => false) o)
+      (patMatchWhole (optionalFewest empty) ""))))))))
+
+-- 4. Iterations: REP_CS path, general path, Fewest forms, and empty-iteration / empty-code rules (Q-S4-21).
+def t_repeat_values : Bool :=
+  -- REP_CS path produces exact List Unit lengths.
+  boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (zeroOrMore digit) "")) (some 0))
+  (boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (zeroOrMore digit) "1234")) (some 4))
+  (boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (oneOrMore digit) "123")) (some 3))
+  (boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (exactly 3 digit) "123")) (some 3))
+  (boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (atLeast 2 digit) "12345")) (some 5))
+  (boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (between 1 3 digit) "12")) (some 2))
+  (boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (between 3 1 digit) "12")) none)
+  -- General non-charset path collects exact structured elements.
+  (boolAnd
+    (optTextListEq
+      (patMatchWhole (zeroOrMore (matched (or (literal "ab") (literal "a")))) "aba")
+      (some ["ab", "a"]))
+  (boolAnd
+    (optTextListEq
+      (patMatchWhole (oneOrMore (matched (then letter digit))) "a1b2c3")
+      (some ["a1", "b2", "c3"]))
+  (boolAnd
+    (optTextListEq
+      (patMatchWhole (exactly 2 (matched (oneOrMore digit))) "123")
+      (some ["12", "3"]))
+  (boolAnd
+    (optTextListEq
+      (patMatchWhole (atLeast 2 (matched (or (literal "aa") (literal "a")))) "aaaaa")
+      (some ["aa", "aa", "a"]))
+  (boolAnd
+    (optTextListEq
+      (patMatchWhole (between 1 3 (matched (literal "ab"))) "abab")
+      (some ["ab", "ab"]))
+  -- Fewest forms split as little as possible before suffix.
+  (boolAnd
+    (option false
+      (fun (p : Prod (List Text) Text) =>
+        boolAnd (sameTextList (first p) ["a", "a"]) (textEq (second p) "ab"))
+      (patMatchWhole (then (zeroOrMoreFewest (matched (literal "a"))) (matched (literal "ab"))) "aaab"))
+  (boolAnd
+    (option false
+      (fun (p : Prod (List Text) Text) =>
+        boolAnd (sameTextList (first p) ["a"]) (textEq (second p) "aab"))
+      (patMatchWhole (then (oneOrMoreFewest (matched (literal "a"))) (matched (oneOrMore anyChar))) "aaab"))
+  (boolAnd
+    (option false
+      (fun (p : Prod (List Text) Text) =>
+        boolAnd (sameTextList (first p) ["a", "a"]) (textEq (second p) "aa"))
+      (patMatchWhole (then (atLeastFewest 2 (matched (literal "a"))) (matched (oneOrMore anyChar))) "aaaa"))
+    (option false
+      (fun (p : Prod (List Text) Text) =>
+        boolAnd (sameTextList (first p) ["a"]) (textEq (second p) "aaa"))
+      (patMatchWhole (then (betweenFewest 1 3 (matched (literal "a"))) (matched (oneOrMore anyChar))) "aaaa"))))))))))))))))
+
+def encOptTextList : List (Option Text) -> List Text :=
+  fun (xs : List (Option Text)) => map (fun (o : Option Text) => option "N" (fun (s : Text) => s) o) xs
+
+def t_empty_iter_values : Bool :=
+  -- Unbounded loop drops 0-width iterations; mandatory lo and bounded extras can match empty (Q-S4-21 (a)).
+  boolAnd
+    (option false (fun (xs : List (Option Text)) => sameTextList (encOptTextList xs) [])
+      (patMatchWhole (zeroOrMore (optional (matched (literal "a")))) ""))
+  (boolAnd
+    (option false (fun (xs : List (Option Text)) => sameTextList (encOptTextList xs) ["a", "a"])
+      (patMatchWhole (zeroOrMore (optional (matched (literal "a")))) "aa"))
+  (boolAnd
+    (option false (fun (xs : List (Option Text)) => sameTextList (encOptTextList xs) ["N"])
+      (patMatchWhole (oneOrMore (optional (matched (literal "a")))) ""))
+  (boolAnd
+    (option false (fun (xs : List (Option Text)) => sameTextList (encOptTextList xs) ["N", "N"])
+      (patMatchWhole (exactly 2 (optional (matched (literal "a")))) ""))
+  (boolAnd
+    (option false (fun (xs : List (Option Text)) => sameTextList (encOptTextList xs) ["N", "N"])
+      (patMatchWhole (between 0 2 (optional (matched (literal "a")))) ""))
+  (boolAnd
+    (option false (fun (xs : List (Option Text)) => sameTextList (encOptTextList xs) [])
+      (patMatchWhole (betweenFewest 0 2 (optional (matched (literal "a")))) ""))
+  -- Empty-code bodies preserve p or nothing = p (Q-S4-21 (a)).
+  (boolAnd
+    (optNatEq (option none (fun (xs : List Int) => some (listLen xs)) (patMatchWhole (zeroOrMore (patPure 7)) "")) (some 0))
+  (boolAnd
+    (optNatEq (option none (fun (xs : List Int) => some (listLen xs)) (patMatchWhole (oneOrMore (patPure 7)) "")) (some 1))
+  (boolAnd
+    (optNatEq (option none (fun (xs : List Int) => some (listLen xs)) (patMatchWhole (exactly 3 (patPure 7)) "")) (some 3))
+  (boolAnd
+    (optNatEq (option none (fun (xs : List Int) => some (listLen xs)) (patMatchWhole (between 0 2 (patPure 7)) "")) (some 2))
+  (boolAnd
+    (optNatEq (option none (fun (xs : List Int) => some (listLen xs)) (patMatchWhole (between 0 2 (or (patPure 7) (patMap (fun (_ : Unit) => 7) nothing))) "")) (some 2))
+  (boolAnd
+    (optNatEq (option none (fun (xs : List Int) => some (listLen xs)) (patMatchWhole (betweenFewest 0 2 (patPure 7)) "")) (some 0))
+    (optNatEq (option none (fun (xs : List Int) => some (listLen xs)) (patMatchWhole (betweenFewest 0 2 (or (patPure 7) (patMap (fun (_ : Unit) => 7) nothing))) "")) (some 0)))))))))))))
+
+-- 5. matched and span (top-level static fast path and nested, ASCII and multi-byte UTF-8).
+def t_matched_span : Bool :=
+  boolAnd (optTextEq (patMatchWhole (matched (oneOrMore anyChar)) "a\u{e9}\u{20ac}\u{1f600}") (some "a\u{e9}\u{20ac}\u{1f600}"))
+  (boolAnd (optPairNatEq (patMatchWhole (span (oneOrMore anyChar)) "a\u{e9}\u{20ac}\u{1f600}") (some (pair 0 4)))
+  (boolAnd
+    (option false
+      (fun (f : Found (Prod Nat Nat)) =>
+        boolAnd (natEqB (first (foundValue f)) 1) (natEqB (second (foundValue f)) 3))
+      (patFind (span (oneOrMore digit)) "\u{e9}42\u{1f600}"))
+  -- Nested matched and span inside then on UTF-8 text.
+  (boolAnd
+    (option false
+      (fun (f : Found (Prod (Prod Nat Nat) Text)) =>
+        boolAnd (natEqB (foundStart f) 1)
+        (boolAnd (natEqB (foundEnd f) 6)
+        (boolAnd (natEqB (first (first (foundValue f))) 1)
+        (boolAnd (natEqB (second (first (foundValue f))) 3)
+                 (textEq (second (foundValue f)) "98")))))
+      (patFind
+        (then (span (oneOrMore letter)) (skipThen (literal ":") (matched (oneOrMore digit))))
+        "\u{e9}ab:98!"))
+  -- Empty match span and matched.
+  (boolAnd
+    (option false
+      (fun (f : Found (Prod Nat Nat)) =>
+        boolAnd (natEqB (first (foundValue f)) 2) (natEqB (second (foundValue f)) 2))
+      (patFind (span (ahead (literal "c"))) "abc"))
+    (optTextEq (patMatchWhole (matched empty) "") (some ""))))))
+
+-- 6. ignoreCase (Q-S4-13 ASCII closure, Q-S4-22 complement/lookaround distribution, value preservation).
+def t_ignore_case : Bool :=
+  -- Literal ASCII case closure and original-case value preservation.
+  boolAnd (optTextEq (patMatchWhole (ignoreCase (matched (literal "AbC"))) "aBc") (some "aBc"))
+  (boolAnd (optTextEq (patMatchWhole (ignoreCase (matched (literal "AbC"))) "ABC") (some "ABC"))
+  (boolAnd (optTextEq (patMatchWhole (ignoreCase (matched (literal "AbC"))) "abd") none)
+  -- Non-ASCII is untouched (Q-S4-13).
+  (boolAnd (patContains (ignoreCase (literal "\u{00e9}")) "\u{00e9}")
+  (boolAnd (boolNot (patContains (ignoreCase (literal "\u{00e9}")) "\u{00c9}"))
+  -- oneOf and inRange case closure, including REP_CS fast path.
+  (boolAnd (patContains (ignoreCase (oneOf "aZ")) "A")
+  (boolAnd (patContains (ignoreCase (oneOf "aZ")) "z")
+  (boolAnd (optTextEq (patMatchWhole (matched (ignoreCase (oneOrMore (inRange "a" "c")))) "AbCbA") (some "AbCbA"))
+  (boolAnd (boolNot (patContains (ignoreCase (inRange "a" "c")) "D"))
+  (boolAnd (optTextEq (patMatchWhole (matched (oneOrMore (ignoreCase (literal "a")))) "aAaA") (some "aAaA"))
+  -- Distribution into anyCharExcept (charset and general lookaround) and lookarounds (Q-S4-22 (a)).
+  (boolAnd (boolNot (patContains (ignoreCase (anyCharExcept (literal "a"))) "a"))
+  (boolAnd (boolNot (patContains (ignoreCase (anyCharExcept (literal "a"))) "A"))
+  (boolAnd (patContains (ignoreCase (anyCharExcept (literal "a"))) "b")
+  (boolAnd (option true (fun (_ : Found Unit) => false) (patMatchPrefix (ignoreCase (anyCharExcept (literal "ab"))) "AB"))
+  (boolAnd (foundTextEq (patFind (matched (ignoreCase (anyCharExcept (literal "ab")))) "AB") 1 2 "B")
+  (boolAnd (foundTextEq (patFind (ignoreCase (thenSkip (matched letter) (ahead (literal "bc")))) "xAbC") 1 2 "A")
+  (boolAnd (foundTextEq (patFind (ignoreCase (skipThen (behind (literal "ab")) (matched digit))) "AB7") 2 3 "7")
+  -- Positive layer-L law on sample texts: s matches ignoreCase p iff textLower s matches ignoreCase p.
+  (allTrue
+    (map
+      (fun (s : Text) =>
+        boolEq
+          (patContains (ignoreCase (then (literal "foo") (inRange "a" "c"))) s)
+          (patContains (ignoreCase (then (literal "foo") (inRange "a" "c"))) (textLower s)))
+      ["", "fooa", "FOOA", "FoOb", "fOoC", "FOOd", "xFoObY"]))))))))))))))))))
+
+-- 7. foundValue, patFindAll, patScan, patReplaceAll, patReplaceFirst (D-3).
+def kvPat : Pattern (Prod Text Text) :=
+  then (thenSkip (matched (oneOrMore wordChar)) (literal "="))
+       (matched (oneOrMore wordChar))
+
+def t_text_fn_values : Bool :=
+  -- patFindAll values.
+  boolAnd
+    (sameTextList
+      (map (fun (f : Found Text) => foundValue f) (patFindAll (matched (oneOrMore digit)) "a12b3c456"))
+      ["12", "3", "456"])
+  -- patScan carries typed Found A values alongside Gap Text.
+  (boolAnd
+    (sameTextList
+      (map
+        (fun (pc : Piece (Prod Text Text)) =>
+          fold (fun (g : Text) => textConcat "G:" g)
+               (fun (f : Found (Prod Text Text)) =>
+                 textConcat "H:" (textConcat (second (foundValue f)) (textConcat ":" (first (foundValue f)))))
+               pc)
+        (patScan kvPat "x a=1, b=2 y"))
+      ["G:x ", "H:1:a", "G:, ", "H:2:b", "G: y"])
+  -- patReplaceAll with matched (D-3).
+  (boolAnd
+    (textEq
+      (patReplaceAll (matched (oneOrMore digit)) (fun (s : Text) => textConcat "[" (textConcat s "]")) "v1 and v23")
+      "v[1] and v[23]")
+  -- patReplaceAll with patMap / Prod structured value (swapping key=val to val:key).
+  (boolAnd
+    (textEq
+      (patReplaceAll kvPat (fun (kv : Prod Text Text) => textConcat (second kv) (textConcat ":" (first kv))) "a=1, b=2")
+      "1:a, 2:b")
+  -- patReplaceFirst passes typed value to callback.
+    (textEq
+      (patReplaceFirst kvPat (fun (kv : Prod Text Text) => textConcat (second kv) (textConcat ":" (first kv))) "a=1, b=2")
+      "1:a, b=2"))))
+
+-- 8. Python $ without flag m (Q-S4-19): thenSkip (optional (literal "\n")) textEnd.
+def pyDollar : Pattern (Option Unit) :=
+  thenSkip (optional (literal "\n")) textEnd
+
+def pyWordAtEnd : Pattern Text :=
+  thenSkip (matched (oneOrMore letter)) pyDollar
+
+def t_python_dollar : Bool :=
+  boolAnd (foundTextEq (patFind pyWordAtEnd "hello") 0 5 "hello")
+  (boolAnd (foundTextEq (patFind pyWordAtEnd "hello\n") 0 6 "hello")
+  (boolAnd (optTextEq (patMatchWhole pyWordAtEnd "hello") (some "hello"))
+  (boolAnd (optTextEq (patMatchWhole pyWordAtEnd "hello\n") (some "hello"))
+  (boolAnd (optTextEq (patMatchWhole pyWordAtEnd "hello\n\n") none)
+           (optTextEq (patMatchWhole pyWordAtEnd "hello\nworld") none)))))
+
+-- 9. Backreference replacements (Q-S4-17): (a) finite or; (b) matched + comparison.
+def quotedPat : Pattern Text :=
+  or (skipThen (literal "\"") (thenSkip (matched (zeroOrMore (anyCharExcept (literal "\"")))) (literal "\"")))
+     (skipThen (literal "'") (thenSkip (matched (zeroOrMore (anyCharExcept (literal "'")))) (literal "'")))
+
+def dupWordPairPat : Pattern (Prod Text Text) :=
+  then (skipThen wordBoundary (matched (oneOrMore wordChar)))
+       (skipThen (oneOrMore whitespace) (thenSkip (matched (oneOrMore wordChar)) wordBoundary))
+
+def findDupWords : Text -> List Text :=
+  fun (w : Text) =>
+    fold
+      (fun (f : Found (Prod Text Text)) (acc : List Text) =>
+        boolIf (textEq (first (foundValue f)) (second (foundValue f)))
+          (cons (first (foundValue f)) acc)
+          acc)
+      []
+      (patFindAll dupWordPairPat w)
+
+def t_backref_replacements : Bool :=
+  -- (a) Finite or for matching quotes.
+  boolAnd (optTextEq (patMatchWhole quotedPat "\"hello\"") (some "hello"))
+  (boolAnd (optTextEq (patMatchWhole quotedPat "'world'") (some "world"))
+  (boolAnd (optTextEq (patMatchWhole quotedPat "\"bad'") none)
+  (boolAnd (optTextEq (patMatchWhole quotedPat "'bad\"") none)
+  -- (b) matched + post-match comparison for repeated word (\w+)\s+\1.
+  (boolAnd (sameTextList (findDupWords "the the quick brown fox fox") ["the", "fox"])
+           (sameTextList (findDupWords "no repeated words here") [])))))
+
+-- 10. Adversarial REP_CS + trace mode vectors (including 4600-element List Unit build).
+def d10 : Text := "0123456789"
+def d20 : Text := textConcat d10 d10
+def d40 : Text := textConcat d20 d20
+def d80 : Text := textConcat d40 d40
+def d160 : Text := textConcat d80 d80
+def d320 : Text := textConcat d160 d160
+def d640 : Text := textConcat d320 d320
+def d1280 : Text := textConcat d640 d640
+def d2560 : Text := textConcat d1280 d1280
+def d5120 : Text := textConcat d2560 d2560
+def d4600 : Text := textSlice d5120 0 4600
+
+def t_rep_cs_values_adversarial : Bool :=
+  boolAnd
+    (option false
+      (fun (f : Found (Prod Text (List Unit))) =>
+        boolAnd (natEqB (foundEnd f) 4)
+        (boolAnd (textEq (first (foundValue f)) "aa") (natEqB (listLen (second (foundValue f))) 2)))
+      (patMatchPrefix (then (or (matched (literal "aa")) (matched (literal "a"))) (between 0 2 (literal "a"))) "aaaa"))
+  (boolAnd
+    (option false
+      (fun (f : Found (Prod Text (List Unit))) =>
+        boolAnd (natEqB (foundEnd f) 2)
+        (boolAnd (textEq (first (foundValue f)) "aa") (natEqB (listLen (second (foundValue f))) 0)))
+      (patMatchPrefix (then (or (matched (literal "aa")) (matched (literal "a"))) (betweenFewest 0 2 (literal "a"))) "aaaa"))
+  (boolAnd
+    (option false
+      (fun (f : Found (Prod (List Unit) Text)) =>
+        boolAnd (natEqB (foundEnd f) 4)
+        (boolAnd (natEqB (listLen (first (foundValue f))) 2) (textEq (second (foundValue f)) "34")))
+      (patMatchPrefix (then (between 1 3 digit) (or (matched (literal "23")) (matched (literal "34")))) "1234"))
+  (boolAnd
+    (option false
+      (fun (f : Found (Prod (List Unit) Text)) =>
+        boolAnd (natEqB (foundEnd f) 3)
+        (boolAnd (natEqB (listLen (first (foundValue f))) 1) (textEq (second (foundValue f)) "23")))
+      (patMatchPrefix (then (betweenFewest 1 3 digit) (or (matched (literal "23")) (matched (literal "34")))) "1234"))
+  -- Observed 4600-element List Unit from REP_CS and skipped 4600-char prefix via skipThen.
+  (boolAnd
+    (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (between 0 4600 digit) d4600)) (some 4600))
+    (foundTextEq (patFind (skipThen (between 0 4600 digit) (matched (literal "Z"))) (textConcat d4600 "Z")) 0 4601 "Z")))))
+
+-- 11. Definitional Path laws for layer V values.
+def p_val_pure : Path (Option Int) (patMatchWhole (patPure 9) "") (some 9) := refl
+def p_val_matched : Path (Option Text) (patMatchWhole (matched (ignoreCase (literal "ok"))) "OK") (some "OK") := refl
+def p_val_span : Path (Option (Prod Nat Nat)) (patMatchWhole (span (oneOrMore digit)) "123") (some (pair 0 3)) := refl
+def p_val_replace : Path Text (patReplaceAll (matched (oneOrMore digit)) (fun (s : Text) => textConcat s "!") "a1b22") "a1!b22!" := refl
+
+-- S4 U7 mutant kill vectors (cat-p records p04 to p08 and p12).
+
+-- p04: exactly 2 digit refuses a 1-digit text and accepts a 2-digit text (REP_CS lower bound).
+def t_u7_p04_exactly_lower_bound : Bool :=
+  boolAnd (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (exactly 2 digit) "1")) none)
+          (optNatEq (option none (fun (xs : List Unit) => some (listLen xs)) (patMatchWhole (exactly 2 digit) "12")) (some 2))
+
+-- p05: ignoreCase folds Z to z and does not fold @ to a backtick (ASCII upper range mask).
+def t_u7_p05_fold_upper_range : Bool :=
+  boolAnd (option false (fun (_ : Unit) => true) (patMatchWhole (ignoreCase (literal "Z")) "z"))
+          (boolNot (patContains (ignoreCase (oneOf "@")) "`"))
+
+-- p06: wordBoundary counts the underscore as a word character, so "a_" has no boundary after "a".
+def t_u7_p06_underscore_is_word : Bool :=
+  boolAnd (boolNot (patContains (then (literal "a") wordBoundary) "a_"))
+          (patContains (then (literal "a") wordBoundary) "a-")
+
+-- p07: inside ahead, anyCharExcept (literal "ab") refuses the position where "ab" starts.
+def t_u7_p07_ahead_any_except : Bool :=
+  boolAnd (boolNot (patContains (then (ahead (anyCharExcept (literal "ab"))) (literal "a")) "ab"))
+          (patContains (then (ahead (anyCharExcept (literal "ab"))) (literal "a")) "ac")
+
+-- p08: textEnd holds only at the end of the text, not before a final newline (Q-S4-19).
+def t_u7_p08_text_end_strict : Bool :=
+  boolAnd (boolNot (patContains (then (literal "a") textEnd) "a\n"))
+          (patContains (then (literal "a") textEnd) "ba")
+
+-- p12: notBehind gives Pattern Unit for any body type, here a Pattern Text body.
+def u7_p12_not_behind : Pattern Unit := notBehind (matched (literal "a"))
+
+-- p12: notBehind (matched (literal "a")) holds after "c" and fails after "a".
+def t_u7_p12_not_behind : Bool :=
+  boolAnd (patContains (then u7_p12_not_behind (literal "b")) "cb")
+          (boolNot (patContains (then u7_p12_not_behind (literal "b")) "ab"))

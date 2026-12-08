@@ -686,6 +686,155 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
     return refuse(l, "an elim, KMap, Fin or Glue operation");
+  case OP_BOOL:
+  case OP_BOOL_TRUE:
+  case OP_BOOL_FALSE:
+  case OP_BOOL_AND:
+  case OP_BOOL_OR:
+  case OP_BOOL_NOT:
+  case OP_BOOL_EQ:
+  case OP_BOOL_IF:
+  case OP_INT:
+  case OP_TEXT:
+  case OP_BYTES:
+  case OP_INT_ADD:
+  case OP_INT_SUB:
+  case OP_INT_MUL:
+  case OP_INT_NEG:
+  case OP_INT_EQ:
+  case OP_INT_LT:
+  case OP_INT_LE:
+  case OP_INT_DIVMOD:
+  case OP_NAT_TO_INT:
+  case OP_INT_TO_NAT:
+  case OP_LIST_LEN:
+  case OP_LIST_APPEND:
+  case OP_LIST_GET:
+  case OP_GMAP:
+  case OP_GMAP_OF:
+  case OP_MAP_INSERT:
+  case OP_MAP_DELETE:
+  case OP_MAP_LOOKUP:
+  case OP_MAP_FOLD:
+  case OP_MAP_SIZE:
+  case OP_BYTES_LEN:
+  case OP_BYTES_SLICE:
+  case OP_BYTES_CONCAT:
+  case OP_BYTES_EQ:
+  case OP_BYTES_LT:
+  case OP_TEXT_TO_BYTES:
+  case OP_BYTES_TO_TEXT:
+  case OP_BYTES_UTF8_ERROR:
+  case OP_TEXT_LEN:
+  case OP_TEXT_BYTE_LEN:
+  case OP_TEXT_CONCAT:
+  case OP_TEXT_EQ:
+  case OP_TEXT_LT:
+  case OP_TEXT_SLICE:
+  case OP_TEXT_SPLIT:
+  case OP_TEXT_JOIN:
+  case OP_TEXT_TRIM:
+  case OP_TEXT_REPLACE:
+  case OP_TEXT_FIND:
+  case OP_TEXT_STARTS_WITH:
+  case OP_TEXT_ENDS_WITH:
+  case OP_TEXT_LINES:
+  case OP_TEXT_UPPER:
+  case OP_TEXT_LOWER:
+  case OP_INT_TO_TEXT:
+  case OP_TEXT_TO_INT:
+  case OP_PATTERN:
+  case OP_PAT_NOTHING:
+  case OP_PAT_EMPTY:
+  case OP_PAT_LITERAL:
+  case OP_PAT_ANY_CHAR:
+  case OP_PAT_NOT_NEWLINE:
+  case OP_PAT_DIGIT:
+  case OP_PAT_LETTER:
+  case OP_PAT_WHITESPACE:
+  case OP_PAT_WORD_CHAR:
+  case OP_PAT_ONE_OF:
+  case OP_PAT_IN_RANGE:
+  case OP_PAT_ANY_CHAR_EXCEPT:
+  case OP_PAT_THEN:
+  case OP_PAT_OR:
+  case OP_PAT_ZERO_OR_MORE:
+  case OP_PAT_ONE_OR_MORE:
+  case OP_PAT_OPTIONAL:
+  case OP_PAT_EXACTLY:
+  case OP_PAT_AT_LEAST:
+  case OP_PAT_BETWEEN:
+  case OP_PAT_ZERO_OR_MORE_FEWEST:
+  case OP_PAT_ONE_OR_MORE_FEWEST:
+  case OP_PAT_OPTIONAL_FEWEST:
+  case OP_PAT_AT_LEAST_FEWEST:
+  case OP_PAT_BETWEEN_FEWEST:
+  case OP_PAT_TEXT_START:
+  case OP_PAT_TEXT_END:
+  case OP_PAT_LINE_START:
+  case OP_PAT_LINE_END:
+  case OP_PAT_WORD_BOUNDARY:
+  case OP_PAT_NOT_WORD_BOUNDARY:
+  case OP_PAT_AHEAD:
+  case OP_PAT_NOT_AHEAD:
+  case OP_PAT_BEHIND:
+  case OP_PAT_NOT_BEHIND:
+  case OP_PAT_IGNORE_CASE:
+  case OP_PAT_THEN_SKIP:
+  case OP_PAT_SKIP_THEN:
+  case OP_PAT_PURE:
+  case OP_PAT_MAP:
+  case OP_PAT_MATCHED:
+  case OP_PAT_SPAN:
+  case OP_PAT_MATCH_WHOLE:
+  case OP_PAT_MATCH_PREFIX:
+  case OP_PAT_FIND:
+  case OP_PAT_CONTAINS:
+  case OP_PAT_SCAN:
+  case OP_PAT_FIND_ALL:
+  case OP_PAT_REPLACE_ALL:
+  case OP_PAT_REPLACE_FIRST:
+  case OP_PAT_SPLIT:
+  case OP_PAT_COUNT:
+  case OP_FOUND:
+  case OP_FOUND_OF:
+  case OP_FOUND_START:
+  case OP_FOUND_END:
+  case OP_FOUND_VALUE:
+  case OP_PIECE:
+  case OP_PIECE_GAP:
+  case OP_PIECE_HIT:
+  case OP_FOLD_PIECE:
+  case OP_SHA256_DIGEST:
+  case OP_SHA256_OF:
+  case OP_SHA256:
+  case OP_SHA256_TO_BYTES:
+  case OP_HEX_ENCODE:
+  case OP_HEX_DECODE:
+  case OP_BASE64_ENCODE:
+  case OP_BASE64_DECODE:
+  case OP_JSON:
+  case OP_JSON_DEC_OF:
+  case OP_JSON_NULL:
+  case OP_JSON_BOOL:
+  case OP_JSON_INT:
+  case OP_JSON_DECIMAL:
+  case OP_JSON_TEXT:
+  case OP_JSON_ARRAY:
+  case OP_JSON_OBJECT:
+  case OP_JSON_IS_NULL:
+  case OP_JSON_AS_BOOL:
+  case OP_JSON_AS_INT:
+  case OP_JSON_AS_DECIMAL:
+  case OP_JSON_AS_TEXT:
+  case OP_JSON_AS_ARRAY:
+  case OP_JSON_AS_OBJECT:
+  case OP_JSON_FIELD:
+  case OP_JSON_INDEX:
+  case OP_JSON_DECODE:
+  case OP_JSON_ERROR:
+  case OP_JSON_PRINT:
+    return refuse(l, "an S4 base operation");
   }
   return internal(l, "an unknown operation");
 }
@@ -1291,6 +1440,155 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
     return refuse(l, "an elim, KMap, Fin or Glue operation");
+  case OP_BOOL:
+  case OP_BOOL_TRUE:
+  case OP_BOOL_FALSE:
+  case OP_BOOL_AND:
+  case OP_BOOL_OR:
+  case OP_BOOL_NOT:
+  case OP_BOOL_EQ:
+  case OP_BOOL_IF:
+  case OP_INT:
+  case OP_TEXT:
+  case OP_BYTES:
+  case OP_INT_ADD:
+  case OP_INT_SUB:
+  case OP_INT_MUL:
+  case OP_INT_NEG:
+  case OP_INT_EQ:
+  case OP_INT_LT:
+  case OP_INT_LE:
+  case OP_INT_DIVMOD:
+  case OP_NAT_TO_INT:
+  case OP_INT_TO_NAT:
+  case OP_LIST_LEN:
+  case OP_LIST_APPEND:
+  case OP_LIST_GET:
+  case OP_GMAP:
+  case OP_GMAP_OF:
+  case OP_MAP_INSERT:
+  case OP_MAP_DELETE:
+  case OP_MAP_LOOKUP:
+  case OP_MAP_FOLD:
+  case OP_MAP_SIZE:
+  case OP_BYTES_LEN:
+  case OP_BYTES_SLICE:
+  case OP_BYTES_CONCAT:
+  case OP_BYTES_EQ:
+  case OP_BYTES_LT:
+  case OP_TEXT_TO_BYTES:
+  case OP_BYTES_TO_TEXT:
+  case OP_BYTES_UTF8_ERROR:
+  case OP_TEXT_LEN:
+  case OP_TEXT_BYTE_LEN:
+  case OP_TEXT_CONCAT:
+  case OP_TEXT_EQ:
+  case OP_TEXT_LT:
+  case OP_TEXT_SLICE:
+  case OP_TEXT_SPLIT:
+  case OP_TEXT_JOIN:
+  case OP_TEXT_TRIM:
+  case OP_TEXT_REPLACE:
+  case OP_TEXT_FIND:
+  case OP_TEXT_STARTS_WITH:
+  case OP_TEXT_ENDS_WITH:
+  case OP_TEXT_LINES:
+  case OP_TEXT_UPPER:
+  case OP_TEXT_LOWER:
+  case OP_INT_TO_TEXT:
+  case OP_TEXT_TO_INT:
+  case OP_PATTERN:
+  case OP_PAT_NOTHING:
+  case OP_PAT_EMPTY:
+  case OP_PAT_LITERAL:
+  case OP_PAT_ANY_CHAR:
+  case OP_PAT_NOT_NEWLINE:
+  case OP_PAT_DIGIT:
+  case OP_PAT_LETTER:
+  case OP_PAT_WHITESPACE:
+  case OP_PAT_WORD_CHAR:
+  case OP_PAT_ONE_OF:
+  case OP_PAT_IN_RANGE:
+  case OP_PAT_ANY_CHAR_EXCEPT:
+  case OP_PAT_THEN:
+  case OP_PAT_OR:
+  case OP_PAT_ZERO_OR_MORE:
+  case OP_PAT_ONE_OR_MORE:
+  case OP_PAT_OPTIONAL:
+  case OP_PAT_EXACTLY:
+  case OP_PAT_AT_LEAST:
+  case OP_PAT_BETWEEN:
+  case OP_PAT_ZERO_OR_MORE_FEWEST:
+  case OP_PAT_ONE_OR_MORE_FEWEST:
+  case OP_PAT_OPTIONAL_FEWEST:
+  case OP_PAT_AT_LEAST_FEWEST:
+  case OP_PAT_BETWEEN_FEWEST:
+  case OP_PAT_TEXT_START:
+  case OP_PAT_TEXT_END:
+  case OP_PAT_LINE_START:
+  case OP_PAT_LINE_END:
+  case OP_PAT_WORD_BOUNDARY:
+  case OP_PAT_NOT_WORD_BOUNDARY:
+  case OP_PAT_AHEAD:
+  case OP_PAT_NOT_AHEAD:
+  case OP_PAT_BEHIND:
+  case OP_PAT_NOT_BEHIND:
+  case OP_PAT_IGNORE_CASE:
+  case OP_PAT_THEN_SKIP:
+  case OP_PAT_SKIP_THEN:
+  case OP_PAT_PURE:
+  case OP_PAT_MAP:
+  case OP_PAT_MATCHED:
+  case OP_PAT_SPAN:
+  case OP_PAT_MATCH_WHOLE:
+  case OP_PAT_MATCH_PREFIX:
+  case OP_PAT_FIND:
+  case OP_PAT_CONTAINS:
+  case OP_PAT_SCAN:
+  case OP_PAT_FIND_ALL:
+  case OP_PAT_REPLACE_ALL:
+  case OP_PAT_REPLACE_FIRST:
+  case OP_PAT_SPLIT:
+  case OP_PAT_COUNT:
+  case OP_FOUND:
+  case OP_FOUND_OF:
+  case OP_FOUND_START:
+  case OP_FOUND_END:
+  case OP_FOUND_VALUE:
+  case OP_PIECE:
+  case OP_PIECE_GAP:
+  case OP_PIECE_HIT:
+  case OP_FOLD_PIECE:
+  case OP_SHA256_DIGEST:
+  case OP_SHA256_OF:
+  case OP_SHA256:
+  case OP_SHA256_TO_BYTES:
+  case OP_HEX_ENCODE:
+  case OP_HEX_DECODE:
+  case OP_BASE64_ENCODE:
+  case OP_BASE64_DECODE:
+  case OP_JSON:
+  case OP_JSON_DEC_OF:
+  case OP_JSON_NULL:
+  case OP_JSON_BOOL:
+  case OP_JSON_INT:
+  case OP_JSON_DECIMAL:
+  case OP_JSON_TEXT:
+  case OP_JSON_ARRAY:
+  case OP_JSON_OBJECT:
+  case OP_JSON_IS_NULL:
+  case OP_JSON_AS_BOOL:
+  case OP_JSON_AS_INT:
+  case OP_JSON_AS_DECIMAL:
+  case OP_JSON_AS_TEXT:
+  case OP_JSON_AS_ARRAY:
+  case OP_JSON_AS_OBJECT:
+  case OP_JSON_FIELD:
+  case OP_JSON_INDEX:
+  case OP_JSON_DECODE:
+  case OP_JSON_ERROR:
+  case OP_JSON_PRINT:
+    return refuse(l, "an S4 base operation");
   }
   return internal(l, "an unknown operation");
 }
@@ -1299,6 +1597,10 @@ static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
   switch (v->kind) {
   case VAL_NAT:
     return give(l, out, v->nat);
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
+    return refuse(l, "an Int, Text or Bytes literal");
   case VAL_UNIV:
   case VAL_PI:
   case VAL_SIGMA:
@@ -1414,9 +1716,15 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   m->fuel = EVAL_FUEL_STEPS;
   if (params == NULL)
     return oom(&l);
+  if (e->result_kind != ENTRY_NAT && e->result_kind != ENTRY_FLAG)
+    return refuse(&l, "an Int, Bool or Text entry");
+  for (k = 0; k < e->param_count; k++) {
+    if (e->param_kind[k] != ENTRY_NAT && e->param_kind[k] != ENTRY_FLAG)
+      return refuse(&l, "an Int, Bool or Text entry");
+  }
   v = def_value(m, index);
   for (k = 0; k < e->param_count && v != NULL; k++) {
-    params[k] = e->param_flag[k] ? IR_SCALAR_FLAG : IR_SCALAR_NAT;
+    params[k] = e->param_kind[k] == ENTRY_FLAG ? IR_SCALAR_FLAG : IR_SCALAR_NAT;
     x = fresh(&l, operand(ex_local(&l, k)));
     v = x == NULL ? NULL : apply_value(m, v, x);
   }
@@ -1425,7 +1733,7 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   fn->name = m->defs[index].name;
   fn->params = params;
   fn->param_count = e->param_count;
-  fn->result = e->result_flag ? IR_SCALAR_FLAG : IR_SCALAR_NAT;
+  fn->result = e->result_kind == ENTRY_FLAG ? IR_SCALAR_FLAG : IR_SCALAR_NAT;
   fn->local_count = l.local_count;
   fn->body = block_of(&body);
   fn->heap_words = 0;

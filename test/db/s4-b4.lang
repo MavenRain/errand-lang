@@ -1,0 +1,75 @@
+-- S4 U5b/U5c DB roundtrip fixture: B4 Pattern vocabulary, Found, Piece, and 10 text functions.
+def patPrims : Text -> Pattern Unit :=
+  fun (s : Text) =>
+    or (or (or nothing empty) (or (literal s) (oneOf s)))
+       (or (or anyChar notNewline)
+           (or (or digit letter) (or whitespace (or wordChar (inRange "a" "f")))))
+
+def patComb : Nat -> Nat -> Pattern Unit -> Pattern (Prod (List Unit) (List Unit)) :=
+  fun (m : Nat) (n : Nat) (p : Pattern Unit) =>
+    then (or (zeroOrMore p) (oneOrMore p))
+         (or (exactly m p) (or (atLeast m p) (between m n p)))
+
+def patOptExcept : Pattern Unit -> Pattern (Option Unit) :=
+  fun (p : Pattern Unit) => optional (anyCharExcept p)
+
+def patFewest : Nat -> Nat -> Pattern Unit -> Pattern (Prod (Option Unit) (List Unit)) :=
+  fun (m : Nat) (n : Nat) (p : Pattern Unit) =>
+    then (optionalFewest p)
+         (or (or (zeroOrMoreFewest p) (oneOrMoreFewest p))
+             (or (atLeastFewest m p) (betweenFewest m n p)))
+
+def patTests : Pattern Unit -> Pattern Unit :=
+  fun (p : Pattern Unit) =>
+    thenSkip (thenSkip (thenSkip textStart textEnd) (thenSkip lineStart lineEnd))
+             (thenSkip (thenSkip wordBoundary notWordBoundary)
+                       (thenSkip (thenSkip (ahead p) (notAhead p)) (thenSkip (behind p) (notBehind p))))
+
+def patIgnoreCaseFn : Pattern Text -> Pattern Text :=
+  fun (p : Pattern Text) => ignoreCase p
+def patThenSkipFn : Pattern Text -> Pattern Unit -> Pattern Text :=
+  fun (a : Pattern Text) (b : Pattern Unit) => thenSkip a b
+def patSkipThenFn : Pattern Unit -> Pattern Text -> Pattern Text :=
+  fun (a : Pattern Unit) (b : Pattern Text) => skipThen a b
+def patPureFn : Nat -> Pattern Nat :=
+  fun (n : Nat) => patPure n
+def patMapFn : (Text -> Nat) -> Pattern Text -> Pattern Nat :=
+  fun (f : Text -> Nat) (p : Pattern Text) => patMap f p
+def patMatchedFn : Pattern (List Unit) -> Pattern Text :=
+  fun (p : Pattern (List Unit)) => matched p
+def patSpanFn : Pattern Text -> Pattern (Prod Nat Nat) :=
+  fun (p : Pattern Text) => span p
+
+def patWholeFn : Pattern Unit -> Text -> Option Unit :=
+  fun (p : Pattern Unit) (w : Text) => patMatchWhole p w
+def patPrefixFn : Pattern Unit -> Text -> Option (Found Unit) :=
+  fun (p : Pattern Unit) (w : Text) => patMatchPrefix p w
+def patFindFn : Pattern Unit -> Text -> Option (Found Unit) :=
+  fun (p : Pattern Unit) (w : Text) => patFind p w
+def patContainsFn : Pattern Unit -> Text -> Bool :=
+  fun (p : Pattern Unit) (w : Text) => patContains p w
+def patScanFn : Pattern Unit -> Text -> List (Piece Unit) :=
+  fun (p : Pattern Unit) (w : Text) => patScan p w
+def patFindAllFn : Pattern Unit -> Text -> List (Found Unit) :=
+  fun (p : Pattern Unit) (w : Text) => patFindAll p w
+def patRepAllFn : Pattern Unit -> (Unit -> Text) -> Text -> Text :=
+  fun (p : Pattern Unit) (f : Unit -> Text) (w : Text) => patReplaceAll p f w
+def patRepFirstFn : Pattern Unit -> (Unit -> Text) -> Text -> Text :=
+  fun (p : Pattern Unit) (f : Unit -> Text) (w : Text) => patReplaceFirst p f w
+def patSplitFn : Pattern Unit -> Text -> List Text :=
+  fun (p : Pattern Unit) (w : Text) => patSplit p w
+def patCountFn : Pattern Unit -> Text -> Nat :=
+  fun (p : Pattern Unit) (w : Text) => patCount p w
+
+def foundOps : Found Unit -> Nat :=
+  fun (f : Found Unit) => foundEnd (found (foundStart f) (foundEnd f) (foundValue f))
+
+def pieceOps : Piece Unit -> Text :=
+  fun (pc : Piece Unit) => fold (fun (g : Text) => g) (fun (_ : Found Unit) => "hit") pc
+
+def closedGap : Piece Unit := pieceGap "hi"
+def closedHit : Piece Unit := pieceHit (found 0 2 unit)
+def closedPatEq : Path Text (patReplaceAll (matched (oneOrMore digit)) (fun (s : Text) => textConcat "[" (textConcat s "]")) "a12b3") "a[12]b[3]" := refl
+def closedPureEq : Path (Option Int) (patMatchWhole (patPure 42) "") (some 42) := refl
+def closedSpanEq : Path (Option (Prod Nat Nat)) (patMatchWhole (span (ignoreCase (literal "ab"))) "AB") (some (pair 0 2)) := refl
+def closedCountEq : Path Nat (patCount (literal "a") "ababa") 3 := refl

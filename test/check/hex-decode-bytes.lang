@@ -1,0 +1,2 @@
+-- hexDecode requires Text, not Bytes.
+def bad : Option Bytes := hexDecode b"00"

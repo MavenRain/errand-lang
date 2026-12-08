@@ -1,0 +1,1 @@
+def f : Int -> Int -> Prod Int Int := fun (a : Int) (d : Int) => intDivMod a d

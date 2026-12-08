@@ -1,0 +1,2 @@
+-- sha256ToBytes requires Sha256Digest, not Bytes.
+def bad : Bytes := sha256ToBytes b"abc"

@@ -91,6 +91,22 @@ in the checker and in `langc eval` (`examples/wtype.lang`,
 | `MiniScript` | `msNext : Sum Unit Unit -> MiniScript A` | a cell monad with a parameter and a continuation field |
 | `WRec` | `wRecNext : Sum Unit Unit -> WRec` | one constructor; the field projection refusal of the lowering |
 
+## The S4 base error and result families
+
+Slice S4 adds three small domain families and six total guest operations in
+`domain/domain.lang` (O14 RULED for S4 by Q-S4-1 (a)):
+
+| Family | Constructors | Operations | Group |
+|---|---|---|---|
+| `Result E A` | `resOk (resOkVal : A)`, `resErr (resErrVal : E)` | `resultPure`, `resultCase`, `resultMap`, `resultBind` | B2 collections |
+| `Utf8Err` | `utf8InvalidByte (utf8BadOffset : Nat)`, `utf8Truncated (utf8TruncOffset : Nat)` | `bytesDecodeUtf8 : Bytes -> Result Utf8Err Text` | B1 values (E-5) |
+| `JsonErr` | `jsonUnexpected`, `jsonTruncated`, `jsonTrailing`, `jsonBadEscape`, `jsonBadSurrogate`, `jsonControlChar`, `jsonBadNumber`, `jsonDuplicateKey`, `jsonTooDeep` (each carries a `Nat` code point offset) | `jsonParse : Text -> Result JsonErr Json` | B5 JSON (E-5, Q-S4-7 (a)) |
+
+`Found A` and `Piece A` (group B4) live in the C core rather than in
+`domain/domain.lang` (Q-S4-20 (a)), so Rule R1 (`REFUSE_CELL`) stays
+unchanged and `foundStart`, `foundEnd`, and `foundValue` take no explicit
+type argument.
+
 ## How to replace the domain
 
 1. Write your families and definitions in `domain/domain.lang`. Keep the

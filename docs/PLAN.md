@@ -162,6 +162,57 @@ section 7):
   it; keep `rename_only_def` as a defense-in-depth second guard with no
   extra gate row.
 
+The S4 rulings (USER 2026-12-07; verbatim labels in
+`errand-lang-work/USER-ASK.md` section 8 and U5 rulings):
+
+- Q-S4-0 (S4 base). RULED (a): base S4 on USER S3 commit `d577e13`.
+- Q-S4-1 (O14 host form for S4). RULED (a): opaque C-core carriers
+  (`Bool`, `Int`, `Nat`, `Bytes`, `Text`, `List`, `Map`, `Option`,
+  `Pattern`, `Json`, `Sha256Digest`, `NonZero`) with total C ops hashed by
+  name, plus small domain families in `domain/domain.lang` (`Result`,
+  `Utf8Err`, `JsonErr`).
+- Q-S4-2 (`Int`, `Nat` and number literals). RULED (a): `Int` uses sign
+  plus u32 limbs in C; decimal digits check as `Int` (or u64 `Nat` under a
+  `Nat`/`Fin` hint; `-5` is one token); guest `Nat` is u64 for sizes,
+  indices and fuel (`natToInt`, `intToNat : Int -> Option Nat`).
+- Q-S4-3 (`Text` and `Bytes` literals, interpolation). RULED (a): `"..."`
+  checked for valid UTF-8 at lex time with `\n \t \r \\ \" \{ \u{HEX}`, one
+  interpolation form `"a{e}b"` where each `{e}` has type `Text` and
+  desugars to `textConcat`; `b"..."` with `\xHH` for `Bytes`.
+- Q-S4-4 (`Map` keys). RULED (a): guest `Map K V` admits `K` in `Text`,
+  `Bytes`, `Int` or `Nat` in built-in total order (sorted array, binary
+  search); kit `OP_KMAP` (`mapGet`, `mapSet`) stays unchanged.
+- Q-S4-5 (guest `List`). RULED (a): open C-core `List` to guests with list
+  literals `[a, b, c]`; `FreeMon` stays for law-level work.
+- Q-S4-6 (regex subset). RULED (b), then SUPERSEDED the same day by Q-S4-8.
+- Q-S4-7 (`Json` numbers and limits). RULED (a): opaque C-core `Json`;
+  integers as `Int`; fraction/exponent numbers kept as validated text;
+  total `Option` accessors; depth above 512 and duplicate keys are
+  `JsonErr` arms; canonical compact sorted-key print.
+- Q-S4-8 (B4 direction). RULED (USER text): text patterns by denotation
+  (`Pattern A` combinators, `docs/PATTERNS.md`) replace regex; no regex
+  syntax, no regex literal and no `RegexErr`.
+- Q-S4-9 to Q-S4-19 (B4 settled API, U5a): bare combinators with `pat`
+  prefix on `patPure`, `patMap` and the 10 text functions (Q-S4-9 (c));
+  function application only (Q-S4-10 (a)); `inRange` takes two 1-code-point
+  `Text` literals checked at check time (Q-S4-11 (a)); derived
+  `anyCharExcept` with no `Class` type (Q-S4-12 (a)); ASCII sets and ASCII
+  case fold (Q-S4-13 (a)); all 4 lookarounds (`ahead`, `notAhead`, `behind`,
+  `notBehind`, Q-S4-14 (a)); resource rule with no static repeat bound or
+  error arm (Q-S4-15 (a)); `Found A` record and `Piece A` sum (Q-S4-16 (a),
+  placed in C core by Q-S4-20 (a)); backreferences stay outside the
+  vocabulary (Q-S4-17 (a)); no run-time pattern text decode in S4
+  (Q-S4-18 (a)); `textEnd` stays strict (Q-S4-19 (a)).
+- Q-S4-20 (Rule R1 vs `Found A` and `Piece A`). RULED (a): place `Found A`
+  and `Piece A` in the C core so Rule R1 (`REFUSE_CELL`) stays untouched
+  and `foundStart`/`foundEnd`/`foundValue` take no explicit type argument.
+- Open S4 working answers (awaiting USER ruling, pinned by guest vectors):
+  Q-S4-21 (a) (bounded `between` extras may match empty while unbounded
+  loops drop 0-width iterations), Q-S4-22 (a) (`ignoreCase` homomorphism
+  distributes inside `anyCharExcept` and lookarounds before complement or
+  negation), and Q-S4-23 (a) (`json.c` returns `jsonBadSurrogate` at the
+  high surrogate offset when input ends inside the second `\u` escape).
+
 ## 2. The reading of R1 for a scripting language
 
 A script touches the world, and the world fails. R1 does not forbid that.
@@ -175,10 +226,10 @@ refuses a program that does not handle each arm (ruled in S1):
 | E-2 | Undefined behavior in the emitted C (signed overflow, shifts out of range, aliasing) | Fixed-width unsigned types only; each shift count is a literal or masked; a UB scan of the emitted C is a gate row |
 | E-3 | Integer overflow, division by zero | `Int` has arbitrary precision (Q-S1-5 (a)). Division takes a `NonZero` divisor, or the program handles the `Option` result |
 | E-4 | Index out of range, key not found, head of an empty list | Each lookup is total and gives `Option`. There is no partial `head`, `tail` or index |
-| E-5 | Decode failure (UTF-8, JSON, number text, a regex built at run time) | Each decode gives a sum. A regex literal compiles at check time. A regex from run-time text gives a sum |
+| E-5 | Decode failure (UTF-8, JSON, number text) | Each decode gives a sum. For B4 text patterns, a `Pattern A` is a total value, thus there is no pattern text to refuse (Q-S4-8) |
 | E-6 | File system faults (missing, permission, not a directory, disk full, a race with another process) | Each file command gives a sum with one arm for each fault. The checker refuses a match that does not handle each arm |
 | E-7 | Process faults (spawn failure, nonzero exit, signal, time-out, output too large) | `run` takes an argument vector (no shell text, so no quoting errors and no injection), a time-out and output caps. It gives a sum: `Exited`, `Signaled`, `SpawnFailed`, `TimedOut`, `Over` |
-| E-8 | Divergence | Recursion is structural only. Each loop is a fold over finite data or over a `Nat` fuel. A poll loop has a fuel and a deadline. The regex engine is linear in time (a Pike VM, no backtracking), so each match ends. A server is a cocell (section 3): each step ends |
+| E-8 | Divergence | Recursion is structural only. Each loop is a fold over finite data or over a `Nat` fuel. A poll loop has a fuel and a deadline. The B4 text pattern engine is linear in time (no backtracking, Q-S4-8), so each match ends. A server is a cocell (section 3): each step ends |
 | E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read, process output, stdin, a request body) has a byte cap in the call and an `Over` arm. The checker computes a peak bound for each entry, and the runner reserves it before the first effect (Q-S1-6 (a)). Folds compile to loops, so the stack depth is static |
 | E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each script declares a handler for `SIGINT` and `SIGTERM` as a typed arm (Q-S1-7 (b)); the runner installs signal handlers and dispatches those signals to that arm (Q-S5-2). `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives the `Closed` arm |
 | E-11 | Database faults (busy, full, corrupt) | Each database call gives a sum (`Ok`, `Busy`, `Full`, `Corrupt`), as notary-lang E-3 |
@@ -283,8 +334,13 @@ Changes from notary-lang (built and verified in S3):
 - `langc rename OLD NEW` validates the new name in constant time without
   reading the database (`RENAME_NAME_MAX = 255` bytes; `rename_only_def`
   stays as a second guard; Q-S3-4 (a)).
-- Verified by 26 DB gate rows in `test/gate.sh` and 16 mutants (8
-  notary-lang replays and 8 new S3 mutants; 16/16 KILLED).
+- Verified in S3 by 26 DB gate rows in `test/gate.sh` and 16 mutants (8
+  notary-lang replays and 8 new S3 mutants; 16/16 KILLED). S4 adds
+  canonical literal tags `TREE_TAG_INT` (0x13), `TREE_TAG_TEXT` (0x14) and
+  `TREE_TAG_BYTES` (0x15) in `src/db/tree.c`, plain-name export for all S4
+  operations in `src/db/export.c`, and 6 S4 export/add roundtrip gate rows
+  (`s4-literals`, `s4-b2`, `s4-b3`, `s4-b4`, `s4-b10`, `s4-b5`; 32 DB rows
+  total, keeping the 26 S3 rows and `base.lang` pin unchanged).
 
 ## 5. The base signature
 
@@ -308,16 +364,16 @@ Confirmed groups (`docs/CORPUS.md` section 4):
 
 | Group | Status | Contents | Corpus counts |
 |---|---|---|---|
-| B1 values | IN | `Bool`, `Int` (arbitrary precision, Q-S1-5 (a)), `Nat`, `Bytes`, `Text` (valid UTF-8 by construction), `Unit`, records, sums | Py: int 5,665/5,830 files, str 5,826, bool 3,621, bytes 970, UTF-8 1,657; Sh: integer test ops 13,945 |
-| B2 collections | IN | `List`, `Map` (ordered by key), `Option`, `Result` (all cells) | Py: list 5,230 files, dict 3,277, set 836, None/Option 2,215, try/except 1,272 |
-| B3 text | IN | length, total slice, split, join, trim, replace, find, prefix and suffix tests, lines, ASCII case, one interpolation form, `Int` to and from text | Py: text ops in 5,262 files (76,928 calls), f-strings 2,057 (18,629), slice 4,218; Sh: text pipelines 70,372 |
-| B4 regex | IN | literal regex, linear-time match, find all, captures, replace | Py: `re` in 1,674 files (9,632 calls); Sh: `rg` 23,058 (4,907 files), `sed`/`sd` 1,997 |
-| B5 JSON | IN | parse (a sum), canonical print, typed field access (`Option`) | Py: `json` in 1,687 files (4,419 calls); Sh: `jq` 77 (25 files) |
+| B1 values | IN (S4) | `Bool`, `Int` (arbitrary precision, Q-S1-5 (a), Q-S4-2 (a)), `Nat` (u64 sizes/fuel), `Bytes`, `Text` (valid UTF-8 by construction), `Unit`, records, sums, `NonZero`, domain `Utf8Err` | Py: int 5,665/5,830 files, str 5,826, bool 3,621, bytes 970, UTF-8 1,657; Sh: integer test ops 13,945 |
+| B2 collections | IN (S4) | `List` (guest C-core, `[a, b, c]`, Q-S4-5 (a)), `Map` (ordered by `Text`/`Bytes`/`Int`/`Nat` key, Q-S4-4 (a)), `Option`, domain `Result` (all cells) | Py: list 5,230 files, dict 3,277, set 836, None/Option 2,215, try/except 1,272 |
+| B3 text | IN (S4) | length (code points and bytes), total slice, split, join, trim, replace, find, prefix and suffix tests, lines, ASCII case, `"a{e}b"` interpolation (Q-S4-3 (a)), `Int` to and from text | Py: text ops in 5,262 files (76,928 calls), f-strings 2,057 (18,629), slice 4,218; Sh: text pipelines 70,372 |
+| B4 text patterns | IN (S4) | `Pattern A`, `Found A`, `Piece A` (C-core, Q-S4-20 (a)), 42 combinators and 10 text functions by denotation, no regex syntax, linear-time matching, find, scan, replace, split (Q-S4-8 to Q-S4-19; `docs/PATTERNS.md`) | Py: `re` in 1,674 files (9,632 calls); Sh: `rg` 23,058 (4,907 files), `sed`/`sd` 1,997 |
+| B5 JSON | IN (S4) | C-core `Json` and domain `JsonErr` (9 arms), strict RFC 8259 parse (depth 512, duplicate keys refused), canonical print, typed field/index access (`Option`, Q-S4-7 (a)) | Py: `json` in 1,687 files (4,419 calls); Sh: `jq` 77 (25 files) |
 | B6 paths and files | IN | pure path join, parent, name and extension; read (with a cap), write, append, atomic replace, list, glob, stat, make directories, remove, copy, move, temporary directory | Py: `pathlib` 2,431, `os` 2,363, `shutil` 1,364, `tempfile` 645, 50,621 FS calls in 5,318 files; Sh: 19,683 FS cmds, 5,363 file tests |
 | B7 processes | IN | `run` with argument vector, directory, environment, stdin, time-out and caps; a pipe of two commands is one command | Py: `subprocess` in 2,497 files (4,350 calls); Sh: 197,336 external cmds, 48,469 pipes, 73,990 `$(...)` |
 | B8 environment | IN | arguments, `env`, current directory, exit code, stdout, stderr, stdin lines (a cocell), `SIGINT`/`SIGTERM` handler arm (Q-S1-7 (b)) | Py: `sys` 4,599 files, `os.environ` 696, `argparse` 557, `signal` 279; Sh: 101,003 redirects, 101,662 echo/printf/print, 7,394 exit |
 | B9 time | IN | UTC now, monotonic clock, bounded sleep, ISO 8601 text | Py: `time` 732 files, `datetime` 149 (2,722 calls); Sh: `date` 1,828, `sleep` 238 |
-| B10 hashing and encoding | IN | SHA-256 (script hashing, distinct from Poseidon2 DB def hashes per Q-S1-4 (c)), hex, base64 | Py: `hashlib` 1,840 files (`sha256` 2,353), `base64` 24; Sh: `shasum` 5,643 (1,571 files) |
+| B10 hashing and encoding | IN (S4) | C-core `Sha256Digest`, FIPS 180-4 SHA-256 (distinct from Poseidon2 DB def hashes per Q-S1-4 (c)), hex, RFC 4648 base64 | Py: `hashlib` 1,840 files (`sha256` 2,353), `base64` 24; Sh: `shasum` 5,643 (1,571 files) |
 | B11 network | CHANGED (IN) | Native HTTP/HTTPS client via a TLS library built by TinyCC (Q-S1-13 (b); library pin open in Q-S5-1). The HTTP server of the x402 endpoint is S10 | Py: `urllib` 15, `http` 3, `socket` 6 (38 calls in 22 files); Sh: `curl` 40 (19 files), `gh` 11 (5 files) |
 
 ## 6. Run targets and the runner
@@ -382,12 +438,22 @@ R2 is met only when agents use the language. The plan (S9):
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
-Status 2026-12-07: S0, S1, S2 and S3 are complete. S3 gate: `make check`
-exit 0 with 0 failures (all S2 counts equal: 34 examples, 17 parse
-refusals, 173 check refusals, 11 kit-only refusals, 110 evals, 34 IR
-lowerings, 10 IR refusals, 37 valid Wasm modules, 2114 differential cases
-with 0 mismatches; 3 S1 probes `PROBE OK`; `db rows: 26 checked`), and 16
-mutants (16 KILLED, 0 survived). The next slice is S4.
+Status 2026-12-07: S0, S1, S2, S3 and S4 are complete. S4 gate:
+`make check` exit 0 with 0 failures (check-clang 8 targets, 34 examples,
+32 parse refusals, 214 check refusals, 8 kit-only refusals, 1 time hint,
+110 evals, 14 B-group files / 264 vectors / 12 ABI checks, 34 IR lowerings,
+18 IR refusals, 4 no-trap modules with 9 bad rows, 37 valid Wasm modules,
+2114 differential cases with 0 mismatches, 3 S1 probes `PROBE OK`,
+`db rows: 32 checked`, 0 dash hits), and 41 S4 mutants (41 KILLED, 0
+survived, 0 equivalent, 0 `src/` defects). Mutants `p02` and `p04`, killed
+by `test/eval/b4-laws.lang t_derived_laws`, cover the greedy order and
+lower count bound of `REP_CS`. OPEN item from S4 U7 (waits on a USER
+decision; do not start without USER instruction): the separate `REP_CS`
+multi-entry check (1 start with many entry positions into the same
+`REP_CS`, from the U5b note in `errand-lang-work/S4-PROGRESS.md`) is NOT
+done because the U7 read-only verifier agent was stopped by model
+safeguards. Open S4 working answers Q-S4-21 (a), Q-S4-22 (a) and
+Q-S4-23 (a) stay in force until ruled. The next slice is S5.
 
 ## 10. Open questions for S1
 
@@ -444,6 +510,29 @@ verbatim labels in `errand-lang-work/USER-ASK.md` section 7):
   aliases and uses the `defs_type` index.
 - Q-S3-4 (R6, R8). RULED (a): 6-field JSON faults (including `add` parse
   and check failures) and constant-time `rename` name check.
+
+All 21 S4 design questions Q-S4-0 to Q-S4-20 are RULED (2026-12-07, USER;
+details in section 1 and verbatim labels in `errand-lang-work/USER-ASK.md`
+section 8 and U5 rulings). Q-S4-6 (b) was superseded by Q-S4-8 (text
+patterns by denotation, `docs/PATTERNS.md`). O14 is RULED for S4 groups B1
+to B5 and B10 (Q-S4-1 (a), Q-S4-20 (a)).
+
+Open items from S4 (awaiting USER ruling; working answers (a) pinned by
+guest vectors):
+
+- Q-S4-21 (B4): empty iterations in bounded `between` extras vs unbounded
+  loops; working answer (a) keeps unbounded loops dropping 0-width
+  iterations while mandatory lower copies and bounded `between` extras may
+  match empty.
+- Q-S4-22 (B4): `ignoreCase` homomorphism under `anyCharExcept` and
+  negative lookarounds; working answer (a) distributes ASCII case closure
+  inside before complement or negation.
+- Q-S4-23 (B5): `src/front/json.c` returns `jsonBadSurrogate` at the high
+  surrogate offset when input ends inside the second `\u` escape; working
+  answer (a) keeps this behavior and pins it in
+  `test/eval/b5-json.lang t_u8_surrogate_trunc_second_u`.
+- `REP_CS` multi-entry check (S4 U5b/U7 note): OPEN, NOT done (U7 verifier
+  agent stopped by model safeguards); waits on a USER decision.
 
 Open questions for later slices:
 

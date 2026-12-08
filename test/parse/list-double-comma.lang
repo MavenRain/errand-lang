@@ -1,0 +1,2 @@
+-- S4 U3: empty slot between commas in list literal is refused.
+def bad : List Int := [1,,2]

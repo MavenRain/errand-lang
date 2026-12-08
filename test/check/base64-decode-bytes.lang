@@ -1,0 +1,2 @@
+-- base64Decode requires Text, not Bytes.
+def bad : Option Bytes := base64Decode b"AA=="

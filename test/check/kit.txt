@@ -99,3 +99,4 @@ fits-fin-mul.lang
 fits-null-hint.lang
 transp-fin-nonconst.lang
 wtype-state-fun.lang
+bool-as-flag.lang

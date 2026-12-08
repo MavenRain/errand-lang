@@ -115,6 +115,78 @@ eval_refused 2 EVAL_ARGS addPrice 18446744073709551616 1
 eval_refused 2 EVAL_ARGS pick 2 x 9
 eval_refused 1 EVAL_ENTRY nope
 
+# S4 guest eval vector files (test/eval/b*.lang): each `def t_* : Bool` runs in
+# guest mode and must print 1.
+b_files=0
+b_vecs=0
+for bfile in test/eval/b*.lang; do
+  [ -f "$bfile" ] || continue
+  b_files=$((b_files + 1))
+  status=0
+  out=$(build/langc check "$bfile" 2>&1) || status=$?
+  if [ "$status:$out" != "0:ok" ]; then
+    echo "FAIL $bfile: check exit $status: $out"
+    fail=$((fail + 1))
+    continue
+  fi
+  for vname in $(rg -o '^def (t_[A-Za-z0-9_]+)\b' -r '$1' "$bfile"); do
+    status=0
+    got=$(build/langc eval "$bfile" "$vname" 2>"$tmp/err") || status=$?
+    first=$(head -n 1 "$tmp/err")
+    b_vecs=$((b_vecs + 1))
+    case "$status|$got|$first" in
+      "0|1|"*) ;;
+      *) echo "FAIL $bfile $vname: want 1, got exit $status: $got $first"; fail=$((fail + 1)) ;;
+    esac
+  done
+done
+# S4 U2 entry ABI checks for Int, Bool and Text (with args, Option and EVAL_ARGS).
+b_abi=0
+abi_eq() {
+  ab_file=$1; ab_name=$2; ab_want=$3; shift 3
+  status=0
+  got=$(build/langc eval "$ab_file" "$ab_name" "$@" 2>"$tmp/err") || status=$?
+  b_abi=$((b_abi + 1))
+  if [ "$status:$got" != "0:$ab_want" ]; then
+    echo "FAIL abi $ab_file $ab_name $*: want $ab_want, got exit $status: $got $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  fi
+}
+abi_eq test/eval/b1-int.lang entryAdd 18446744073709551616 18446744073709551615 1
+abi_eq test/eval/b1-int.lang entryAdd -42 -17 -25
+abi_eq test/eval/b1-int.lang entryPos none -5
+abi_eq test/eval/b1-int.lang entryPos 9 9
+abi_eq test/eval/b1-bool.lang entryFlip 0 true
+abi_eq test/eval/b1-bool.lang entryFlip 1 false
+abi_eq test/eval/b1-bool.lang entryFlip 0 1
+abi_eq test/eval/b1-bool.lang entryGreet yes true
+abi_eq test/eval/b1-bool.lang entryGreet no 0
+abi_eq test/eval/b1-bool.lang entryEcho "hello world" "hello world"
+status=0
+build/langc eval test/eval/b1-int.lang entryAdd notanint 1 2>"$tmp/err" >/dev/null || status=$?
+b_abi=$((b_abi + 1))
+case "$status:$(head -n 1 "$tmp/err")" in
+  "2:langc: EVAL_ARGS: entryAdd: "*) ;;
+  *) echo "FAIL abi bad Int arg: exit $status $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+esac
+status=0
+build/langc eval test/eval/b1-bool.lang entryFlip 2 2>"$tmp/err" >/dev/null || status=$?
+b_abi=$((b_abi + 1))
+case "$status:$(head -n 1 "$tmp/err")" in
+  "2:langc: EVAL_ARGS: entryFlip: "*) ;;
+  *) echo "FAIL abi bad Bool arg: exit $status $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+esac
+# Flipped vectors: string.lang, guest Nat, and guest Map files now check ok in guest mode.
+for flipf in test/parse/string.lang test/check/kit-type-nat.lang test/check/kit-literal-nat.lang test/check/kit-literal-nat-infer.lang test/check/kit-type-map.lang test/check/kit-map-op.lang; do
+  status=0
+  out=$(build/langc check "$flipf" 2>&1) || status=$?
+  if [ "$status:$out" != "0:ok" ]; then
+    echo "FAIL flipped $flipf: want ok, got exit $status: $out"
+    fail=$((fail + 1))
+  fi
+done
+echo "b-group evals: $b_files files, $b_vecs vectors, $b_abi abi checked"
+
 # The target (S3). The Wasm writer is in the build: `langc build
 # examples/functions.lang` must exit 0 and write a module that wasm-validate
 # accepts.
@@ -175,6 +247,14 @@ ir_refused wtype-closure.lang "REFUSE_RUNTIME_CLOSURE: bad: a fold over the func
 ir_refused wtype-fold.lang "REFUSE_RUNTIME_CLOSURE: bad: a fold over the function-field family WTree"
 ir_refused wtype-ctor.lang "REFUSE_RUNTIME_CLOSURE: bad: a function value must exist at run time"
 ir_refused wtype-proj.lang "REFUSE_RUNTIME_CLOSURE: bad: a function value must exist at run time"
+ir_refused b1-int.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
+ir_refused b1-entry.lang "REFUSE_LOWER: bad: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused b2-map.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
+ir_refused b3-text.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
+ir_refused b4-pattern.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
+ir_refused b5-json.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
+ir_refused b10-crypto.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
+ir_refused b10-base64.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
 status=0
 first=$(build/langc --kit build test/ir/wtype-closure.lang -o "$tmp/wtype-closure.wasm" 2>&1) || status=$?
 case "$status:$first" in
@@ -951,6 +1031,72 @@ else
   echo "FAIL o1 rename: no sqlite3 CLI or add failed"
   fail=$((fail + 1))
 fi
+# Row (25): S4 U2 literal DB tags (0x13 Int, 0x14 Text, 0x15 Bytes),
+# canonical normal form (-0 == 0, Nat 0 != Int 0, Text "" != Bytes b""),
+# and export -> add roundtrip preserving all hashes and names.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s25dir"
+s25tree() {
+  sqlite3 "$tmp/s25a.db" "SELECT hex(d.tree) FROM defs d JOIN names n ON d.hash = n.hash WHERE n.name = '$1'" 2>&1
+}
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s25a.db" add test/db/s4-literals.lang > "$tmp/s25.out" 2>&1 &&
+  s25nz=$(s25tree natZero) && s25iz=$(s25tree intZero) && s25inz=$(s25tree intNegZero) &&
+  s25te=$(s25tree textEmpty) && s25be=$(s25tree bytesEmpty) &&
+  [ "$s25nz" = "040000000000000000" ] &&
+  [ "$s25iz" = "130000" ] &&
+  [ "$s25inz" = "130000" ] &&
+  [ "$s25te" = "1400" ] &&
+  [ "$s25be" = "1500" ] &&
+  build/langc --db "$tmp/s25a.db" export "$tmp/s25dir" >> "$tmp/s25.out" 2>&1 &&
+  build/langc --db "$tmp/s25b.db" add "$tmp/s25dir/program.lang" >> "$tmp/s25.out" 2>&1 &&
+  [ "$(e5list "$tmp/s25a.db")" = "$(e5list "$tmp/s25b.db")" ]; } ||
+  { echo "FAIL s4 literals db roundtrip: $(head -4 "$tmp/s25.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (26): S4 U3 B2 collections DB roundtrip (List, ordered Map, Option, Result).
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s26dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s26a.db" add test/db/s4-b2.lang > "$tmp/s26.out" 2>&1 &&
+  build/langc --db "$tmp/s26a.db" export "$tmp/s26dir" >> "$tmp/s26.out" 2>&1 &&
+  build/langc --db "$tmp/s26b.db" add "$tmp/s26dir/program.lang" >> "$tmp/s26.out" 2>&1 &&
+  [ "$(e5list "$tmp/s26a.db")" = "$(e5list "$tmp/s26b.db")" ]; } ||
+  { echo "FAIL s4 b2 db roundtrip: $(head -4 "$tmp/s26.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (27): S4 U4 B1 Bytes ops and B3 Text ops DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s27dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s27a.db" add test/db/s4-b3.lang > "$tmp/s27.out" 2>&1 &&
+  build/langc --db "$tmp/s27a.db" export "$tmp/s27dir" >> "$tmp/s27.out" 2>&1 &&
+  build/langc --db "$tmp/s27b.db" add "$tmp/s27dir/program.lang" >> "$tmp/s27.out" 2>&1 &&
+  [ "$(e5list "$tmp/s27a.db")" = "$(e5list "$tmp/s27b.db")" ]; } ||
+  { echo "FAIL s4 b3 db roundtrip: $(head -4 "$tmp/s27.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (28): S4 U5b B4 Pattern ops, Found and Piece DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s28dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s28a.db" add test/db/s4-b4.lang > "$tmp/s28.out" 2>&1 &&
+  build/langc --db "$tmp/s28a.db" export "$tmp/s28dir" >> "$tmp/s28.out" 2>&1 &&
+  build/langc --db "$tmp/s28b.db" add "$tmp/s28dir/program.lang" >> "$tmp/s28.out" 2>&1 &&
+  [ "$(e5list "$tmp/s28a.db")" = "$(e5list "$tmp/s28b.db")" ]; } ||
+  { echo "FAIL s4 b4 db roundtrip: $(head -4 "$tmp/s28.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (29): S4 U6 B10 Sha256Digest, hex and base64 DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s29dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s29a.db" add test/db/s4-b10.lang > "$tmp/s29.out" 2>&1 &&
+  build/langc --db "$tmp/s29a.db" export "$tmp/s29dir" >> "$tmp/s29.out" 2>&1 &&
+  build/langc --db "$tmp/s29b.db" add "$tmp/s29dir/program.lang" >> "$tmp/s29.out" 2>&1 &&
+  [ "$(e5list "$tmp/s29a.db")" = "$(e5list "$tmp/s29b.db")" ]; } ||
+  { echo "FAIL s4 b10 db roundtrip: $(head -4 "$tmp/s29.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (30): S4 U6 B5 Json, JsonErr and jsonParse DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s30dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s30a.db" add test/db/s4-b5.lang > "$tmp/s30.out" 2>&1 &&
+  build/langc --db "$tmp/s30a.db" export "$tmp/s30dir" >> "$tmp/s30.out" 2>&1 &&
+  build/langc --db "$tmp/s30b.db" add "$tmp/s30dir/program.lang" >> "$tmp/s30.out" 2>&1 &&
+  [ "$(e5list "$tmp/s30a.db")" = "$(e5list "$tmp/s30b.db")" ]; } ||
+  { echo "FAIL s4 b5 db roundtrip: $(head -4 "$tmp/s30.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
 echo "db rows: $dbrows checked"
 
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.

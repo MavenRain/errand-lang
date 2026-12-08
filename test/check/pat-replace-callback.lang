@@ -1,0 +1,2 @@
+-- S4 U5c: patReplaceAll callback domain must match the pattern's value type.
+def bad : Text := patReplaceAll (matched digit) (fun (_ : Unit) => "x") "12"

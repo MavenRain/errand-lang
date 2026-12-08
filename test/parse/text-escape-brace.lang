@@ -1,0 +1,2 @@
+-- S4 U7: the escape \} is not a Text escape (only \{ is).
+def s : Text := "\}"

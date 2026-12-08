@@ -1,0 +1,2 @@
+-- S4 U7: a \u{...} escape takes at most 6 hex digits.
+def s : Text := "\u{0000041}"

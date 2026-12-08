@@ -1,0 +1,113 @@
+-- S4 U3 B2 guest List evaluation vectors (guest mode, Q-S4-5 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneInt : Option Int -> Bool :=
+  fun (o : Option Int) => option true (fun (_ : Int) => false) o
+
+def isSomeInt : Int -> Option Int -> Bool :=
+  fun (want : Int) (o : Option Int) => option false (fun (n : Int) => intEq n want) o
+
+-- Exact pairwise equality over List Int via step index from the right.
+def listIntEqExact : List Int -> List Int -> Bool :=
+  fun (xs : List Int) (ys : List Int) =>
+    boolAnd (natEqB (listLen xs) (listLen ys))
+      (first (fold (fun (x : Int) (st : Prod Bool Int) =>
+        pair (boolAnd (first st)
+               (option false (fun (y : Int) => intEq x y)
+                 (listGet ys (option 0 (fun (k : Nat) => k) (intToNat (second st))))))
+             (intSub (second st) 1))
+        (pair true (intSub (natToInt (listLen xs)) 1)) xs))
+
+-- Definitional equality between list literals and cons/nil.
+def p_empty_nil : Path (List Int) [] nil := refl
+def p_lit_cons : Path (List Int) [1, 2, 3] (cons 1 (cons 2 (cons 3 nil))) := refl
+def p_text_lit : Path (List Text) ["a", "b"] (cons "a" (cons "b" nil)) := refl
+def p_bytes_lit : Path (List Bytes) [b"\x00", b"\xff"] (cons b"\x00" (cons b"\xff" nil)) := refl
+def p_nested_lit : Path (List (List Int)) [[1, 2], [], [3]]
+  (cons (cons 1 (cons 2 nil)) (cons nil (cons (cons 3 nil) nil))) := refl
+
+-- List literal inside a lambda body takes parentheses; shadowing cons/nil cannot break literals.
+def wrapOne : Int -> List Int := fun (x : Int) => ([x])
+def wrapEmpty : Int -> List Int := fun (_ : Int) => ([])
+def shadowLit : Int -> Int -> List Int := fun (cons : Int) (nil : Int) => ([cons, nil])
+
+def t_lit_and_shadow : Bool :=
+  boolAnd (listIntEqExact [1, -2, 3] (cons 1 (cons -2 (cons 3 nil))))
+  (boolAnd (listIntEqExact (wrapOne 9) [9])
+  (boolAnd (natEqB (listLen (wrapEmpty 0)) 0)
+           (listIntEqExact (shadowLit 7 9) [7, 9])))
+
+def emptyInt : List Int := []
+def emptyNat : List Nat := []
+def nats3 : List Nat := [0, 4294967296, 18446744073709551615]
+def bools3 : List Bool := [true, false, true]
+def texts2 : List Text := ["hello", "world"]
+
+def t_list_len : Bool :=
+  boolAnd (natEqB (listLen emptyInt) 0)
+  (boolAnd (natEqB (listLen [42]) 1)
+  (boolAnd (natEqB (listLen [1, 2, 3, 4]) 4)
+  (boolAnd (natEqB (listLen nats3) 3)
+  (boolAnd (natEqB (listLen bools3) 3)
+           (natEqB (listLen texts2) 2)))))
+
+def t_list_append : Bool :=
+  boolAnd (listIntEqExact (listAppend emptyInt emptyInt) [])
+  (boolAnd (listIntEqExact (listAppend [] [1, 2]) [1, 2])
+  (boolAnd (listIntEqExact (listAppend [1, 2] []) [1, 2])
+  (boolAnd (listIntEqExact (listAppend [1, 2] [3, 4, 5]) [1, 2, 3, 4, 5])
+           (natEqB (listLen (listAppend nats3 [7])) 4))))
+
+-- E-4 total index: in range returns some, out of range or empty returns none.
+def t_list_get : Bool :=
+  boolAnd (isNoneInt (listGet emptyInt 0))
+  (boolAnd (isNoneInt (listGet emptyInt 18446744073709551615))
+  (boolAnd (isSomeInt 10 (listGet [10, 20, 30] 0))
+  (boolAnd (isSomeInt 20 (listGet [10, 20, 30] 1))
+  (boolAnd (isSomeInt 30 (listGet [10, 20, 30] 2))
+  (boolAnd (isNoneInt (listGet [10, 20, 30] 3))
+  (boolAnd (isNoneInt (listGet [10, 20, 30] 18446744073709551615))
+           (option false (fun (n : Nat) => natEqB n 18446744073709551615) (listGet nats3 2))))))))
+
+-- Guest filter with Bool predicate on both List and Option.
+def t_filter_bool : Bool :=
+  boolAnd (listIntEqExact (filter (fun (x : Int) => intLt 0 x) [-3, 0, 5, -1, 8, 2]) [5, 8, 2])
+  (boolAnd (listIntEqExact (filter (fun (x : Int) => intLt 100 x) [1, 2, 3]) [])
+  (boolAnd (listIntEqExact (filter (fun (x : Int) => intLe 0 x) [0, 1, 2]) [0, 1, 2])
+  (boolAnd (listIntEqExact (filter (fun (x : Int) => intLt 0 x) emptyInt) [])
+  (boolAnd (isSomeInt 7 (filter (fun (x : Int) => intLt 0 x) (some 7)))
+  (boolAnd (isNoneInt (filter (fun (x : Int) => intLt 0 x) (some -2)))
+           (isNoneInt (filter (fun (x : Int) => intLt 0 x) none)))))))
+
+-- pure, map, bind on List.
+def pureList : List Int := pure 42
+
+def t_pure_map_bind : Bool :=
+  boolAnd (listIntEqExact pureList [42])
+  (boolAnd (listIntEqExact (map (fun (x : Int) => intMul x 2) [1, -2, 3]) [2, -4, 6])
+  (boolAnd (listIntEqExact (map (fun (x : Int) => intAdd x 1) emptyInt) [])
+  (boolAnd (option false (fun (b : Bool) => b) (listGet (map (fun (x : Int) => intLt 0 x) [5, -1]) 0))
+  (boolAnd (listIntEqExact (bind [1, 2, 3] (fun (x : Int) => ([x, intNeg x]))) [1, -1, 2, -2, 3, -3])
+  (boolAnd (listIntEqExact (bind [1, 2] (fun (_ : Int) => emptyInt)) [])
+           (listIntEqExact (bind emptyInt (fun (x : Int) => ([x]))) []))))))
+
+-- Right fold order: fold sub 0 [10, 3, 1] = 10 - (3 - (1 - 0)) = 8.
+def t_fold : Bool :=
+  boolAnd (intEq (fold (fun (x : Int) (acc : Int) => intAdd x acc) 0 [1, 2, 3, 4]) 10)
+  (boolAnd (intEq (fold (fun (x : Int) (acc : Int) => intSub x acc) 0 [10, 3, 1]) 8)
+  (boolAnd (intEq (fold (fun (x : Int) (acc : Int) => intAdd x acc) 99 emptyInt) 99)
+           (listIntEqExact (fold (fun (x : Int) (acc : List Int) => cons x acc) [] [4, 5, 6]) [4, 5, 6])))
+
+-- unfold with fuel limit and early stop.
+def countdown : Nat -> Int -> List Int :=
+  fun (limit : Nat) (start : Int) =>
+    unfold (fun (n : Int) => boolIf (intLe n 0) none (some (pair n (intSub n 1)))) limit start
+
+def t_unfold : Bool :=
+  boolAnd (listIntEqExact (countdown 10 4) [4, 3, 2, 1])
+  (boolAnd (listIntEqExact (countdown 2 4) [4, 3])
+  (boolAnd (listIntEqExact (countdown 0 4) [])
+           (listIntEqExact (countdown 5 0) [])))

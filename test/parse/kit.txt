@@ -6,7 +6,6 @@ irrelevant-at.lang
 irrelevant-attr.lang
 irrelevant-brace.lang
 irrelevant-dot.lang
-nat-range.lang
 no-body.lang
 no-keyword.lang
 state-no-ctor.lang

@@ -27,12 +27,12 @@ def Mark : Type 0 := Sum Unit Unit
 def fresh : Mark := inl unit
 def spent : Mark := inr unit
 def Ledger : Type 0 := Sigma (used : KeyImage -> Mark) (Choice -> Size)
-def empty : Ledger := pack (fun (k : KeyImage) => fresh) (fun (c : Choice) => sz0)
+def emptyLedger : Ledger := pack (fun (k : KeyImage) => fresh) (fun (c : Choice) => sz0)
 
 -- A cast gives a new ledger, or the revert: inl unit.
-def Result : Type 0 := Sum Unit Ledger
-def revert : Result := inl unit
-def accepted : Result -> Choice := fun (r : Result) => either (fun (u : Unit) => inr unit) (fun (l : Ledger) => inl unit) r
+def CastResult : Type 0 := Sum Unit Ledger
+def revert : CastResult := inl unit
+def accepted : CastResult -> Choice := fun (r : CastResult) => either (fun (u : Unit) => inr unit) (fun (l : Ledger) => inl unit) r
 
 -- markAt k u marks k as spent in u. bumpAt c n adds one to the count of c in n.
 def markAt : KeyImage -> (KeyImage -> Mark) -> KeyImage -> Mark :=
@@ -42,25 +42,25 @@ def bumpAt : Choice -> (Choice -> Size) -> Choice -> Size :=
 
 -- castWith k c u n m: the cast of the key image k for the choice c at the ledger (u, n) when the mark of k is m.
 -- A fresh mark records k and counts c. A spent mark reverts.
-def castWith : KeyImage -> Choice -> (KeyImage -> Mark) -> (Choice -> Size) -> Mark -> Result :=
+def castWith : KeyImage -> Choice -> (KeyImage -> Mark) -> (Choice -> Size) -> Mark -> CastResult :=
   fun (k : KeyImage) (c : Choice) (u : KeyImage -> Mark) (n : Choice -> Size) (m : Mark) =>
     either (fun (v : Unit) => inr (pack (markAt k u) (bumpAt c n))) (fun (v : Unit) => revert) m
-def cast : KeyImage -> Choice -> Ledger -> Result :=
+def cast : KeyImage -> Choice -> Ledger -> CastResult :=
   fun (k : KeyImage) (c : Choice) (s : Ledger) => castWith k c (witness s) (payload s) (witness s k)
 
 -- andThen r f applies the next cast f after r, and a revert stays a revert. castOr keeps the ledger on a revert,
 -- as the contract keeps its state.
-def andThen : Result -> (Ledger -> Result) -> Result :=
-  fun (r : Result) (f : Ledger -> Result) => either (fun (u : Unit) => revert) f r
+def andThen : CastResult -> (Ledger -> CastResult) -> CastResult :=
+  fun (r : CastResult) (f : Ledger -> CastResult) => either (fun (u : Unit) => revert) f r
 def castOr : KeyImage -> Choice -> Ledger -> Ledger :=
   fun (k : KeyImage) (c : Choice) (s : Ledger) => either (fun (u : Unit) => s) (fun (l : Ledger) => l) (cast k c s)
 
 -- The eval rows (test/eval/expect.txt): the first cast, a second cast of keyA, a cast of keyB, and the counts after
 -- keyA yes, keyA no (it reverts) and keyB yes.
-def firstCast : Choice := accepted (cast keyA yes empty)
-def reuseCast : Choice := accepted (andThen (cast keyA yes empty) (cast keyA no))
-def otherCast : Choice := accepted (andThen (cast keyA yes empty) (cast keyB yes))
-def final : Ledger := castOr keyB yes (castOr keyA no (castOr keyA yes empty))
+def firstCast : Choice := accepted (cast keyA yes emptyLedger)
+def reuseCast : Choice := accepted (andThen (cast keyA yes emptyLedger) (cast keyA no))
+def otherCast : Choice := accepted (andThen (cast keyA yes emptyLedger) (cast keyB yes))
+def final : Ledger := castOr keyB yes (castOr keyA no (castOr keyA yes emptyLedger))
 def countYes : Size := payload final yes
 def countNo : Size := payload final no
 
@@ -68,18 +68,18 @@ def countNo : Size := payload final no
 -- a cast of keyB is accepted. oneUse: a cast of k and then a second cast of k reverts, at each ledger. The proof
 -- splits k (markAt k u k needs a closed k) and then the mark of k: a fresh mark records k, so the second cast
 -- reverts; a spent mark reverts the first cast.
-def firstUse : (k : KeyImage) -> (c : Choice) -> Path Choice (accepted (cast k c empty)) yes :=
+def firstUse : (k : KeyImage) -> (c : Choice) -> Path Choice (accepted (cast k c emptyLedger)) yes :=
   fun (k : KeyImage) (c : Choice) => refl
-def otherUse : (c : Choice) -> (d : Choice) -> Path Choice (accepted (andThen (cast keyA c empty) (cast keyB d))) yes :=
+def otherUse : (c : Choice) -> (d : Choice) -> Path Choice (accepted (andThen (cast keyA c emptyLedger) (cast keyB d))) yes :=
   fun (c : Choice) (d : Choice) => refl
-def oneUseL : (v : Unit) -> (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path Result (andThen (cast (inl v) c s) (cast (inl v) d)) revert :=
+def oneUseL : (v : Unit) -> (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path CastResult (andThen (cast (inl v) c s) (cast (inl v) d)) revert :=
   fun (v : Unit) (c : Choice) (d : Choice) (s : Ledger) =>
-    elim (fun (m : Mark) => Path Result (andThen (castWith (inl v) c (witness s) (payload s) m) (cast (inl v) d)) revert)
+    elim (fun (m : Mark) => Path CastResult (andThen (castWith (inl v) c (witness s) (payload s) m) (cast (inl v) d)) revert)
       (fun (w : Unit) => refl) (fun (w : Unit) => refl) (witness s (inl v))
-def oneUseR : (v : Unit) -> (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path Result (andThen (cast (inr v) c s) (cast (inr v) d)) revert :=
+def oneUseR : (v : Unit) -> (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path CastResult (andThen (cast (inr v) c s) (cast (inr v) d)) revert :=
   fun (v : Unit) (c : Choice) (d : Choice) (s : Ledger) =>
-    elim (fun (m : Mark) => Path Result (andThen (castWith (inr v) c (witness s) (payload s) m) (cast (inr v) d)) revert)
+    elim (fun (m : Mark) => Path CastResult (andThen (castWith (inr v) c (witness s) (payload s) m) (cast (inr v) d)) revert)
       (fun (w : Unit) => refl) (fun (w : Unit) => refl) (witness s (inr v))
-def oneUse : (k : KeyImage) -> (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path Result (andThen (cast k c s) (cast k d)) revert :=
-  fun (k : KeyImage) => elim (fun (j : KeyImage) => (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path Result (andThen (cast j c s) (cast j d)) revert)
+def oneUse : (k : KeyImage) -> (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path CastResult (andThen (cast k c s) (cast k d)) revert :=
+  fun (k : KeyImage) => elim (fun (j : KeyImage) => (c : Choice) -> (d : Choice) -> (s : Ledger) -> Path CastResult (andThen (cast j c s) (cast j d)) revert)
     oneUseL oneUseR k

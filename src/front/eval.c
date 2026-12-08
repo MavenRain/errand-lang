@@ -1,6 +1,9 @@
 /* The evaluator, the conversion test, quote and the printer (see
    front/core.h). SHARED by the tcc kits. */
 #include "front/core.h"
+#include "front/crypto.h"
+#include "front/json.h"
+#include "front/pattern.h"
 
 #include <string.h>
 
@@ -31,7 +34,80 @@ static const char *const OP_NAMES[] = {
   [OP_GLUE] = "Glue", [OP_GLUE_ELEM] = "glue", [OP_UNGLUE] = "unglue",
   [OP_NONZERO] = "NonZero", [OP_NONZERO_OF] = "nonZero", [OP_NONZERO_VALUE] = "nonZeroValue",
   [OP_ADD_FITS] = "AddFits", [OP_MUL_FITS] = "MulFits", [OP_FITS] = "fits",
-  [OP_ADD_FITS_OF] = "addFits", [OP_MUL_FITS_OF] = "mulFits", [OP_NAT_MUL] = "natMul"
+  [OP_ADD_FITS_OF] = "addFits", [OP_MUL_FITS_OF] = "mulFits", [OP_NAT_MUL] = "natMul",
+  [OP_BOOL] = "Bool", [OP_BOOL_TRUE] = "true", [OP_BOOL_FALSE] = "false",
+  [OP_BOOL_AND] = "boolAnd", [OP_BOOL_OR] = "boolOr", [OP_BOOL_NOT] = "boolNot",
+  [OP_BOOL_EQ] = "boolEq", [OP_BOOL_IF] = "boolIf",
+  [OP_INT] = "Int", [OP_TEXT] = "Text", [OP_BYTES] = "Bytes",
+  [OP_INT_ADD] = "intAdd", [OP_INT_SUB] = "intSub", [OP_INT_MUL] = "intMul",
+  [OP_INT_NEG] = "intNeg", [OP_INT_EQ] = "intEq", [OP_INT_LT] = "intLt",
+  [OP_INT_LE] = "intLe", [OP_INT_DIVMOD] = "intDivMod",
+  [OP_NAT_TO_INT] = "natToInt", [OP_INT_TO_NAT] = "intToNat",
+  [OP_LIST_LEN] = "listLen", [OP_LIST_APPEND] = "listAppend", [OP_LIST_GET] = "listGet",
+  [OP_GMAP] = "Map", [OP_GMAP_OF] = "mapEmpty", [OP_MAP_INSERT] = "mapInsert",
+  [OP_MAP_DELETE] = "mapDelete", [OP_MAP_LOOKUP] = "mapLookup", [OP_MAP_FOLD] = "mapFold",
+  [OP_MAP_SIZE] = "mapSize",
+  [OP_BYTES_LEN] = "bytesLen", [OP_BYTES_SLICE] = "bytesSlice", [OP_BYTES_CONCAT] = "bytesConcat",
+  [OP_BYTES_EQ] = "bytesEq", [OP_BYTES_LT] = "bytesLt",
+  [OP_TEXT_TO_BYTES] = "textToBytes", [OP_BYTES_TO_TEXT] = "bytesToText",
+  [OP_BYTES_UTF8_ERROR] = "bytesUtf8Error",
+  [OP_TEXT_LEN] = "textLen", [OP_TEXT_BYTE_LEN] = "textByteLen", [OP_TEXT_CONCAT] = "textConcat",
+  [OP_TEXT_EQ] = "textEq", [OP_TEXT_LT] = "textLt", [OP_TEXT_SLICE] = "textSlice",
+  [OP_TEXT_SPLIT] = "textSplit", [OP_TEXT_JOIN] = "textJoin", [OP_TEXT_TRIM] = "textTrim",
+  [OP_TEXT_REPLACE] = "textReplace", [OP_TEXT_FIND] = "textFind",
+  [OP_TEXT_STARTS_WITH] = "textStartsWith", [OP_TEXT_ENDS_WITH] = "textEndsWith",
+  [OP_TEXT_LINES] = "textLines", [OP_TEXT_UPPER] = "textUpper", [OP_TEXT_LOWER] = "textLower",
+  [OP_INT_TO_TEXT] = "intToText", [OP_TEXT_TO_INT] = "textToInt",
+  [OP_PATTERN] = "Pattern",
+  [OP_PAT_NOTHING] = "nothing", [OP_PAT_EMPTY] = "empty", [OP_PAT_LITERAL] = "literal",
+  [OP_PAT_ANY_CHAR] = "anyChar", [OP_PAT_NOT_NEWLINE] = "notNewline",
+  [OP_PAT_DIGIT] = "digit", [OP_PAT_LETTER] = "letter",
+  [OP_PAT_WHITESPACE] = "whitespace", [OP_PAT_WORD_CHAR] = "wordChar",
+  [OP_PAT_ONE_OF] = "oneOf", [OP_PAT_IN_RANGE] = "inRange",
+  [OP_PAT_ANY_CHAR_EXCEPT] = "anyCharExcept",
+  [OP_PAT_THEN] = "then", [OP_PAT_OR] = "or",
+  [OP_PAT_ZERO_OR_MORE] = "zeroOrMore", [OP_PAT_ONE_OR_MORE] = "oneOrMore",
+  [OP_PAT_OPTIONAL] = "optional", [OP_PAT_EXACTLY] = "exactly",
+  [OP_PAT_AT_LEAST] = "atLeast", [OP_PAT_BETWEEN] = "between",
+  [OP_PAT_ZERO_OR_MORE_FEWEST] = "zeroOrMoreFewest",
+  [OP_PAT_ONE_OR_MORE_FEWEST] = "oneOrMoreFewest",
+  [OP_PAT_OPTIONAL_FEWEST] = "optionalFewest",
+  [OP_PAT_AT_LEAST_FEWEST] = "atLeastFewest",
+  [OP_PAT_BETWEEN_FEWEST] = "betweenFewest",
+  [OP_PAT_TEXT_START] = "textStart", [OP_PAT_TEXT_END] = "textEnd",
+  [OP_PAT_LINE_START] = "lineStart", [OP_PAT_LINE_END] = "lineEnd",
+  [OP_PAT_WORD_BOUNDARY] = "wordBoundary", [OP_PAT_NOT_WORD_BOUNDARY] = "notWordBoundary",
+  [OP_PAT_AHEAD] = "ahead", [OP_PAT_NOT_AHEAD] = "notAhead",
+  [OP_PAT_BEHIND] = "behind", [OP_PAT_NOT_BEHIND] = "notBehind",
+  [OP_PAT_IGNORE_CASE] = "ignoreCase",
+  [OP_PAT_THEN_SKIP] = "thenSkip", [OP_PAT_SKIP_THEN] = "skipThen",
+  [OP_PAT_PURE] = "patPure", [OP_PAT_MAP] = "patMap",
+  [OP_PAT_MATCHED] = "matched", [OP_PAT_SPAN] = "span",
+  [OP_PAT_MATCH_WHOLE] = "patMatchWhole", [OP_PAT_MATCH_PREFIX] = "patMatchPrefix",
+  [OP_PAT_FIND] = "patFind", [OP_PAT_CONTAINS] = "patContains",
+  [OP_PAT_SCAN] = "patScan", [OP_PAT_FIND_ALL] = "patFindAll",
+  [OP_PAT_REPLACE_ALL] = "patReplaceAll", [OP_PAT_REPLACE_FIRST] = "patReplaceFirst",
+  [OP_PAT_SPLIT] = "patSplit", [OP_PAT_COUNT] = "patCount",
+  [OP_FOUND] = "Found", [OP_FOUND_OF] = "found",
+  [OP_FOUND_START] = "foundStart", [OP_FOUND_END] = "foundEnd", [OP_FOUND_VALUE] = "foundValue",
+  [OP_PIECE] = "Piece", [OP_PIECE_GAP] = "pieceGap", [OP_PIECE_HIT] = "pieceHit",
+  [OP_FOLD_PIECE] = "fold",
+  [OP_SHA256_DIGEST] = "Sha256Digest", [OP_SHA256_OF] = "sha256Of",
+  [OP_SHA256] = "sha256", [OP_SHA256_TO_BYTES] = "sha256ToBytes",
+  [OP_HEX_ENCODE] = "hexEncode", [OP_HEX_DECODE] = "hexDecode",
+  [OP_BASE64_ENCODE] = "base64Encode", [OP_BASE64_DECODE] = "base64Decode",
+  [OP_JSON] = "Json", [OP_JSON_DEC_OF] = "jsonDecimalOf",
+  [OP_JSON_NULL] = "jsonNull", [OP_JSON_BOOL] = "jsonBool",
+  [OP_JSON_INT] = "jsonInt", [OP_JSON_DECIMAL] = "jsonDecimal",
+  [OP_JSON_TEXT] = "jsonText", [OP_JSON_ARRAY] = "jsonArray",
+  [OP_JSON_OBJECT] = "jsonObject",
+  [OP_JSON_IS_NULL] = "jsonIsNull", [OP_JSON_AS_BOOL] = "jsonAsBool",
+  [OP_JSON_AS_INT] = "jsonAsInt", [OP_JSON_AS_DECIMAL] = "jsonAsDecimal",
+  [OP_JSON_AS_TEXT] = "jsonAsText", [OP_JSON_AS_ARRAY] = "jsonAsArray",
+  [OP_JSON_AS_OBJECT] = "jsonAsObject",
+  [OP_JSON_FIELD] = "jsonField", [OP_JSON_INDEX] = "jsonIndex",
+  [OP_JSON_DECODE] = "jsonDecode", [OP_JSON_ERROR] = "jsonError",
+  [OP_JSON_PRINT] = "jsonPrint"
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -55,7 +131,77 @@ static const unsigned char OP_ARITY[] = {
   [OP_UNGLUE] = 4,
   [OP_NONZERO] = 1, [OP_NONZERO_OF] = 1, [OP_NONZERO_VALUE] = 1,
   [OP_ADD_FITS] = 2, [OP_MUL_FITS] = 2, [OP_FITS] = 0, [OP_ADD_FITS_OF] = 2,
-  [OP_MUL_FITS_OF] = 2, [OP_NAT_MUL] = 3
+  [OP_MUL_FITS_OF] = 2, [OP_NAT_MUL] = 3,
+  [OP_BOOL] = 0, [OP_BOOL_TRUE] = 0, [OP_BOOL_FALSE] = 0,
+  [OP_BOOL_AND] = 2, [OP_BOOL_OR] = 2, [OP_BOOL_NOT] = 1,
+  [OP_BOOL_EQ] = 2, [OP_BOOL_IF] = 3,
+  [OP_INT] = 0, [OP_TEXT] = 0, [OP_BYTES] = 0,
+  [OP_INT_ADD] = 2, [OP_INT_SUB] = 2, [OP_INT_MUL] = 2,
+  [OP_INT_NEG] = 1, [OP_INT_EQ] = 2, [OP_INT_LT] = 2,
+  [OP_INT_LE] = 2, [OP_INT_DIVMOD] = 2,
+  [OP_NAT_TO_INT] = 1, [OP_INT_TO_NAT] = 1,
+  [OP_LIST_LEN] = 1, [OP_LIST_APPEND] = 2, [OP_LIST_GET] = 2,
+  [OP_GMAP] = 2, [OP_GMAP_OF] = VARIES, [OP_MAP_INSERT] = 3,
+  [OP_MAP_DELETE] = 2, [OP_MAP_LOOKUP] = 2, [OP_MAP_FOLD] = 3,
+  [OP_MAP_SIZE] = 1,
+  [OP_BYTES_LEN] = 1, [OP_BYTES_SLICE] = 3, [OP_BYTES_CONCAT] = 2,
+  [OP_BYTES_EQ] = 2, [OP_BYTES_LT] = 2,
+  [OP_TEXT_TO_BYTES] = 1, [OP_BYTES_TO_TEXT] = 1, [OP_BYTES_UTF8_ERROR] = 1,
+  [OP_TEXT_LEN] = 1, [OP_TEXT_BYTE_LEN] = 1, [OP_TEXT_CONCAT] = 2,
+  [OP_TEXT_EQ] = 2, [OP_TEXT_LT] = 2, [OP_TEXT_SLICE] = 3,
+  [OP_TEXT_SPLIT] = 2, [OP_TEXT_JOIN] = 2, [OP_TEXT_TRIM] = 1,
+  [OP_TEXT_REPLACE] = 3, [OP_TEXT_FIND] = 2,
+  [OP_TEXT_STARTS_WITH] = 2, [OP_TEXT_ENDS_WITH] = 2,
+  [OP_TEXT_LINES] = 1, [OP_TEXT_UPPER] = 1, [OP_TEXT_LOWER] = 1,
+  [OP_INT_TO_TEXT] = 1, [OP_TEXT_TO_INT] = 1,
+  [OP_PATTERN] = 1,
+  [OP_PAT_NOTHING] = 0, [OP_PAT_EMPTY] = 0, [OP_PAT_LITERAL] = 1,
+  [OP_PAT_ANY_CHAR] = 0, [OP_PAT_NOT_NEWLINE] = 0,
+  [OP_PAT_DIGIT] = 0, [OP_PAT_LETTER] = 0,
+  [OP_PAT_WHITESPACE] = 0, [OP_PAT_WORD_CHAR] = 0,
+  [OP_PAT_ONE_OF] = 1, [OP_PAT_IN_RANGE] = 2,
+  [OP_PAT_ANY_CHAR_EXCEPT] = 1,
+  [OP_PAT_THEN] = 2, [OP_PAT_OR] = 2,
+  [OP_PAT_ZERO_OR_MORE] = 1, [OP_PAT_ONE_OR_MORE] = 1,
+  [OP_PAT_OPTIONAL] = 1, [OP_PAT_EXACTLY] = 2,
+  [OP_PAT_AT_LEAST] = 2, [OP_PAT_BETWEEN] = 3,
+  [OP_PAT_ZERO_OR_MORE_FEWEST] = 1, [OP_PAT_ONE_OR_MORE_FEWEST] = 1,
+  [OP_PAT_OPTIONAL_FEWEST] = 1, [OP_PAT_AT_LEAST_FEWEST] = 2,
+  [OP_PAT_BETWEEN_FEWEST] = 3,
+  [OP_PAT_TEXT_START] = 0, [OP_PAT_TEXT_END] = 0,
+  [OP_PAT_LINE_START] = 0, [OP_PAT_LINE_END] = 0,
+  [OP_PAT_WORD_BOUNDARY] = 0, [OP_PAT_NOT_WORD_BOUNDARY] = 0,
+  [OP_PAT_AHEAD] = 1, [OP_PAT_NOT_AHEAD] = 1,
+  [OP_PAT_BEHIND] = 1, [OP_PAT_NOT_BEHIND] = 1,
+  [OP_PAT_IGNORE_CASE] = 1,
+  [OP_PAT_THEN_SKIP] = 2, [OP_PAT_SKIP_THEN] = 2,
+  [OP_PAT_PURE] = 1, [OP_PAT_MAP] = 2,
+  [OP_PAT_MATCHED] = 1, [OP_PAT_SPAN] = 1,
+  [OP_PAT_MATCH_WHOLE] = 2, [OP_PAT_MATCH_PREFIX] = 2,
+  [OP_PAT_FIND] = 2, [OP_PAT_CONTAINS] = 2,
+  [OP_PAT_SCAN] = 2, [OP_PAT_FIND_ALL] = 2,
+  [OP_PAT_REPLACE_ALL] = 3, [OP_PAT_REPLACE_FIRST] = 3,
+  [OP_PAT_SPLIT] = 2, [OP_PAT_COUNT] = 2,
+  [OP_FOUND] = 1, [OP_FOUND_OF] = 3,
+  [OP_FOUND_START] = 1, [OP_FOUND_END] = 1, [OP_FOUND_VALUE] = 1,
+  [OP_PIECE] = 1, [OP_PIECE_GAP] = 1, [OP_PIECE_HIT] = 1,
+  [OP_FOLD_PIECE] = 3,
+  [OP_SHA256_DIGEST] = 0, [OP_SHA256_OF] = 1,
+  [OP_SHA256] = 1, [OP_SHA256_TO_BYTES] = 1,
+  [OP_HEX_ENCODE] = 1, [OP_HEX_DECODE] = 1,
+  [OP_BASE64_ENCODE] = 1, [OP_BASE64_DECODE] = 1,
+  [OP_JSON] = 0, [OP_JSON_DEC_OF] = 1,
+  [OP_JSON_NULL] = 0, [OP_JSON_BOOL] = 1,
+  [OP_JSON_INT] = 1, [OP_JSON_DECIMAL] = 1,
+  [OP_JSON_TEXT] = 1, [OP_JSON_ARRAY] = 1,
+  [OP_JSON_OBJECT] = 1,
+  [OP_JSON_IS_NULL] = 1, [OP_JSON_AS_BOOL] = 1,
+  [OP_JSON_AS_INT] = 1, [OP_JSON_AS_DECIMAL] = 1,
+  [OP_JSON_AS_TEXT] = 1, [OP_JSON_AS_ARRAY] = 1,
+  [OP_JSON_AS_OBJECT] = 1,
+  [OP_JSON_FIELD] = 2, [OP_JSON_INDEX] = 2,
+  [OP_JSON_DECODE] = 1, [OP_JSON_ERROR] = 1,
+  [OP_JSON_PRINT] = 1
 };
 
 typedef enum {
@@ -118,6 +264,31 @@ const Value *val_nat(Machine *m, uint64_t n) {
   Value *v = new_value(m, VAL_NAT);
   if (v != NULL)
     v->nat = n;
+  return v;
+}
+
+const Value *val_int(Machine *m, BigInt n) {
+  Value *v = new_value(m, VAL_INT);
+  if (v != NULL)
+    v->bigint = n;
+  return v;
+}
+
+const Value *val_text(Machine *m, const unsigned char *bytes, size_t len) {
+  Value *v = new_value(m, VAL_TEXT);
+  if (v != NULL) {
+    v->bytes = bytes;
+    v->byte_len = len;
+  }
+  return v;
+}
+
+const Value *val_bytes(Machine *m, const unsigned char *bytes, size_t len) {
+  Value *v = new_value(m, VAL_BYTES);
+  if (v != NULL) {
+    v->bytes = bytes;
+    v->byte_len = len;
+  }
   return v;
 }
 
@@ -514,6 +685,9 @@ static Scrut scrut_of(const Value *v) {
   case VAL_PAPP:
     return SCRUT_NEUTRAL;
   case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
   case VAL_UNIV:
   case VAL_LAM:
   case VAL_PI:
@@ -622,6 +796,9 @@ const Value *apply_value(Machine *m, const Value *fn, const Value *arg) {
     v->arg = arg;
     return v;
   case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
   case VAL_UNIV:
   case VAL_PI:
   case VAL_SIGMA:
@@ -1266,6 +1443,11 @@ static const Value *reduce_unfold(Machine *m, const Value *const *a, uint32_t n)
   return build_list(m, items.items, items.count, constant(m, OP_NIL));
 }
 
+/* A filter test holds: flagYes (kit) or true (a guest Bool test, S4 B2). */
+static int filter_keeps(const Value *test) {
+  return val_is(test, OP_FLAG_YES) || val_is(test, OP_BOOL_TRUE);
+}
+
 static const Value *filter_option(Machine *m, const Value *const *a, uint32_t n) {
   const Value *test;
   const Value *out;
@@ -1276,7 +1458,7 @@ static const Value *filter_option(Machine *m, const Value *const *a, uint32_t n)
     return NULL;
   if (blocked(m, test, OP_FILTER, CARRIER_OPTION, 0, a, n, &out))
     return out;
-  return val_is(test, OP_FLAG_YES) ? a[1] : constant(m, OP_NONE);
+  return filter_keeps(test) ? a[1] : constant(m, OP_NONE);
 }
 
 static const Value *filter_list(Machine *m, const Value *const *a) {
@@ -1297,7 +1479,7 @@ static const Value *filter_list(Machine *m, const Value *const *a) {
     case SCRUT_VALUE:
       break;
     }
-    if (val_is(test, OP_FLAG_YES) && !buf_push(m, &kept, s.cells[i]->args[0]))
+    if (filter_keeps(test) && !buf_push(m, &kept, s.cells[i]->args[0]))
       return NULL;
   }
   return build_list(m, kept.items, kept.count, list_tail(m, s.tail, OP_FILTER, CARRIER_LIST, a[0]));
@@ -1454,15 +1636,17 @@ static const Value *nat_divmod(Machine *m, Op op, const Value *const *a, uint32_
   return val_nat(m, op == OP_NAT_DIV ? x / y : x % y);
 }
 
-/* nonZero x (S3): some x when x is not 0, else none.
-   The NonZero value is the base value. */
+/* nonZero x (S3, S4 U2): some x when x is not 0, else none.
+   The NonZero value is the base value (Nat or Int). */
 static const Value *nonzero_of(Machine *m, const Value *const *a, uint32_t n) {
   const Value *out;
   if (blocked(m, a[0], OP_NONZERO_OF, 0, 0, a, n, &out))
     return out;
   if (a[0]->kind == VAL_NAT)
     return a[0]->nat == 0 ? constant(m, OP_NONE) : make(m, VAL_OP, OP_SOME, 0, 1, a[0], NULL, NULL);
-  return internal(m, "nonZero on a value that is not a Nat");
+  if (a[0]->kind == VAL_INT)
+    return bigint_is_zero(&a[0]->bigint) ? constant(m, OP_NONE) : make(m, VAL_OP, OP_SOME, 0, 1, a[0], NULL, NULL);
+  return internal(m, "nonZero on a value that is not a Nat or Int");
 }
 
 /* nonZeroValue x (S3): the base value. An open x stays stuck. */
@@ -1536,6 +1720,1110 @@ static const Value *reduce_flag_if(Machine *m, const Value *const *a, uint32_t n
   if (val_is(a[0], OP_FLAG_NO))
     return a[2];
   return internal(m, "a flagIf of a value that is not a Flag");
+}
+
+static const Value *bool_val(Machine *m, int yes) {
+  return constant(m, yes ? OP_BOOL_TRUE : OP_BOOL_FALSE);
+}
+
+static const Value *reduce_bool_not(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (blocked(m, a[0], OP_BOOL_NOT, 0, 0, a, n, &out))
+    return out;
+  if (val_is(a[0], OP_BOOL_TRUE))
+    return bool_val(m, 0);
+  if (val_is(a[0], OP_BOOL_FALSE))
+    return bool_val(m, 1);
+  return internal(m, "boolNot of a value that is not a Bool");
+}
+
+static const Value *reduce_bool_and(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (blocked(m, a[0], OP_BOOL_AND, 0, 0, a, n, &out))
+    return out;
+  if (val_is(a[0], OP_BOOL_FALSE))
+    return bool_val(m, 0);
+  if (val_is(a[0], OP_BOOL_TRUE))
+    return a[1];
+  return internal(m, "boolAnd of a value that is not a Bool");
+}
+
+static const Value *reduce_bool_or(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (blocked(m, a[0], OP_BOOL_OR, 0, 0, a, n, &out))
+    return out;
+  if (val_is(a[0], OP_BOOL_TRUE))
+    return bool_val(m, 1);
+  if (val_is(a[0], OP_BOOL_FALSE))
+    return a[1];
+  return internal(m, "boolOr of a value that is not a Bool");
+}
+
+static const Value *reduce_bool_eq(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (blocked(m, a[0], OP_BOOL_EQ, 0, 0, a, n, &out) || blocked(m, a[1], OP_BOOL_EQ, 0, 0, a, n, &out))
+    return out;
+  if ((!val_is(a[0], OP_BOOL_TRUE) && !val_is(a[0], OP_BOOL_FALSE)) ||
+      (!val_is(a[1], OP_BOOL_TRUE) && !val_is(a[1], OP_BOOL_FALSE)))
+    return internal(m, "boolEq of a value that is not a Bool");
+  return bool_val(m, a[0]->op == a[1]->op);
+}
+
+static const Value *reduce_bool_if(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (blocked(m, a[0], OP_BOOL_IF, 0, 0, a, n, &out))
+    return out;
+  if (val_is(a[0], OP_BOOL_TRUE))
+    return a[1];
+  if (val_is(a[0], OP_BOOL_FALSE))
+    return a[2];
+  return internal(m, "boolIf of a value that is not a Bool");
+}
+
+static const Value *reduce_int_neg(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (blocked(m, a[0], OP_INT_NEG, 0, 0, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_INT)
+    return internal(m, "intNeg of a value that is not an Int");
+  return val_int(m, bigint_neg(&a[0]->bigint));
+}
+
+static const Value *reduce_int_bin(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  BigInt res;
+  uint64_t cost;
+  int ok;
+  if (blocked(m, a[0], op, 0, 0, a, n, &out) || blocked(m, a[1], op, 0, 0, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_INT || a[1]->kind != VAL_INT)
+    return internal(m, "an Int operation on a value that is not an Int");
+  cost = op == OP_INT_MUL
+    ? ((uint64_t)a[0]->bigint.len * (uint64_t)a[1]->bigint.len) + 1u
+    : ((uint64_t)a[0]->bigint.len + (uint64_t)a[1]->bigint.len) + 1u;
+  if (!spend(m, cost > EVAL_FUEL_STEPS ? EVAL_FUEL_STEPS : cost))
+    return NULL;
+  if (op == OP_INT_ADD)
+    ok = bigint_add(m->arena, &a[0]->bigint, &a[1]->bigint, &res);
+  else if (op == OP_INT_SUB)
+    ok = bigint_sub(m->arena, &a[0]->bigint, &a[1]->bigint, &res);
+  else
+    ok = bigint_mul(m->arena, &a[0]->bigint, &a[1]->bigint, &res);
+  return ok ? val_int(m, res) : oom(m);
+}
+
+static const Value *reduce_int_cmp(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  int c;
+  if (blocked(m, a[0], op, 0, 0, a, n, &out) || blocked(m, a[1], op, 0, 0, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_INT || a[1]->kind != VAL_INT)
+    return internal(m, "an Int comparison on a value that is not an Int");
+  c = bigint_cmp(&a[0]->bigint, &a[1]->bigint);
+  if (op == OP_INT_EQ)
+    return bool_val(m, c == 0);
+  if (op == OP_INT_LT)
+    return bool_val(m, c < 0);
+  return bool_val(m, c <= 0);
+}
+
+static const Value *reduce_int_divmod(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  BigInt q;
+  BigInt r;
+  uint64_t cost;
+  if (blocked(m, a[0], OP_INT_DIVMOD, 0, 0, a, n, &out) || blocked(m, a[1], OP_INT_DIVMOD, 0, 0, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_INT || a[1]->kind != VAL_INT)
+    return internal(m, "intDivMod on a value that is not an Int");
+  if (bigint_is_zero(&a[1]->bigint))
+    return internal(m, "intDivMod with a 0 divisor");
+  cost = ((uint64_t)a[0]->bigint.len * (uint64_t)a[1]->bigint.len) + 1u;
+  if (!spend(m, cost > EVAL_FUEL_STEPS ? EVAL_FUEL_STEPS : cost))
+    return NULL;
+  if (!bigint_divmod(m->arena, &a[0]->bigint, &a[1]->bigint, &q, &r))
+    return oom(m);
+  return make(m, VAL_OP, OP_PAIR, 0, 2, val_int(m, q), val_int(m, r), NULL);
+}
+
+static const Value *reduce_nat_to_int(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  BigInt bi;
+  if (blocked(m, a[0], OP_NAT_TO_INT, 0, 0, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_NAT)
+    return internal(m, "natToInt on a value that is not a Nat");
+  if (!bigint_from_u64(m->arena, a[0]->nat, &bi))
+    return oom(m);
+  return val_int(m, bi);
+}
+
+static const Value *reduce_int_to_nat(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  uint64_t u = 0u;
+  if (blocked(m, a[0], OP_INT_TO_NAT, 0, 0, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_INT)
+    return internal(m, "intToNat on a value that is not an Int");
+  if (!bigint_to_u64(&a[0]->bigint, &u))
+    return constant(m, OP_NONE);
+  return make(m, VAL_OP, OP_SOME, 0, 1, val_nat(m, u), NULL, NULL);
+}
+
+/* The spine of the closed list XS of the op OP (S4 B2). 1 = S holds the
+   cells and the list ends in nil. 0 = OUT holds the result: the stuck op
+   for a neutral list or a neutral end, or NULL after a refusal. */
+static int list_closed(Machine *m, Op op, const Value *xs, const Value *const *a, uint32_t n, Spine *s, const Value **out) {
+  *out = NULL;
+  if (blocked(m, xs, op, 0, 0, a, n, out) || !spine_of(m, xs, s) || blocked(m, s->tail, op, 0, 0, a, n, out))
+    return 0;
+  if (val_is(s->tail, OP_NIL))
+    return 1;
+  *out = internal(m, "a list that does not end in nil");
+  return 0;
+}
+
+/* listLen xs: the cell count of XS. */
+static const Value *reduce_list_len(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  Spine s;
+  return list_closed(m, OP_LIST_LEN, a[0], a, n, &s, &out) ? val_nat(m, s.count) : out;
+}
+
+/* listAppend xs ys: the cells of XS, then YS. */
+static const Value *reduce_list_append(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *acc = a[1];
+  Spine s;
+  uint32_t i;
+  if (!list_closed(m, OP_LIST_APPEND, a[0], a, n, &s, &acc))
+    return acc;
+  acc = a[1];
+  for (i = s.count; i > 0 && acc != NULL; i--)
+    acc = make(m, VAL_OP, OP_CONS, 0, 2, s.cells[i - 1u]->args[0], acc, NULL);
+  return acc;
+}
+
+/* listGet xs i: some of the item at the index I (from 0), or none when I
+   is not below the length (E-4). One fuel step for each cell passed. */
+static const Value *reduce_list_get(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *xs = a[0];
+  const Value *out;
+  uint64_t i;
+  if (blocked(m, xs, OP_LIST_GET, 0, 0, a, n, &out) || blocked(m, a[1], OP_LIST_GET, 0, 0, a, n, &out))
+    return out;
+  for (i = a[1]->nat; i > 0 && val_is(xs, OP_CONS); i--) {
+    if (!spend(m, 1))
+      return NULL;
+    xs = xs->args[1];
+  }
+  if (val_is(xs, OP_CONS))
+    return make(m, VAL_OP, OP_SOME, 0, 1, xs->args[0], NULL, NULL);
+  if (blocked(m, xs, OP_LIST_GET, 0, 0, a, n, &out))
+    return out;
+  return val_is(xs, OP_NIL) ? constant(m, OP_NONE) : internal(m, "a list that does not end in nil");
+}
+
+/* S4 B1 Bytes ops and B3 Text ops (U4). Each op is total. Fuel: one step
+   for the call and one step for each 16 bytes that the op reads or writes. */
+static int spend_bytes(Machine *m, uint64_t len) {
+  return spend(m, (len >> 4) + 1u);
+}
+
+/* A new buffer of LEN bytes (1 byte when LEN is 0), or NULL after oom. */
+static unsigned char *text_buf(Machine *m, size_t len) {
+  unsigned char *p = arena_alloc(m->arena, len == 0 ? 1u : len);
+  if (p == NULL)
+    oom(m);
+  return p;
+}
+
+/* A length of 0 goes with a NULL pointer: no memcpy and no memcmp then. */
+static void bytes_copy(unsigned char *dst, const unsigned char *src, size_t len) {
+  if (len != 0)
+    memcpy(dst, src, len);
+}
+
+static int bytes_same(const unsigned char *x, const unsigned char *y, size_t len) {
+  return len == 0 || memcmp(x, y, len) == 0;
+}
+
+/* The bytes of V from the offset POS (POS is not above the length). */
+static const unsigned char *bytes_at(const Value *v, size_t pos) {
+  return pos == 0 ? v->bytes : v->bytes + pos;
+}
+
+/* Unsigned byte order, then the length: the order of the Map keys. For
+   Text it is the code point order. */
+static int bytes_order(const Value *x, const Value *y) {
+  size_t min = x->byte_len < y->byte_len ? x->byte_len : y->byte_len;
+  int c = min == 0 ? 0 : memcmp(x->bytes, y->bytes, min);
+  if (c != 0)
+    return c;
+  if (x->byte_len == y->byte_len)
+    return 0;
+  return x->byte_len < y->byte_len ? -1 : 1;
+}
+
+/* The width of the code point of the Text S at POS. A Text is valid
+   UTF-8; the width 1 for a bad byte keeps each loop finite. */
+static size_t text_width(const unsigned char *s, size_t len, size_t pos) {
+  uint32_t cp = 0;
+  size_t w = utf8_step(s, len, pos, &cp);
+  return w == 0 ? 1u : w;
+}
+
+/* The code point count of S[0..LEN). */
+static uint64_t text_count(const unsigned char *s, size_t len) {
+  uint64_t count = 0;
+  size_t pos;
+  for (pos = 0; pos < len; pos += text_width(s, len, pos))
+    count++;
+  return count;
+}
+
+/* The byte offset of the code point index CP in S[0..LEN): LEN when CP is
+   not below the code point count. */
+static size_t text_offset(const unsigned char *s, size_t len, uint64_t cp) {
+  size_t pos = 0;
+  for (; cp > 0 && pos < len; cp--)
+    pos += text_width(s, len, pos);
+  return pos;
+}
+
+/* 1 when one of the N arguments stops the op OP: OUT is the stuck op. */
+static int text_blocked(Machine *m, Op op, const Value *const *a, uint32_t n, const Value **out) {
+  uint32_t i;
+  for (i = 0; i < n; i++)
+    if (blocked(m, a[i], op, 0, 0, a, n, out))
+      return 1;
+  return 0;
+}
+
+/* The first offset AT at or after FROM where the not-empty NEEDLE is in
+   HAY. 1 = found, 0 = not found, -1 = a fuel refusal. A match of valid
+   UTF-8 in valid UTF-8 starts at a code point: the first byte of NEEDLE
+   is not a continuation byte. */
+static int text_search(Machine *m, const Value *hay, const Value *needle, size_t from, size_t *at) {
+  size_t i;
+  for (i = from; i <= hay->byte_len && needle->byte_len <= hay->byte_len - i; i++) {
+    if (hay->bytes[i] != needle->bytes[0])
+      continue;
+    if (!spend_bytes(m, needle->byte_len))
+      return -1;
+    if (bytes_same(hay->bytes + i, needle->bytes, needle->byte_len)) {
+      *at = i;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static const Value *some_val(Machine *m, const Value *x) {
+  return x == NULL ? NULL : make(m, VAL_OP, OP_SOME, 0, 1, x, NULL, NULL);
+}
+
+/* bytesLen b, textByteLen s, textLen s (the code point count). */
+static const Value *reduce_text_len(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, op, a, n, &out))
+    return out;
+  if (a[0]->kind != (op == OP_BYTES_LEN ? VAL_BYTES : VAL_TEXT))
+    return internal(m, "a length of a value that is not a Text or a Bytes");
+  if (op != OP_TEXT_LEN)
+    return val_nat(m, a[0]->byte_len);
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  return val_nat(m, text_count(a[0]->bytes, a[0]->byte_len));
+}
+
+/* bytesSlice b start end, textSlice s start end: the range [start, end),
+   clamped to the length. textSlice counts code points, so it does not
+   split one. The result shares the bytes of the subject. */
+static const Value *reduce_text_slice(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *s = a[0];
+  size_t lo;
+  size_t hi;
+  if (text_blocked(m, op, a, n, &out))
+    return out;
+  if (s->kind != (op == OP_BYTES_SLICE ? VAL_BYTES : VAL_TEXT) || a[1]->kind != VAL_NAT || a[2]->kind != VAL_NAT)
+    return internal(m, "a slice with a wrong argument");
+  if (op == OP_TEXT_SLICE) {
+    if (!spend_bytes(m, s->byte_len))
+      return NULL;
+    lo = text_offset(s->bytes, s->byte_len, a[1]->nat);
+    hi = a[2]->nat <= a[1]->nat ? lo : lo + text_offset(bytes_at(s, lo), s->byte_len - lo, a[2]->nat - a[1]->nat);
+    return val_text(m, bytes_at(s, lo), hi - lo);
+  }
+  lo = a[1]->nat < s->byte_len ? (size_t)a[1]->nat : s->byte_len;
+  hi = a[2]->nat < s->byte_len ? (size_t)a[2]->nat : s->byte_len;
+  return val_bytes(m, bytes_at(s, lo), hi < lo ? 0u : hi - lo);
+}
+
+/* bytesConcat x y, textConcat x y. */
+static const Value *reduce_text_concat(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  ValKind want = op == OP_BYTES_CONCAT ? VAL_BYTES : VAL_TEXT;
+  unsigned char *p;
+  size_t len;
+  if (text_blocked(m, op, a, n, &out))
+    return out;
+  if (a[0]->kind != want || a[1]->kind != want)
+    return internal(m, "a concatenation of a value that is not a Text or a Bytes");
+  if (a[0]->byte_len == 0)
+    return a[1];
+  if (a[1]->byte_len == 0)
+    return a[0];
+  if (a[0]->byte_len > SIZE_MAX - a[1]->byte_len)
+    return oom(m);
+  len = a[0]->byte_len + a[1]->byte_len;
+  if (!spend_bytes(m, len))
+    return NULL;
+  p = text_buf(m, len);
+  if (p == NULL)
+    return NULL;
+  bytes_copy(p, a[0]->bytes, a[0]->byte_len);
+  bytes_copy(p + a[0]->byte_len, a[1]->bytes, a[1]->byte_len);
+  return want == VAL_TEXT ? val_text(m, p, len) : val_bytes(m, p, len);
+}
+
+/* bytesEq, bytesLt, textEq, textLt, textStartsWith prefix s,
+   textEndsWith suffix s. */
+static const Value *reduce_text_test(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *x = a[0];
+  const Value *y = a[1];
+  ValKind want = op == OP_BYTES_EQ || op == OP_BYTES_LT ? VAL_BYTES : VAL_TEXT;
+  if (text_blocked(m, op, a, n, &out))
+    return out;
+  if (x->kind != want || y->kind != want)
+    return internal(m, "a comparison of a value that is not a Text or a Bytes");
+  if (!spend_bytes(m, x->byte_len < y->byte_len ? x->byte_len : y->byte_len))
+    return NULL;
+  if (op == OP_BYTES_EQ || op == OP_TEXT_EQ)
+    return bool_val(m, bytes_order(x, y) == 0);
+  if (op == OP_BYTES_LT || op == OP_TEXT_LT)
+    return bool_val(m, bytes_order(x, y) < 0);
+  if (x->byte_len > y->byte_len)
+    return bool_val(m, 0);
+  if (op == OP_TEXT_STARTS_WITH)
+    return bool_val(m, bytes_same(y->bytes, x->bytes, x->byte_len));
+  return bool_val(m, bytes_same(bytes_at(y, y->byte_len - x->byte_len), x->bytes, x->byte_len));
+}
+
+/* textToBytes s. bytesToText b: some when B is valid UTF-8, else none (E-5).
+   bytesUtf8Error b: none when valid, else some (pair offset truncated). */
+static const Value *reduce_text_bytes(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, op, a, n, &out))
+    return out;
+  if (a[0]->kind != (op == OP_TEXT_TO_BYTES ? VAL_TEXT : VAL_BYTES))
+    return internal(m, "a Text and Bytes bridge on a wrong value");
+  if (op == OP_TEXT_TO_BYTES)
+    return val_bytes(m, a[0]->bytes, a[0]->byte_len);
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  if (op == OP_BYTES_UTF8_ERROR) {
+    size_t off = 0u;
+    int trunc = 0;
+    if (utf8_check(a[0]->bytes, a[0]->byte_len, &off, &trunc))
+      return constant(m, OP_NONE);
+    return some_val(m, make(m, VAL_OP, OP_PAIR, 0, 2, val_nat(m, (uint64_t)off), bool_val(m, trunc), NULL));
+  }
+  if (!utf8_valid(a[0]->bytes, a[0]->byte_len))
+    return constant(m, OP_NONE);
+  return some_val(m, val_text(m, a[0]->bytes, a[0]->byte_len));
+}
+
+/* The ASCII white space of textTrim: space, \t, \n, \v, \f, \r. */
+static int ascii_space(unsigned char b) {
+  return b == ' ' || (b >= '\t' && b <= '\r');
+}
+
+/* textTrim s (ASCII white space at the 2 ends), textUpper s, textLower s
+   (ASCII letters only; each other byte stays, so the UTF-8 stays valid). */
+static const Value *reduce_text_map(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *s = a[0];
+  unsigned char *p;
+  size_t lo = 0;
+  size_t hi;
+  size_t i;
+  if (text_blocked(m, op, a, n, &out))
+    return out;
+  if (s->kind != VAL_TEXT)
+    return internal(m, "a Text operation on a value that is not a Text");
+  if (!spend_bytes(m, s->byte_len))
+    return NULL;
+  if (op == OP_TEXT_TRIM) {
+    hi = s->byte_len;
+    while (lo < hi && ascii_space(s->bytes[lo]))
+      lo++;
+    while (hi > lo && ascii_space(s->bytes[hi - 1u]))
+      hi--;
+    return val_text(m, bytes_at(s, lo), hi - lo);
+  }
+  p = text_buf(m, s->byte_len);
+  if (p == NULL)
+    return NULL;
+  for (i = 0; i < s->byte_len; i++) {
+    unsigned char b = s->bytes[i];
+    int up = op == OP_TEXT_UPPER && b >= 'a' && b <= 'z';
+    int down = op == OP_TEXT_LOWER && b >= 'A' && b <= 'Z';
+    p[i] = up ? (unsigned char)(b - 32u) : down ? (unsigned char)(b + 32u) : b;
+  }
+  return val_text(m, p, s->byte_len);
+}
+
+/* textFind needle s: some of the code point index of the first NEEDLE in
+   S, or none (E-4). An empty NEEDLE is at the index 0. */
+static const Value *reduce_text_find(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  size_t at = 0;
+  int hit;
+  if (text_blocked(m, OP_TEXT_FIND, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_TEXT || a[1]->kind != VAL_TEXT)
+    return internal(m, "textFind on a value that is not a Text");
+  if (!spend_bytes(m, a[1]->byte_len))
+    return NULL;
+  hit = a[0]->byte_len == 0 ? 1 : text_search(m, a[1], a[0], 0, &at);
+  if (hit < 0)
+    return NULL;
+  return hit == 0 ? constant(m, OP_NONE) : some_val(m, val_nat(m, text_count(a[1]->bytes, at)));
+}
+
+/* textReplace needle new s: S with each NEEDLE replaced by NEW, from the
+   left, with no overlap. An empty NEEDLE gives S. */
+static const Value *reduce_text_replace(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *nd = a[0];
+  const Value *rp = a[1];
+  const Value *s = a[2];
+  unsigned char *p;
+  size_t count = 0;
+  size_t pos = 0;
+  size_t at = 0;
+  size_t w = 0;
+  size_t total;
+  int hit;
+  if (text_blocked(m, OP_TEXT_REPLACE, a, n, &out))
+    return out;
+  if (nd->kind != VAL_TEXT || rp->kind != VAL_TEXT || s->kind != VAL_TEXT)
+    return internal(m, "textReplace on a value that is not a Text");
+  if (nd->byte_len == 0)
+    return s;
+  if (!spend_bytes(m, s->byte_len))
+    return NULL;
+  for (hit = text_search(m, s, nd, 0, &at); hit > 0; hit = text_search(m, s, nd, at + nd->byte_len, &at))
+    count++;
+  if (hit < 0)
+    return NULL;
+  if (count == 0)
+    return s;
+  if (rp->byte_len != 0 && count > (SIZE_MAX - s->byte_len) / rp->byte_len)
+    return oom(m);
+  total = s->byte_len - count * nd->byte_len + count * rp->byte_len;
+  if (!spend_bytes(m, total))
+    return NULL;
+  p = text_buf(m, total);
+  if (p == NULL)
+    return NULL;
+  for (hit = text_search(m, s, nd, 0, &at); hit > 0; hit = text_search(m, s, nd, pos, &at)) {
+    bytes_copy(p + w, bytes_at(s, pos), at - pos);
+    w += at - pos;
+    bytes_copy(p + w, rp->bytes, rp->byte_len);
+    w += rp->byte_len;
+    pos = at + nd->byte_len;
+  }
+  if (hit < 0)
+    return NULL;
+  bytes_copy(p + w, bytes_at(s, pos), s->byte_len - pos);
+  return val_text(m, p, total);
+}
+
+/* textSplit sep s: the parts of S between each SEP, so
+   textJoin sep (textSplit sep s) is S. An empty SEP gives the code points
+   of S (the empty list for an empty S). A not-empty SEP gives 1 part or
+   more ([""] for an empty S). Each part shares the bytes of S. */
+static const Value *reduce_text_split(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *sep = a[0];
+  const Value *s = a[1];
+  ValBuf items;
+  size_t pos = 0;
+  size_t at = 0;
+  int hit = 0;
+  if (text_blocked(m, OP_TEXT_SPLIT, a, n, &out))
+    return out;
+  if (sep->kind != VAL_TEXT || s->kind != VAL_TEXT)
+    return internal(m, "textSplit on a value that is not a Text");
+  if (!spend_bytes(m, s->byte_len))
+    return NULL;
+  buf_init(&items);
+  if (sep->byte_len == 0) {
+    while (pos < s->byte_len) {
+      size_t w = text_width(s->bytes, s->byte_len, pos);
+      if (!spend(m, 1) || !buf_push(m, &items, val_text(m, s->bytes + pos, w)))
+        return NULL;
+      pos += w;
+    }
+    return build_list(m, items.items, items.count, constant(m, OP_NIL));
+  }
+  for (hit = text_search(m, s, sep, 0, &at); hit > 0; hit = text_search(m, s, sep, pos, &at)) {
+    if (!spend(m, 1) || !buf_push(m, &items, val_text(m, bytes_at(s, pos), at - pos)))
+      return NULL;
+    pos = at + sep->byte_len;
+  }
+  if (hit < 0 || !buf_push(m, &items, val_text(m, bytes_at(s, pos), s->byte_len - pos)))
+    return NULL;
+  return build_list(m, items.items, items.count, constant(m, OP_NIL));
+}
+
+/* textLines s: the lines of S. A line ends at \n; the \r of a \r\n end is
+   not in the line. A last line with no \n is a line; an empty S has no
+   line, and a \n at the end adds no empty line. */
+static const Value *reduce_text_lines(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *s = a[0];
+  ValBuf items;
+  size_t pos = 0;
+  if (text_blocked(m, OP_TEXT_LINES, a, n, &out))
+    return out;
+  if (s->kind != VAL_TEXT)
+    return internal(m, "textLines on a value that is not a Text");
+  if (!spend_bytes(m, s->byte_len))
+    return NULL;
+  buf_init(&items);
+  while (pos < s->byte_len) {
+    size_t end = pos;
+    size_t stop;
+    while (end < s->byte_len && s->bytes[end] != '\n')
+      end++;
+    stop = end < s->byte_len && end > pos && s->bytes[end - 1u] == '\r' ? end - 1u : end;
+    if (!spend(m, 1) || !buf_push(m, &items, val_text(m, s->bytes + pos, stop - pos)))
+      return NULL;
+    pos = end < s->byte_len ? end + 1u : end;
+  }
+  return build_list(m, items.items, items.count, constant(m, OP_NIL));
+}
+
+/* textJoin sep xs: the items of XS with SEP between them. */
+static const Value *reduce_text_join(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *sep = a[0];
+  Spine sp;
+  unsigned char *p;
+  size_t total = 0;
+  size_t w = 0;
+  uint32_t i;
+  if (blocked(m, sep, OP_TEXT_JOIN, 0, 0, a, n, &out) || !list_closed(m, OP_TEXT_JOIN, a[1], a, n, &sp, &out))
+    return out;
+  if (sep->kind != VAL_TEXT)
+    return internal(m, "textJoin with a separator that is not a Text");
+  for (i = 0; i < sp.count; i++) {
+    const Value *item = sp.cells[i]->args[0];
+    size_t add;
+    if (blocked(m, item, OP_TEXT_JOIN, 0, 0, a, n, &out))
+      return out;
+    if (item->kind != VAL_TEXT)
+      return internal(m, "textJoin with an item that is not a Text");
+    add = i == 0 ? 0u : sep->byte_len;
+    if (item->byte_len > SIZE_MAX - add || total > SIZE_MAX - (item->byte_len + add))
+      return oom(m);
+    total += item->byte_len + add;
+  }
+  if (!spend(m, sp.count) || !spend_bytes(m, total))
+    return NULL;
+  p = text_buf(m, total);
+  if (p == NULL)
+    return NULL;
+  for (i = 0; i < sp.count; i++) {
+    const Value *item = sp.cells[i]->args[0];
+    if (i != 0) {
+      bytes_copy(p + w, sep->bytes, sep->byte_len);
+      w += sep->byte_len;
+    }
+    bytes_copy(p + w, item->bytes, item->byte_len);
+    w += item->byte_len;
+  }
+  return val_text(m, p, total);
+}
+
+/* The fuel of a decimal conversion of LEN digits or limbs: it is
+   quadratic, as intDivMod. */
+static int spend_square(Machine *m, uint64_t len) {
+  uint64_t cost = len > 4096u ? EVAL_FUEL_STEPS : len * len + 1u;
+  return spend(m, cost > EVAL_FUEL_STEPS ? EVAL_FUEL_STEPS : cost);
+}
+
+/* intToText x: the canonical decimal of X ("-" then digits for x < 0). */
+static const Value *reduce_int_to_text(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  char *dec = NULL;
+  size_t len = 0;
+  if (text_blocked(m, OP_INT_TO_TEXT, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_INT)
+    return internal(m, "intToText on a value that is not an Int");
+  if (!spend_square(m, a[0]->bigint.len))
+    return NULL;
+  if (!bigint_to_dec(m->arena, &a[0]->bigint, &dec, &len))
+    return oom(m);
+  return val_text(m, (const unsigned char *)dec, len);
+}
+
+/* textToInt s: some of the Int for a strict decimal S (an optional "-",
+   then 1 ASCII digit or more; no "+", no white space), else none (E-5). */
+static const Value *reduce_text_to_int(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *s = a[0];
+  BigInt bi;
+  size_t i;
+  size_t first;
+  int no_mem = 0;
+  if (text_blocked(m, OP_TEXT_TO_INT, a, n, &out))
+    return out;
+  if (s->kind != VAL_TEXT)
+    return internal(m, "textToInt on a value that is not a Text");
+  first = s->byte_len != 0 && s->bytes[0] == '-' ? 1u : 0u;
+  if (s->byte_len == first)
+    return constant(m, OP_NONE);
+  for (i = first; i < s->byte_len; i++)
+    if (s->bytes[i] < '0' || s->bytes[i] > '9')
+      return constant(m, OP_NONE);
+  if (!spend_square(m, s->byte_len / 9u + 1u))
+    return NULL;
+  if (!bigint_parse_dec(m->arena, (const char *)s->bytes, s->byte_len, &bi, &no_mem))
+    return no_mem ? oom(m) : constant(m, OP_NONE);
+  return some_val(m, val_int(m, bi));
+}
+
+/* S4 B10 (U6, Q-S4-1 (a)): SHA-256, hex and base64. */
+static const Value *reduce_sha256(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *raw;
+  unsigned char *buf;
+  if (text_blocked(m, OP_SHA256, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES)
+    return internal(m, "sha256 on a value that is not Bytes");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  buf = text_buf(m, SHA256_LEN);
+  if (buf == NULL)
+    return NULL;
+  sha256_bytes(a[0]->bytes, a[0]->byte_len, buf);
+  raw = val_bytes(m, buf, SHA256_LEN);
+  if (raw == NULL)
+    return NULL;
+  return make(m, VAL_OP, OP_SHA256_OF, 0, 1, raw, NULL, NULL);
+}
+
+static const Value *reduce_sha256_to_bytes(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_SHA256_TO_BYTES, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_SHA256_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES)
+    return internal(m, "sha256ToBytes on a value that is not a Sha256Digest");
+  if (!spend(m, 1))
+    return NULL;
+  return a[0]->args[0];
+}
+
+static const Value *reduce_hex_encode(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  size_t out_len;
+  unsigned char *buf;
+  if (text_blocked(m, OP_HEX_ENCODE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES)
+    return internal(m, "hexEncode on a value that is not Bytes");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  if (a[0]->byte_len > (~(size_t)0 - 1u) / 2u)
+    return oom(m);
+  out_len = a[0]->byte_len * 2u;
+  buf = text_buf(m, out_len);
+  if (buf == NULL)
+    return NULL;
+  hex_encode(a[0]->bytes, a[0]->byte_len, (char *)buf);
+  return val_text(m, buf, out_len);
+}
+
+static const Value *reduce_hex_decode(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  size_t out_len;
+  unsigned char *buf;
+  if (text_blocked(m, OP_HEX_DECODE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_TEXT)
+    return internal(m, "hexDecode on a value that is not Text");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  if (a[0]->byte_len % 2u != 0u)
+    return constant(m, OP_NONE);
+  out_len = a[0]->byte_len / 2u;
+  buf = text_buf(m, out_len);
+  if (buf == NULL)
+    return NULL;
+  if (!hex_decode((const char *)a[0]->bytes, a[0]->byte_len, buf))
+    return constant(m, OP_NONE);
+  return some_val(m, val_bytes(m, buf, out_len));
+}
+
+static const Value *reduce_base64_encode(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  size_t out_len;
+  unsigned char *buf;
+  if (text_blocked(m, OP_BASE64_ENCODE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES)
+    return internal(m, "base64Encode on a value that is not Bytes");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  if (a[0]->byte_len > (~(size_t)0 - 2u) / 4u * 3u)
+    return oom(m);
+  out_len = base64_encoded_len(a[0]->byte_len);
+  buf = text_buf(m, out_len);
+  if (buf == NULL)
+    return NULL;
+  base64_encode(a[0]->bytes, a[0]->byte_len, (char *)buf);
+  return val_text(m, buf, out_len);
+}
+
+static const Value *reduce_base64_decode(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  size_t cap;
+  size_t out_len = 0u;
+  unsigned char *buf;
+  if (text_blocked(m, OP_BASE64_DECODE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_TEXT)
+    return internal(m, "base64Decode on a value that is not Text");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  if (a[0]->byte_len % 4u != 0u)
+    return constant(m, OP_NONE);
+  cap = (a[0]->byte_len / 4u) * 3u;
+  buf = text_buf(m, cap);
+  if (buf == NULL)
+    return NULL;
+  if (!base64_decode((const char *)a[0]->bytes, a[0]->byte_len, buf, &out_len))
+    return constant(m, OP_NONE);
+  return some_val(m, val_bytes(m, buf, out_len));
+}
+
+/* S4 B4 (U5b/U5c, Q-S4-20 (a)): C-core Found/Piece constructors, Piece fold,
+   and pattern text functions (10 total ops). */
+static const Value *pat_make_found(Machine *m, size_t start, size_t end, const Value *val) {
+  return make(m, VAL_OP, OP_FOUND_OF, 0, 3, val_nat(m, (uint64_t)start), val_nat(m, (uint64_t)end), val);
+}
+
+static const Value *pat_make_piece_gap(Machine *m, const Value *text, size_t b_lo, size_t b_hi) {
+  return make(m, VAL_OP, OP_PIECE_GAP, 0, 1, val_text(m, bytes_at(text, b_lo), b_hi - b_lo), NULL, NULL);
+}
+
+static const Value *pat_make_piece_hit(Machine *m, const Value *found_val) {
+  return make(m, VAL_OP, OP_PIECE_HIT, 0, 1, found_val, NULL, NULL);
+}
+
+static const Value *reduce_fold_piece(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *pc = a[2];
+  const Value *out;
+  if (blocked(m, pc, OP_FOLD_PIECE, 0, 0, a, n, &out))
+    return out;
+  if (val_is(pc, OP_PIECE_GAP))
+    return apply_value(m, a[0], pc->args[0]);
+  if (val_is(pc, OP_PIECE_HIT))
+    return apply_value(m, a[1], pc->args[0]);
+  return internal(m, "a fold of a value that is not a Piece");
+}
+
+static const Value *reduce_pat_op(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *pat = a[0];
+  int is_replace = op == OP_PAT_REPLACE_ALL || op == OP_PAT_REPLACE_FIRST;
+  const Value *text = is_replace ? a[2] : a[1];
+  const Value *out = NULL;
+  PatCtx ctx;
+  int neut;
+  int hit = 0;
+  size_t start = 0u;
+  size_t end = 0u;
+  neut = pat_check_neutral(m, pat);
+  if (neut < 0)
+    return NULL;
+  if (neut == 1 || blocked(m, text, op, 0, 0, a, n, &out))
+    return out != NULL ? out : val_op(m, VAL_STUCK, op, 0, 0, a, n);
+  if (text->kind != VAL_TEXT)
+    return internal(m, "a pattern operation on a value that is not a Text");
+  if (!pat_ctx_init(&ctx, m, pat, text))
+    return NULL;
+  if (op == OP_PAT_MATCH_WHOLE) {
+    int stuck = 0;
+    const Value *val;
+    if (!pat_run_whole(&ctx, &hit))
+      return NULL;
+    if (!hit)
+      return constant(m, OP_NONE);
+    val = pat_match_value(&ctx, 1, 0u, ctx.cp_len, &stuck);
+    if (stuck)
+      return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+    if (val == NULL)
+      return NULL;
+    return some_val(m, val);
+  }
+  if (op == OP_PAT_MATCH_PREFIX) {
+    int stuck = 0;
+    const Value *val;
+    if (!pat_run_prefix(&ctx, &hit, &end))
+      return NULL;
+    if (!hit)
+      return constant(m, OP_NONE);
+    val = pat_match_value(&ctx, 0, 0u, end, &stuck);
+    if (stuck)
+      return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+    if (val == NULL)
+      return NULL;
+    return some_val(m, pat_make_found(m, 0u, end, val));
+  }
+  if (op == OP_PAT_FIND) {
+    int stuck = 0;
+    const Value *val;
+    if (!pat_run_find_from(&ctx, 0u, &hit, &start, &end))
+      return NULL;
+    if (!hit)
+      return constant(m, OP_NONE);
+    val = pat_match_value(&ctx, 0, start, end, &stuck);
+    if (stuck)
+      return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+    if (val == NULL)
+      return NULL;
+    return some_val(m, pat_make_found(m, start, end, val));
+  }
+  if (op == OP_PAT_CONTAINS) {
+    if (!pat_run_find_from(&ctx, 0u, &hit, &start, &end))
+      return NULL;
+    return constant(m, hit ? OP_BOOL_TRUE : OP_BOOL_FALSE);
+  }
+  if (op == OP_PAT_REPLACE_FIRST) {
+    const Value *val;
+    const Value *rep;
+    int stuck = 0;
+    size_t pre;
+    size_t suf_off;
+    size_t suf;
+    size_t total;
+    unsigned char *buf;
+    if (!pat_run_find_from(&ctx, 0u, &hit, &start, &end))
+      return NULL;
+    if (!hit)
+      return text;
+    val = pat_match_value(&ctx, 0, start, end, &stuck);
+    if (stuck)
+      return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+    if (val == NULL)
+      return NULL;
+    rep = apply_value(m, a[1], val);
+    if (rep == NULL)
+      return NULL;
+    if (scrut_of(rep) == SCRUT_NEUTRAL)
+      return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+    if (rep->kind != VAL_TEXT)
+      return internal(m, "patReplaceFirst callback did not return a Text");
+    pre = ctx.byte_off[start];
+    suf_off = ctx.byte_off[end];
+    suf = text->byte_len - suf_off;
+    if (rep->byte_len > SIZE_MAX - pre || suf > SIZE_MAX - (pre + rep->byte_len))
+      return oom(m);
+    total = pre + rep->byte_len + suf;
+    if (!spend_bytes(m, total))
+      return NULL;
+    buf = text_buf(m, total);
+    if (buf == NULL)
+      return NULL;
+    bytes_copy(buf, text->bytes, pre);
+    bytes_copy(buf + pre, rep->bytes, rep->byte_len);
+    bytes_copy(buf + pre + rep->byte_len, bytes_at(text, suf_off), suf);
+    return val_text(m, buf, total);
+  }
+  if (op == OP_PAT_COUNT) {
+    uint64_t count = 0u;
+    size_t s = 0u;
+    for (;;) {
+      if (!spend(m, 1u) || !pat_run_find_from(&ctx, s, &hit, &start, &end))
+        return NULL;
+      if (!hit)
+        break;
+      count++;
+      if (end > start)
+        s = end;
+      else if (start == ctx.cp_len)
+        break;
+      else
+        s = start + 1u;
+    }
+    return val_nat(m, count);
+  }
+  if (op == OP_PAT_FIND_ALL) {
+    ValBuf items;
+    size_t s = 0u;
+    buf_init(&items);
+    for (;;) {
+      int stuck = 0;
+      const Value *val;
+      if (!spend(m, 1u) || !pat_run_find_from(&ctx, s, &hit, &start, &end))
+        return NULL;
+      if (!hit)
+        break;
+      val = pat_match_value(&ctx, 0, start, end, &stuck);
+      if (stuck)
+        return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+      if (val == NULL)
+        return NULL;
+      if (!buf_push(m, &items, pat_make_found(m, start, end, val)))
+        return NULL;
+      if (end > start)
+        s = end;
+      else if (start == ctx.cp_len)
+        break;
+      else
+        s = start + 1u;
+    }
+    return build_list(m, items.items, items.count, constant(m, OP_NIL));
+  }
+  if (op == OP_PAT_SPLIT) {
+    ValBuf items;
+    size_t s = 0u;
+    size_t gap = 0u;
+    buf_init(&items);
+    for (;;) {
+      if (!spend(m, 1u) || !pat_run_find_from(&ctx, s, &hit, &start, &end))
+        return NULL;
+      if (!hit)
+        break;
+      if (!buf_push(m, &items, val_text(m, bytes_at(text, ctx.byte_off[gap]), ctx.byte_off[start] - ctx.byte_off[gap])))
+        return NULL;
+      gap = end;
+      if (end > start)
+        s = end;
+      else if (start == ctx.cp_len)
+        break;
+      else
+        s = start + 1u;
+    }
+    if (!buf_push(m, &items, val_text(m, bytes_at(text, ctx.byte_off[gap]), ctx.byte_off[ctx.cp_len] - ctx.byte_off[gap])))
+      return NULL;
+    return build_list(m, items.items, items.count, constant(m, OP_NIL));
+  }
+  if (op == OP_PAT_SCAN) {
+    ValBuf items;
+    size_t s = 0u;
+    size_t gap = 0u;
+    buf_init(&items);
+    for (;;) {
+      int stuck = 0;
+      const Value *val;
+      const Value *fv;
+      if (!spend(m, 1u) || !pat_run_find_from(&ctx, s, &hit, &start, &end))
+        return NULL;
+      if (!hit)
+        break;
+      val = pat_match_value(&ctx, 0, start, end, &stuck);
+      if (stuck)
+        return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+      if (val == NULL)
+        return NULL;
+      if (!buf_push(m, &items, pat_make_piece_gap(m, text, ctx.byte_off[gap], ctx.byte_off[start])))
+        return NULL;
+      fv = pat_make_found(m, start, end, val);
+      if (!buf_push(m, &items, pat_make_piece_hit(m, fv)))
+        return NULL;
+      gap = end;
+      if (end > start)
+        s = end;
+      else if (start == ctx.cp_len)
+        break;
+      else
+        s = start + 1u;
+    }
+    if (!buf_push(m, &items, pat_make_piece_gap(m, text, ctx.byte_off[gap], ctx.byte_off[ctx.cp_len])))
+      return NULL;
+    return build_list(m, items.items, items.count, constant(m, OP_NIL));
+  }
+  if (op == OP_PAT_REPLACE_ALL) {
+    ValBuf parts;
+    size_t s = 0u;
+    size_t gap = 0u;
+    size_t total = 0u;
+    uint32_t hits = 0u;
+    unsigned char *buf;
+    size_t pos = 0u;
+    uint32_t i;
+    buf_init(&parts);
+    for (;;) {
+      int stuck = 0;
+      const Value *gv;
+      const Value *val;
+      const Value *rep;
+      if (!spend(m, 1u) || !pat_run_find_from(&ctx, s, &hit, &start, &end))
+        return NULL;
+      if (!hit)
+        break;
+      val = pat_match_value(&ctx, 0, start, end, &stuck);
+      if (stuck)
+        return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+      if (val == NULL)
+        return NULL;
+      gv = val_text(m, bytes_at(text, ctx.byte_off[gap]), ctx.byte_off[start] - ctx.byte_off[gap]);
+      if (!buf_push(m, &parts, gv))
+        return NULL;
+      if (gv->byte_len > SIZE_MAX - total)
+        return oom(m);
+      total += gv->byte_len;
+      rep = apply_value(m, a[1], val);
+      if (rep == NULL)
+        return NULL;
+      if (scrut_of(rep) == SCRUT_NEUTRAL)
+        return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+      if (rep->kind != VAL_TEXT)
+        return internal(m, "patReplaceAll callback did not return a Text");
+      if (!buf_push(m, &parts, rep))
+        return NULL;
+      if (rep->byte_len > SIZE_MAX - total)
+        return oom(m);
+      total += rep->byte_len;
+      hits++;
+      gap = end;
+      if (end > start)
+        s = end;
+      else if (start == ctx.cp_len)
+        break;
+      else
+        s = start + 1u;
+    }
+    if (hits == 0u)
+      return text;
+    {
+      const Value *tail = val_text(m, bytes_at(text, ctx.byte_off[gap]), ctx.byte_off[ctx.cp_len] - ctx.byte_off[gap]);
+      if (!buf_push(m, &parts, tail))
+        return NULL;
+      if (tail->byte_len > SIZE_MAX - total)
+        return oom(m);
+      total += tail->byte_len;
+    }
+    if (!spend_bytes(m, total))
+      return NULL;
+    buf = text_buf(m, total);
+    if (buf == NULL)
+      return NULL;
+    for (i = 0u; i < parts.count; i++) {
+      bytes_copy(buf + pos, parts.items[i]->bytes, parts.items[i]->byte_len);
+      pos += parts.items[i]->byte_len;
+    }
+    return val_text(m, buf, total);
+  }
+  return internal(m, "an unknown pattern operation");
 }
 
 static const Value *reduce_proj(Machine *m, uint32_t inst, uint32_t field, const Value *const *a, uint32_t n) {
@@ -1621,6 +2909,925 @@ static const Value *reduce_kmap_set(Machine *m, const Value *const *a, uint32_t 
   return val_op(m, VAL_OP, OP_KMAP_OF, 0, 0, items, count);
 }
 
+/* Total order on guest Map keys (S4 B2, Q-S4-4 (a)): Nat by u64, Int by
+   bigint_cmp, Text and Bytes by unsigned bytes then length. */
+static int gmap_cmp(const Value *a, const Value *b, int *out) {
+  if (a->kind != b->kind)
+    return 0;
+  if (a->kind == VAL_NAT) {
+    *out = a->nat < b->nat ? -1 : a->nat > b->nat ? 1 : 0;
+    return 1;
+  }
+  if (a->kind == VAL_INT) {
+    *out = bigint_cmp(&a->bigint, &b->bigint);
+    return 1;
+  }
+  if (a->kind == VAL_TEXT || a->kind == VAL_BYTES) {
+    size_t min_len = a->byte_len < b->byte_len ? a->byte_len : b->byte_len;
+    int cmp = min_len == 0u ? 0 : memcmp(a->bytes, b->bytes, min_len);
+    if (cmp != 0)
+      *out = cmp < 0 ? -1 : 1;
+    else
+      *out = a->byte_len < b->byte_len ? -1 : a->byte_len > b->byte_len ? 1 : 0;
+    return 1;
+  }
+  return 0;
+}
+
+/* Binary search for KEY in a sorted OP_GMAP_OF pair array. */
+static int gmap_find(const Value *map, const Value *key, uint32_t *pos, int *found) {
+  uint32_t lo = 0;
+  uint32_t hi = map->argc / 2u;
+  *found = 0;
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2u;
+    int ord = 0;
+    if (!gmap_cmp(map->args[mid * 2u], key, &ord))
+      return 0;
+    if (ord == 0) {
+      *pos = mid;
+      *found = 1;
+      return 1;
+    }
+    if (ord < 0)
+      lo = mid + 1u;
+    else
+      hi = mid;
+  }
+  *pos = lo;
+  return 1;
+}
+
+/* mapInsert m k v: inserts or replaces K with V, keeping sorted order. */
+static const Value *reduce_map_insert(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *map = a[0];
+  const Value *out;
+  const Value **items;
+  uint32_t pos = 0;
+  uint32_t new_argc;
+  int found = 0;
+  if (blocked(m, map, OP_MAP_INSERT, 0, 0, a, n, &out) || blocked(m, a[1], OP_MAP_INSERT, 0, 0, a, n, &out))
+    return out;
+  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
+    return internal(m, "a mapInsert of a value that is not a map");
+  if (!spend(m, 1))
+    return NULL;
+  if (!gmap_find(map, a[1], &pos, &found))
+    return internal(m, "a mapInsert with an invalid key");
+  new_argc = found ? map->argc : map->argc + 2u;
+  items = arena_alloc(m->arena, (size_t)new_argc * sizeof *items);
+  if (items == NULL)
+    return oom(m);
+  if (found) {
+    memcpy(items, map->args, (size_t)map->argc * sizeof *items);
+    items[pos * 2u] = a[1];
+    items[pos * 2u + 1u] = a[2];
+  } else {
+    uint32_t before = pos * 2u;
+    uint32_t after = map->argc - before;
+    if (before > 0u)
+      memcpy(items, map->args, (size_t)before * sizeof *items);
+    items[before] = a[1];
+    items[before + 1u] = a[2];
+    if (after > 0u)
+      memcpy(items + before + 2u, map->args + before, (size_t)after * sizeof *items);
+  }
+  return val_op(m, VAL_OP, OP_GMAP_OF, 0, 0, items, new_argc);
+}
+
+/* mapDelete m k: removes K if present; absent key is a no-op. */
+static const Value *reduce_map_delete(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *map = a[0];
+  const Value *out;
+  const Value **items;
+  uint32_t pos = 0;
+  uint32_t new_argc;
+  uint32_t before;
+  uint32_t after;
+  int found = 0;
+  if (blocked(m, map, OP_MAP_DELETE, 0, 0, a, n, &out) || blocked(m, a[1], OP_MAP_DELETE, 0, 0, a, n, &out))
+    return out;
+  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
+    return internal(m, "a mapDelete of a value that is not a map");
+  if (!spend(m, 1))
+    return NULL;
+  if (!gmap_find(map, a[1], &pos, &found))
+    return internal(m, "a mapDelete with an invalid key");
+  if (!found)
+    return map;
+  new_argc = map->argc - 2u;
+  if (new_argc == 0u)
+    return val_op(m, VAL_OP, OP_GMAP_OF, 0, 0, NULL, 0u);
+  items = arena_alloc(m->arena, (size_t)new_argc * sizeof *items);
+  if (items == NULL)
+    return oom(m);
+  before = pos * 2u;
+  after = new_argc - before;
+  if (before > 0u)
+    memcpy(items, map->args, (size_t)before * sizeof *items);
+  if (after > 0u)
+    memcpy(items + before, map->args + before + 2u, (size_t)after * sizeof *items);
+  return val_op(m, VAL_OP, OP_GMAP_OF, 0, 0, items, new_argc);
+}
+
+/* mapLookup m k: some v if found, else none (E-4). */
+static const Value *reduce_map_lookup(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *map = a[0];
+  const Value *out;
+  uint32_t pos = 0;
+  int found = 0;
+  if (blocked(m, map, OP_MAP_LOOKUP, 0, 0, a, n, &out) || blocked(m, a[1], OP_MAP_LOOKUP, 0, 0, a, n, &out))
+    return out;
+  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
+    return internal(m, "a mapLookup of a value that is not a map");
+  if (!spend(m, 1))
+    return NULL;
+  if (!gmap_find(map, a[1], &pos, &found))
+    return internal(m, "a mapLookup with an invalid key");
+  return found ? make(m, VAL_OP, OP_SOME, 0, 1, map->args[pos * 2u + 1u], NULL, NULL) : constant(m, OP_NONE);
+}
+
+/* mapFold f z m: right fold over ascending keys, f k0 v0 (f k1 v1 (... z)),
+   matching fold on List so cons k acc yields ascending keys in O(n). */
+static const Value *reduce_map_fold(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *map = a[2];
+  const Value *out;
+  const Value *acc;
+  uint32_t i;
+  if (blocked(m, map, OP_MAP_FOLD, 0, 0, a, n, &out))
+    return out;
+  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
+    return internal(m, "a mapFold of a value that is not a map");
+  acc = a[1];
+  for (i = map->argc; i >= 2u && acc != NULL; i -= 2u) {
+    const Value *step;
+    if (!spend(m, 1))
+      return NULL;
+    step = apply_value(m, a[0], map->args[i - 2u]);
+    if (step == NULL)
+      return NULL;
+    step = apply_value(m, step, map->args[i - 1u]);
+    if (step == NULL)
+      return NULL;
+    acc = apply_value(m, step, acc);
+  }
+  return acc;
+}
+
+/* mapSize m: number of entries as Nat. */
+static const Value *reduce_map_size(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *map = a[0];
+  const Value *out;
+  if (blocked(m, map, OP_MAP_SIZE, 0, 0, a, n, &out))
+    return out;
+  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
+    return internal(m, "a mapSize of a value that is not a map");
+  return val_nat(m, map->argc / 2u);
+}
+
+/* S4 B5 (U6, Q-S4-1 (a), Q-S4-7 (a)): strict RFC 8259 JSON ops, sink and
+   canonical printer. */
+static int is_json_val(const Value *v) {
+  return val_is(v, OP_JSON_NULL) || val_is(v, OP_JSON_BOOL) || val_is(v, OP_JSON_INT) ||
+         val_is(v, OP_JSON_DEC_OF) || val_is(v, OP_JSON_TEXT) || val_is(v, OP_JSON_ARRAY) ||
+         val_is(v, OP_JSON_OBJECT);
+}
+
+static const Value *reduce_json_decimal(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *s = a[0];
+  int is_int = 0;
+  size_t matched;
+  if (text_blocked(m, OP_JSON_DECIMAL, a, n, &out))
+    return out;
+  if (s->kind != VAL_TEXT)
+    return internal(m, "jsonDecimal on a value that is not Text");
+  if (!spend_bytes(m, s->byte_len))
+    return NULL;
+  matched = json_number_scan(s->byte_len == 0u ? "" : (const char *)s->bytes, s->byte_len, &is_int);
+  if (matched == 0u || matched != s->byte_len)
+    return constant(m, OP_NONE);
+  if (is_int) {
+    BigInt bi;
+    int no_mem = 0;
+    if (!spend_square(m, s->byte_len / 9u + 1u))
+      return NULL;
+    if (!bigint_parse_dec(m->arena, (const char *)s->bytes, s->byte_len, &bi, &no_mem))
+      return no_mem ? oom(m) : internal(m, "jsonDecimal integer parse failed");
+    return some_val(m, make(m, VAL_OP, OP_JSON_INT, 0, 1, val_int(m, bi), NULL, NULL));
+  }
+  return some_val(m, make(m, VAL_OP, OP_JSON_DEC_OF, 0, 1, s, NULL, NULL));
+}
+
+static const Value *reduce_json_accessor(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  const Value *v = a[0];
+  const Value *out;
+  if (blocked(m, v, op, 0, 0, a, n, &out))
+    return out;
+  if (!is_json_val(v))
+    return internal(m, "a Json accessor on a value that is not Json");
+  if (!spend(m, 1))
+    return NULL;
+  if (op == OP_JSON_IS_NULL)
+    return bool_val(m, val_is(v, OP_JSON_NULL));
+  if (op == OP_JSON_AS_BOOL)
+    return val_is(v, OP_JSON_BOOL) ? some_val(m, v->args[0]) : constant(m, OP_NONE);
+  if (op == OP_JSON_AS_INT)
+    return val_is(v, OP_JSON_INT) ? some_val(m, v->args[0]) : constant(m, OP_NONE);
+  if (op == OP_JSON_AS_DECIMAL)
+    return val_is(v, OP_JSON_DEC_OF) ? some_val(m, v->args[0]) : constant(m, OP_NONE);
+  if (op == OP_JSON_AS_TEXT)
+    return val_is(v, OP_JSON_TEXT) ? some_val(m, v->args[0]) : constant(m, OP_NONE);
+  if (op == OP_JSON_AS_ARRAY)
+    return val_is(v, OP_JSON_ARRAY) ? some_val(m, v->args[0]) : constant(m, OP_NONE);
+  if (op == OP_JSON_AS_OBJECT)
+    return val_is(v, OP_JSON_OBJECT) ? some_val(m, v->args[0]) : constant(m, OP_NONE);
+  return internal(m, "an unknown Json accessor");
+}
+
+static const Value *reduce_json_field(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *v = a[0];
+  const Value *map;
+  const Value *out;
+  uint32_t pos = 0u;
+  int found = 0;
+  if (text_blocked(m, OP_JSON_FIELD, a, n, &out))
+    return out;
+  if (!is_json_val(v))
+    return internal(m, "jsonField on a value that is not Json");
+  if (a[1]->kind != VAL_TEXT)
+    return internal(m, "jsonField with a key that is not Text");
+  if (!val_is(v, OP_JSON_OBJECT)) {
+    if (!spend(m, 1))
+      return NULL;
+    return constant(m, OP_NONE);
+  }
+  map = v->args[0];
+  if (blocked(m, map, OP_JSON_FIELD, 0, 0, a, n, &out))
+    return out;
+  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
+    return internal(m, "jsonField on an object that is not a Map");
+  if (!spend(m, 1))
+    return NULL;
+  if (!gmap_find(map, a[1], &pos, &found))
+    return internal(m, "jsonField with an invalid key");
+  return found ? some_val(m, map->args[pos * 2u + 1u]) : constant(m, OP_NONE);
+}
+
+static const Value *reduce_json_index(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *v = a[0];
+  const Value *xs;
+  const Value *out;
+  uint64_t i;
+  if (text_blocked(m, OP_JSON_INDEX, a, n, &out))
+    return out;
+  if (!is_json_val(v))
+    return internal(m, "jsonIndex on a value that is not Json");
+  if (a[1]->kind != VAL_NAT)
+    return internal(m, "jsonIndex with an index that is not Nat");
+  if (!spend(m, 1))
+    return NULL;
+  if (!val_is(v, OP_JSON_ARRAY))
+    return constant(m, OP_NONE);
+  xs = v->args[0];
+  if (blocked(m, xs, OP_JSON_INDEX, 0, 0, a, n, &out))
+    return out;
+  for (i = a[1]->nat; i > 0u && val_is(xs, OP_CONS); i--) {
+    if (!spend(m, 1))
+      return NULL;
+    xs = xs->args[1];
+  }
+  if (val_is(xs, OP_CONS))
+    return some_val(m, xs->args[0]);
+  if (blocked(m, xs, OP_JSON_INDEX, 0, 0, a, n, &out))
+    return out;
+  return val_is(xs, OP_NIL) ? constant(m, OP_NONE) : internal(m, "jsonIndex on a list that does not end in nil");
+}
+
+typedef struct {
+  Machine *m;
+  int failed;
+  int sentinel;
+} JsonSinkCtx;
+
+typedef struct JsonItem {
+  const Value *val;
+  struct JsonItem *prev;
+} JsonItem;
+
+typedef struct {
+  JsonItem *last;
+} JsonArr;
+
+typedef struct {
+  const Value **items;
+  uint32_t count;
+  uint32_t cap;
+} JsonObj;
+
+static const Value *jsink_copy_text(JsonSinkCtx *c, const char *utf8, size_t len) {
+  unsigned char *buf = text_buf(c->m, len);
+  const Value *v;
+  if (buf == NULL) {
+    c->failed = 1;
+    return NULL;
+  }
+  bytes_copy(buf, (const unsigned char *)utf8, len);
+  v = val_text(c->m, buf, len);
+  if (v == NULL)
+    c->failed = 1;
+  return v;
+}
+
+static void *jsink_null(void *vp) {
+  JsonSinkCtx *c = vp;
+  const Value *v;
+  if (c->failed || !spend(c->m, 1)) {
+    c->failed = 1;
+    return NULL;
+  }
+  v = constant(c->m, OP_JSON_NULL);
+  if (v == NULL)
+    c->failed = 1;
+  return (void *)v;
+}
+
+static void *jsink_bool(void *vp, int b) {
+  JsonSinkCtx *c = vp;
+  const Value *v;
+  if (c->failed || !spend(c->m, 1)) {
+    c->failed = 1;
+    return NULL;
+  }
+  v = make(c->m, VAL_OP, OP_JSON_BOOL, 0, 1, bool_val(c->m, b), NULL, NULL);
+  if (v == NULL)
+    c->failed = 1;
+  return (void *)v;
+}
+
+static void *jsink_int(void *vp, const char *digits, size_t len) {
+  JsonSinkCtx *c = vp;
+  BigInt bi;
+  int no_mem = 0;
+  const Value *v;
+  if (c->failed || !spend_square(c->m, len / 9u + 1u)) {
+    c->failed = 1;
+    return NULL;
+  }
+  if (!bigint_parse_dec(c->m->arena, digits, len, &bi, &no_mem)) {
+    if (no_mem)
+      oom(c->m);
+    else
+      internal(c->m, "json integer parse failed");
+    c->failed = 1;
+    return NULL;
+  }
+  v = make(c->m, VAL_OP, OP_JSON_INT, 0, 1, val_int(c->m, bi), NULL, NULL);
+  if (v == NULL)
+    c->failed = 1;
+  return (void *)v;
+}
+
+static void *jsink_decimal(void *vp, const char *text, size_t len) {
+  JsonSinkCtx *c = vp;
+  const Value *s;
+  const Value *v;
+  if (c->failed || !spend_bytes(c->m, len)) {
+    c->failed = 1;
+    return NULL;
+  }
+  s = jsink_copy_text(c, text, len);
+  if (s == NULL)
+    return NULL;
+  v = make(c->m, VAL_OP, OP_JSON_DEC_OF, 0, 1, s, NULL, NULL);
+  if (v == NULL)
+    c->failed = 1;
+  return (void *)v;
+}
+
+static void *jsink_text(void *vp, const char *utf8, size_t len) {
+  JsonSinkCtx *c = vp;
+  const Value *s;
+  const Value *v;
+  if (c->failed || !spend_bytes(c->m, len)) {
+    c->failed = 1;
+    return NULL;
+  }
+  s = jsink_copy_text(c, utf8, len);
+  if (s == NULL)
+    return NULL;
+  v = make(c->m, VAL_OP, OP_JSON_TEXT, 0, 1, s, NULL, NULL);
+  if (v == NULL)
+    c->failed = 1;
+  return (void *)v;
+}
+
+static void *jsink_array_new(void *vp) {
+  JsonSinkCtx *c = vp;
+  JsonArr *arr;
+  if (c->failed || !spend(c->m, 1)) {
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  arr = arena_alloc(c->m->arena, sizeof *arr);
+  if (arr == NULL) {
+    oom(c->m);
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  arr->last = NULL;
+  return arr;
+}
+
+static void *jsink_array_push(void *vp, void *arrp, void *item) {
+  JsonSinkCtx *c = vp;
+  JsonArr *arr = arrp;
+  JsonItem *node;
+  if (c->failed || arrp == &c->sentinel || !spend(c->m, 1)) {
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  node = arena_alloc(c->m->arena, sizeof *node);
+  if (node == NULL) {
+    oom(c->m);
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  node->val = (const Value *)item;
+  node->prev = arr->last;
+  arr->last = node;
+  return arr;
+}
+
+static void *jsink_array_end(void *vp, void *arrp) {
+  JsonSinkCtx *c = vp;
+  JsonArr *arr = arrp;
+  JsonItem *cur;
+  const Value *xs;
+  const Value *v;
+  if (c->failed || arrp == &c->sentinel) {
+    c->failed = 1;
+    return NULL;
+  }
+  xs = constant(c->m, OP_NIL);
+  if (xs == NULL) {
+    c->failed = 1;
+    return NULL;
+  }
+  for (cur = arr->last; cur != NULL; cur = cur->prev) {
+    if (!spend(c->m, 1)) {
+      c->failed = 1;
+      return NULL;
+    }
+    xs = make(c->m, VAL_OP, OP_CONS, 0, 2, cur->val, xs, NULL);
+    if (xs == NULL) {
+      c->failed = 1;
+      return NULL;
+    }
+  }
+  v = make(c->m, VAL_OP, OP_JSON_ARRAY, 0, 1, xs, NULL, NULL);
+  if (v == NULL)
+    c->failed = 1;
+  return (void *)v;
+}
+
+static int jsink_obj_find(const JsonObj *o, const Value *key, uint32_t *pos) {
+  uint32_t lo = 0u;
+  uint32_t hi = o->count;
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2u;
+    int ord = 0;
+    gmap_cmp(o->items[mid * 2u], key, &ord);
+    if (ord == 0) {
+      *pos = mid;
+      return 1;
+    }
+    if (ord < 0)
+      lo = mid + 1u;
+    else
+      hi = mid;
+  }
+  *pos = lo;
+  return 0;
+}
+
+static void *jsink_object_new(void *vp) {
+  JsonSinkCtx *c = vp;
+  JsonObj *o;
+  if (c->failed || !spend(c->m, 1)) {
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  o = arena_alloc(c->m->arena, sizeof *o);
+  if (o == NULL) {
+    oom(c->m);
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  o->items = NULL;
+  o->count = 0u;
+  o->cap = 0u;
+  return o;
+}
+
+static void *jsink_object_key(void *vp, void *objp, const char *utf8, size_t len, int *dup) {
+  JsonSinkCtx *c = vp;
+  JsonObj *o = objp;
+  const Value *k;
+  uint32_t pos = 0u;
+  *dup = 0;
+  if (c->failed || objp == &c->sentinel || !spend_bytes(c->m, len)) {
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  k = jsink_copy_text(c, utf8, len);
+  if (k == NULL)
+    return &c->sentinel;
+  if (jsink_obj_find(o, k, &pos))
+    *dup = 1;
+  return (void *)k;
+}
+
+static void *jsink_object_put(void *vp, void *objp, void *keyp, void *item) {
+  JsonSinkCtx *c = vp;
+  JsonObj *o = objp;
+  const Value *k = keyp;
+  uint32_t pos = 0u;
+  if (c->failed || objp == &c->sentinel || keyp == &c->sentinel) {
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  if (!spend(c->m, (uint64_t)o->count + 1u)) {
+    c->failed = 1;
+    return &c->sentinel;
+  }
+  if (o->count == o->cap) {
+    uint32_t new_cap = o->cap == 0u ? 8u : o->cap * 2u;
+    const Value **fresh;
+    if (new_cap <= o->cap || new_cap > UINT32_MAX / 2u) {
+      oom(c->m);
+      c->failed = 1;
+      return &c->sentinel;
+    }
+    fresh = arena_alloc(c->m->arena, (size_t)new_cap * 2u * sizeof *fresh);
+    if (fresh == NULL) {
+      oom(c->m);
+      c->failed = 1;
+      return &c->sentinel;
+    }
+    if (o->count > 0u)
+      memcpy(fresh, o->items, (size_t)o->count * 2u * sizeof *fresh);
+    o->items = fresh;
+    o->cap = new_cap;
+  }
+  jsink_obj_find(o, k, &pos);
+  if (pos < o->count)
+    memmove(o->items + (pos + 1u) * 2u, o->items + pos * 2u, (size_t)(o->count - pos) * 2u * sizeof *o->items);
+  o->items[pos * 2u] = k;
+  o->items[pos * 2u + 1u] = (const Value *)item;
+  o->count++;
+  return o;
+}
+
+static void *jsink_object_end(void *vp, void *objp) {
+  JsonSinkCtx *c = vp;
+  JsonObj *o = objp;
+  const Value *map;
+  const Value *v;
+  if (c->failed || objp == &c->sentinel) {
+    c->failed = 1;
+    return NULL;
+  }
+  map = val_op(c->m, VAL_OP, OP_GMAP_OF, 0, 0, o->items, o->count * 2u);
+  if (map == NULL) {
+    c->failed = 1;
+    return NULL;
+  }
+  v = make(c->m, VAL_OP, OP_JSON_OBJECT, 0, 1, map, NULL, NULL);
+  if (v == NULL)
+    c->failed = 1;
+  return (void *)v;
+}
+
+/* 1 on valid JSON (*VAL_OUT set), 0 on JSON error (*ERR_OUT set), -1 on diag. */
+static int json_run_parse(Machine *m, const Value *s, const Value **val_out, JsonError *err_out) {
+  JsonSinkCtx ctx;
+  JsonSink sink;
+  char *scratch;
+  void *res;
+  if (!spend_bytes(m, s->byte_len))
+    return -1;
+  scratch = (char *)text_buf(m, s->byte_len);
+  if (scratch == NULL)
+    return -1;
+  ctx.m = m;
+  ctx.failed = 0;
+  ctx.sentinel = 0;
+  sink.ctx = &ctx;
+  sink.null_value = jsink_null;
+  sink.bool_value = jsink_bool;
+  sink.int_value = jsink_int;
+  sink.decimal_value = jsink_decimal;
+  sink.text_value = jsink_text;
+  sink.array_new = jsink_array_new;
+  sink.array_push = jsink_array_push;
+  sink.array_end = jsink_array_end;
+  sink.object_new = jsink_object_new;
+  sink.object_key = jsink_object_key;
+  sink.object_put = jsink_object_put;
+  sink.object_end = jsink_object_end;
+  err_out->kind = JSON_ERR_UNEXPECTED;
+  err_out->offset = 0u;
+  res = json_parse(s->byte_len == 0u ? "" : (const char *)s->bytes, s->byte_len, scratch, &sink, err_out);
+  if (ctx.failed)
+    return -1;
+  if (res == NULL)
+    return 0;
+  *val_out = (const Value *)res;
+  return 1;
+}
+
+static size_t utf8_cp_offset(const unsigned char *bytes, size_t byte_off) {
+  size_t i;
+  size_t cp = 0u;
+  for (i = 0u; i < byte_off; i++) {
+    if ((bytes[i] & 0xC0u) != 0x80u)
+      cp++;
+  }
+  return cp;
+}
+
+static const Value *reduce_json_decode(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *val = NULL;
+  JsonError err;
+  int rc;
+  if (text_blocked(m, OP_JSON_DECODE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_TEXT)
+    return internal(m, "jsonDecode on a value that is not Text");
+  rc = json_run_parse(m, a[0], &val, &err);
+  if (rc < 0)
+    return NULL;
+  return rc == 1 ? some_val(m, val) : constant(m, OP_NONE);
+}
+
+static const Value *reduce_json_error(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *val = NULL;
+  JsonError err;
+  size_t cp_off;
+  int rc;
+  if (text_blocked(m, OP_JSON_ERROR, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_TEXT)
+    return internal(m, "jsonError on a value that is not Text");
+  rc = json_run_parse(m, a[0], &val, &err);
+  if (rc < 0)
+    return NULL;
+  if (rc == 1)
+    return constant(m, OP_NONE);
+  cp_off = utf8_cp_offset(a[0]->bytes, err.offset);
+  return some_val(m, make(m, VAL_OP, OP_PAIR, 0, 2, val_nat(m, (uint64_t)err.kind), val_nat(m, (uint64_t)cp_off), NULL));
+}
+
+typedef struct {
+  unsigned char *data;
+  size_t len;
+  size_t cap;
+} JsonBuf;
+
+static int jbuf_reserve(Machine *m, JsonBuf *b, size_t need) {
+  size_t total;
+  size_t new_cap;
+  unsigned char *fresh;
+  if (need > ~(size_t)0 - b->len) {
+    oom(m);
+    return 0;
+  }
+  total = b->len + need;
+  if (total <= b->cap)
+    return 1;
+  new_cap = b->cap == 0u ? 64u : b->cap;
+  while (new_cap < total) {
+    if (new_cap > (~(size_t)0) / 2u) {
+      new_cap = total;
+      break;
+    }
+    new_cap *= 2u;
+  }
+  fresh = arena_alloc(m->arena, new_cap);
+  if (fresh == NULL) {
+    oom(m);
+    return 0;
+  }
+  if (b->len > 0u)
+    memcpy(fresh, b->data, b->len);
+  b->data = fresh;
+  b->cap = new_cap;
+  return 1;
+}
+
+static int jbuf_putc(Machine *m, JsonBuf *b, char ch) {
+  if (!jbuf_reserve(m, b, 1u))
+    return 0;
+  b->data[b->len++] = (unsigned char)ch;
+  return 1;
+}
+
+static int jbuf_puts(Machine *m, JsonBuf *b, const char *s, size_t len) {
+  if (!jbuf_reserve(m, b, len))
+    return 0;
+  bytes_copy(b->data + b->len, (const unsigned char *)s, len);
+  b->len += len;
+  return 1;
+}
+
+static int jbuf_put_quoted(Machine *m, JsonBuf *b, const unsigned char *utf8, size_t len) {
+  size_t qlen;
+  const char *src = len == 0u ? "" : (const char *)utf8;
+  if (len > (~(size_t)0 - 2u) / 6u) {
+    oom(m);
+    return 0;
+  }
+  qlen = json_quoted_len(src, len);
+  if (!jbuf_reserve(m, b, qlen))
+    return 0;
+  json_quote(src, len, (char *)(b->data + b->len));
+  b->len += qlen;
+  return 1;
+}
+
+static int json_print_val(Machine *m, JsonBuf *b, const Value *v, int *stuck) {
+  int ok = 1;
+  if (scrut_of(v) == SCRUT_NEUTRAL) {
+    *stuck = 1;
+    return 0;
+  }
+  if (!enter(m))
+    return 0;
+  if (!spend(m, 1)) {
+    m->depth--;
+    return 0;
+  }
+  if (val_is(v, OP_JSON_NULL)) {
+    ok = jbuf_puts(m, b, "null", 4u);
+  } else if (val_is(v, OP_JSON_BOOL)) {
+    const Value *arg = v->args[0];
+    if (scrut_of(arg) == SCRUT_NEUTRAL) {
+      *stuck = 1;
+      ok = 0;
+    } else if (val_is(arg, OP_BOOL_TRUE)) {
+      ok = jbuf_puts(m, b, "true", 4u);
+    } else if (val_is(arg, OP_BOOL_FALSE)) {
+      ok = jbuf_puts(m, b, "false", 5u);
+    } else {
+      internal(m, "jsonPrint on a non-Bool payload");
+      ok = 0;
+    }
+  } else if (val_is(v, OP_JSON_INT)) {
+    const Value *arg = v->args[0];
+    if (scrut_of(arg) == SCRUT_NEUTRAL) {
+      *stuck = 1;
+      ok = 0;
+    } else if (arg->kind != VAL_INT) {
+      internal(m, "jsonPrint on a non-Int payload");
+      ok = 0;
+    } else {
+      char *dec = NULL;
+      size_t dlen = 0u;
+      if (!spend_square(m, arg->bigint.len)) {
+        ok = 0;
+      } else if (!bigint_to_dec(m->arena, &arg->bigint, &dec, &dlen)) {
+        oom(m);
+        ok = 0;
+      } else {
+        ok = jbuf_puts(m, b, dec, dlen);
+      }
+    }
+  } else if (val_is(v, OP_JSON_DEC_OF)) {
+    const Value *arg = v->args[0];
+    if (scrut_of(arg) == SCRUT_NEUTRAL) {
+      *stuck = 1;
+      ok = 0;
+    } else if (arg->kind != VAL_TEXT) {
+      internal(m, "jsonPrint on a non-Text decimal payload");
+      ok = 0;
+    } else if (!spend_bytes(m, arg->byte_len)) {
+      ok = 0;
+    } else {
+      ok = jbuf_puts(m, b, arg->byte_len == 0u ? "" : (const char *)arg->bytes, arg->byte_len);
+    }
+  } else if (val_is(v, OP_JSON_TEXT)) {
+    const Value *arg = v->args[0];
+    if (scrut_of(arg) == SCRUT_NEUTRAL) {
+      *stuck = 1;
+      ok = 0;
+    } else if (arg->kind != VAL_TEXT) {
+      internal(m, "jsonPrint on a non-Text payload");
+      ok = 0;
+    } else if (!spend_bytes(m, arg->byte_len)) {
+      ok = 0;
+    } else {
+      ok = jbuf_put_quoted(m, b, arg->bytes, arg->byte_len);
+    }
+  } else if (val_is(v, OP_JSON_ARRAY)) {
+    const Value *xs = v->args[0];
+    int first = 1;
+    ok = jbuf_putc(m, b, '[');
+    while (ok) {
+      if (scrut_of(xs) == SCRUT_NEUTRAL) {
+        *stuck = 1;
+        ok = 0;
+        break;
+      }
+      if (val_is(xs, OP_NIL))
+        break;
+      if (!val_is(xs, OP_CONS)) {
+        internal(m, "jsonPrint on an array that is not a List");
+        ok = 0;
+        break;
+      }
+      if (!spend(m, 1)) {
+        ok = 0;
+        break;
+      }
+      if (!first && !jbuf_putc(m, b, ',')) {
+        ok = 0;
+        break;
+      }
+      first = 0;
+      if (!json_print_val(m, b, xs->args[0], stuck)) {
+        ok = 0;
+        break;
+      }
+      xs = xs->args[1];
+    }
+    if (ok)
+      ok = jbuf_putc(m, b, ']');
+  } else if (val_is(v, OP_JSON_OBJECT)) {
+    const Value *map = v->args[0];
+    if (scrut_of(map) == SCRUT_NEUTRAL) {
+      *stuck = 1;
+      ok = 0;
+    } else if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u) {
+      internal(m, "jsonPrint on an object that is not a Map");
+      ok = 0;
+    } else {
+      uint32_t i;
+      ok = jbuf_putc(m, b, '{');
+      for (i = 0u; i < map->argc && ok; i += 2u) {
+        const Value *key = map->args[i];
+        const Value *val = map->args[i + 1u];
+        if (scrut_of(key) == SCRUT_NEUTRAL) {
+          *stuck = 1;
+          ok = 0;
+          break;
+        }
+        if (key->kind != VAL_TEXT) {
+          internal(m, "jsonPrint on an object key that is not Text");
+          ok = 0;
+          break;
+        }
+        if (!spend_bytes(m, key->byte_len)) {
+          ok = 0;
+          break;
+        }
+        if (i > 0u && !jbuf_putc(m, b, ',')) {
+          ok = 0;
+          break;
+        }
+        if (!jbuf_put_quoted(m, b, key->bytes, key->byte_len) || !jbuf_putc(m, b, ':')) {
+          ok = 0;
+          break;
+        }
+        if (!json_print_val(m, b, val, stuck)) {
+          ok = 0;
+          break;
+        }
+      }
+      if (ok)
+        ok = jbuf_putc(m, b, '}');
+    }
+  } else {
+    internal(m, "jsonPrint on a value that is not Json");
+    ok = 0;
+  }
+  m->depth--;
+  return ok;
+}
+
+static const Value *reduce_json_print(Machine *m, const Value *const *a, uint32_t n) {
+  JsonBuf buf;
+  int stuck = 0;
+  buf.data = NULL;
+  buf.len = 0u;
+  buf.cap = 0u;
+  if (!json_print_val(m, &buf, a[0], &stuck))
+    return stuck ? val_op(m, VAL_STUCK, OP_JSON_PRINT, 0, 0, a, n) : NULL;
+  return val_text(m, buf.data, buf.len);
+}
+
 static uint32_t varied_arity(const Machine *m, Op op, uint32_t inst) {
   const CtorInfo *c = inst < m->ctor_count ? &m->ctors[inst] : NULL;
   const FamilyInfo *f = inst < m->family_count ? &m->families[inst] : NULL;
@@ -1638,7 +3845,7 @@ static uint32_t varied_arity(const Machine *m, Op op, uint32_t inst) {
 static int arity_ok(const Machine *m, Op op, uint32_t inst, uint32_t n) {
   if ((size_t)op >= sizeof OP_ARITY)
     return 0;
-  if (op == OP_KMAP_OF)
+  if (op == OP_KMAP_OF || op == OP_GMAP_OF)
     return n % 2u == 0u;
   if (op == OP_SYSTEM)
     return n % 2u == 0u;
@@ -2030,9 +4237,19 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_NAT: /* R27: a 0-ary base former has no path structure */
   case OP_FLAG:
   case OP_UNIT:
+  case OP_BOOL:
+  case OP_INT:
+  case OP_TEXT:
+  case OP_BYTES:
+  case OP_SHA256_DIGEST:
+  case OP_JSON:
     return base;
   case OP_FIN:
   case OP_KMAP:
+  case OP_GMAP:
+  case OP_PATTERN:
+  case OP_FOUND:
+  case OP_PIECE:
   case OP_NONZERO:
   case OP_ADD_FITS:
   case OP_MUL_FITS: {
@@ -2139,6 +4356,144 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_ADD_FITS_OF:
   case OP_MUL_FITS_OF:
   case OP_NAT_MUL:
+  case OP_BOOL_TRUE:
+  case OP_BOOL_FALSE:
+  case OP_BOOL_AND:
+  case OP_BOOL_OR:
+  case OP_BOOL_NOT:
+  case OP_BOOL_EQ:
+  case OP_BOOL_IF:
+  case OP_INT_ADD:
+  case OP_INT_SUB:
+  case OP_INT_MUL:
+  case OP_INT_NEG:
+  case OP_INT_EQ:
+  case OP_INT_LT:
+  case OP_INT_LE:
+  case OP_INT_DIVMOD:
+  case OP_NAT_TO_INT:
+  case OP_INT_TO_NAT:
+  case OP_LIST_LEN:
+  case OP_LIST_APPEND:
+  case OP_LIST_GET:
+  case OP_GMAP_OF:
+  case OP_MAP_INSERT:
+  case OP_MAP_DELETE:
+  case OP_MAP_LOOKUP:
+  case OP_MAP_FOLD:
+  case OP_MAP_SIZE:
+  case OP_BYTES_LEN:
+  case OP_BYTES_SLICE:
+  case OP_BYTES_CONCAT:
+  case OP_BYTES_EQ:
+  case OP_BYTES_LT:
+  case OP_TEXT_TO_BYTES:
+  case OP_BYTES_TO_TEXT:
+  case OP_BYTES_UTF8_ERROR:
+  case OP_TEXT_LEN:
+  case OP_TEXT_BYTE_LEN:
+  case OP_TEXT_CONCAT:
+  case OP_TEXT_EQ:
+  case OP_TEXT_LT:
+  case OP_TEXT_SLICE:
+  case OP_TEXT_SPLIT:
+  case OP_TEXT_JOIN:
+  case OP_TEXT_TRIM:
+  case OP_TEXT_REPLACE:
+  case OP_TEXT_FIND:
+  case OP_TEXT_STARTS_WITH:
+  case OP_TEXT_ENDS_WITH:
+  case OP_TEXT_LINES:
+  case OP_TEXT_UPPER:
+  case OP_TEXT_LOWER:
+  case OP_INT_TO_TEXT:
+  case OP_TEXT_TO_INT:
+  case OP_PAT_NOTHING:
+  case OP_PAT_EMPTY:
+  case OP_PAT_LITERAL:
+  case OP_PAT_ANY_CHAR:
+  case OP_PAT_NOT_NEWLINE:
+  case OP_PAT_DIGIT:
+  case OP_PAT_LETTER:
+  case OP_PAT_WHITESPACE:
+  case OP_PAT_WORD_CHAR:
+  case OP_PAT_ONE_OF:
+  case OP_PAT_IN_RANGE:
+  case OP_PAT_ANY_CHAR_EXCEPT:
+  case OP_PAT_THEN:
+  case OP_PAT_OR:
+  case OP_PAT_ZERO_OR_MORE:
+  case OP_PAT_ONE_OR_MORE:
+  case OP_PAT_OPTIONAL:
+  case OP_PAT_EXACTLY:
+  case OP_PAT_AT_LEAST:
+  case OP_PAT_BETWEEN:
+  case OP_PAT_ZERO_OR_MORE_FEWEST:
+  case OP_PAT_ONE_OR_MORE_FEWEST:
+  case OP_PAT_OPTIONAL_FEWEST:
+  case OP_PAT_AT_LEAST_FEWEST:
+  case OP_PAT_BETWEEN_FEWEST:
+  case OP_PAT_TEXT_START:
+  case OP_PAT_TEXT_END:
+  case OP_PAT_LINE_START:
+  case OP_PAT_LINE_END:
+  case OP_PAT_WORD_BOUNDARY:
+  case OP_PAT_NOT_WORD_BOUNDARY:
+  case OP_PAT_AHEAD:
+  case OP_PAT_NOT_AHEAD:
+  case OP_PAT_BEHIND:
+  case OP_PAT_NOT_BEHIND:
+  case OP_PAT_IGNORE_CASE:
+  case OP_PAT_THEN_SKIP:
+  case OP_PAT_SKIP_THEN:
+  case OP_PAT_PURE:
+  case OP_PAT_MAP:
+  case OP_PAT_MATCHED:
+  case OP_PAT_SPAN:
+  case OP_PAT_MATCH_WHOLE:
+  case OP_PAT_MATCH_PREFIX:
+  case OP_PAT_FIND:
+  case OP_PAT_CONTAINS:
+  case OP_PAT_SCAN:
+  case OP_PAT_FIND_ALL:
+  case OP_PAT_REPLACE_ALL:
+  case OP_PAT_REPLACE_FIRST:
+  case OP_PAT_SPLIT:
+  case OP_PAT_COUNT:
+  case OP_FOUND_OF:
+  case OP_FOUND_START:
+  case OP_FOUND_END:
+  case OP_FOUND_VALUE:
+  case OP_PIECE_GAP:
+  case OP_PIECE_HIT:
+  case OP_FOLD_PIECE:
+  case OP_SHA256_OF:
+  case OP_SHA256:
+  case OP_SHA256_TO_BYTES:
+  case OP_HEX_ENCODE:
+  case OP_HEX_DECODE:
+  case OP_BASE64_ENCODE:
+  case OP_BASE64_DECODE:
+  case OP_JSON_DEC_OF:
+  case OP_JSON_NULL:
+  case OP_JSON_BOOL:
+  case OP_JSON_INT:
+  case OP_JSON_DECIMAL:
+  case OP_JSON_TEXT:
+  case OP_JSON_ARRAY:
+  case OP_JSON_OBJECT:
+  case OP_JSON_IS_NULL:
+  case OP_JSON_AS_BOOL:
+  case OP_JSON_AS_INT:
+  case OP_JSON_AS_DECIMAL:
+  case OP_JSON_AS_TEXT:
+  case OP_JSON_AS_ARRAY:
+  case OP_JSON_AS_OBJECT:
+  case OP_JSON_FIELD:
+  case OP_JSON_INDEX:
+  case OP_JSON_DECODE:
+  case OP_JSON_ERROR:
+  case OP_JSON_PRINT:
     return internal(m, "a transport along a line that is not a type");
   }
   return transp_stuck(m, line, phi, base);
@@ -2181,6 +4536,9 @@ static const Value *transp(Machine *m, const Value *line, const Value *phi, cons
   case VAL_SIGMA: /* rule 6 */
     return transp_sigma(m, line, face, base);
   case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
   case VAL_LAM:
   case VAL_PLAM:
   case VAL_IVAL:
@@ -2484,6 +4842,9 @@ static const Value *hcomp(Machine *m, const Value *ty, const Value *phi, const V
   case VAL_UNIV:
     return hcomp_univ(m, face, sys, base);
   case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
   case VAL_LAM:
   case VAL_PLAM:
   case VAL_IVAL:
@@ -2758,6 +5119,9 @@ static const Value *val_isubst(Machine *m, const Value *v, uint32_t level, const
     break;
   case VAL_UNIV:
   case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
   case VAL_VAR:
     break;
   case VAL_OP:
@@ -2776,6 +5140,7 @@ static const Value *val_isubst(Machine *m, const Value *v, uint32_t level, const
       return oom(m);
     }
     *out = *v;
+    out->pat_prog = NULL;
     out->args = args;
     r = out;
     for (i = 0; i < v->argc && r != NULL; i++) {
@@ -3021,10 +5386,76 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_PACK:
   case OP_KMAP:
   case OP_KMAP_OF:
+  case OP_GMAP:
+  case OP_GMAP_OF:
   case OP_NONZERO:
   case OP_ADD_FITS:
   case OP_MUL_FITS:
   case OP_FITS:
+  case OP_BOOL:
+  case OP_BOOL_TRUE:
+  case OP_BOOL_FALSE:
+  case OP_INT:
+  case OP_TEXT:
+  case OP_BYTES:
+  case OP_PATTERN:
+  case OP_PAT_NOTHING:
+  case OP_PAT_EMPTY:
+  case OP_PAT_LITERAL:
+  case OP_PAT_ANY_CHAR:
+  case OP_PAT_NOT_NEWLINE:
+  case OP_PAT_DIGIT:
+  case OP_PAT_LETTER:
+  case OP_PAT_WHITESPACE:
+  case OP_PAT_WORD_CHAR:
+  case OP_PAT_ONE_OF:
+  case OP_PAT_IN_RANGE:
+  case OP_PAT_ANY_CHAR_EXCEPT:
+  case OP_PAT_THEN:
+  case OP_PAT_OR:
+  case OP_PAT_ZERO_OR_MORE:
+  case OP_PAT_ONE_OR_MORE:
+  case OP_PAT_OPTIONAL:
+  case OP_PAT_EXACTLY:
+  case OP_PAT_AT_LEAST:
+  case OP_PAT_BETWEEN:
+  case OP_PAT_ZERO_OR_MORE_FEWEST:
+  case OP_PAT_ONE_OR_MORE_FEWEST:
+  case OP_PAT_OPTIONAL_FEWEST:
+  case OP_PAT_AT_LEAST_FEWEST:
+  case OP_PAT_BETWEEN_FEWEST:
+  case OP_PAT_TEXT_START:
+  case OP_PAT_TEXT_END:
+  case OP_PAT_LINE_START:
+  case OP_PAT_LINE_END:
+  case OP_PAT_WORD_BOUNDARY:
+  case OP_PAT_NOT_WORD_BOUNDARY:
+  case OP_PAT_AHEAD:
+  case OP_PAT_NOT_AHEAD:
+  case OP_PAT_BEHIND:
+  case OP_PAT_NOT_BEHIND:
+  case OP_PAT_IGNORE_CASE:
+  case OP_PAT_THEN_SKIP:
+  case OP_PAT_SKIP_THEN:
+  case OP_PAT_PURE:
+  case OP_PAT_MAP:
+  case OP_PAT_MATCHED:
+  case OP_PAT_SPAN:
+  case OP_FOUND:
+  case OP_FOUND_OF:
+  case OP_PIECE:
+  case OP_PIECE_GAP:
+  case OP_PIECE_HIT:
+  case OP_SHA256_DIGEST:
+  case OP_SHA256_OF:
+  case OP_JSON:
+  case OP_JSON_DEC_OF:
+  case OP_JSON_NULL:
+  case OP_JSON_BOOL:
+  case OP_JSON_INT:
+  case OP_JSON_TEXT:
+  case OP_JSON_ARRAY:
+  case OP_JSON_OBJECT:
     return val_op(m, VAL_OP, op, inst, field, a, n);
   case OP_CTOR:
     return reduce_ctor(m, inst, field, a, n);
@@ -3104,6 +5535,138 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return reduce_glue_elem(m, a, n);
   case OP_UNGLUE:
     return reduce_unglue(m, a, n);
+  case OP_BOOL_NOT:
+    return reduce_bool_not(m, a, n);
+  case OP_BOOL_AND:
+    return reduce_bool_and(m, a, n);
+  case OP_BOOL_OR:
+    return reduce_bool_or(m, a, n);
+  case OP_BOOL_EQ:
+    return reduce_bool_eq(m, a, n);
+  case OP_BOOL_IF:
+    return reduce_bool_if(m, a, n);
+  case OP_INT_NEG:
+    return reduce_int_neg(m, a, n);
+  case OP_INT_ADD:
+  case OP_INT_SUB:
+  case OP_INT_MUL:
+    return reduce_int_bin(m, op, a, n);
+  case OP_INT_EQ:
+  case OP_INT_LT:
+  case OP_INT_LE:
+    return reduce_int_cmp(m, op, a, n);
+  case OP_INT_DIVMOD:
+    return reduce_int_divmod(m, a, n);
+  case OP_NAT_TO_INT:
+    return reduce_nat_to_int(m, a, n);
+  case OP_INT_TO_NAT:
+    return reduce_int_to_nat(m, a, n);
+  case OP_LIST_LEN:
+    return reduce_list_len(m, a, n);
+  case OP_LIST_APPEND:
+    return reduce_list_append(m, a, n);
+  case OP_LIST_GET:
+    return reduce_list_get(m, a, n);
+  case OP_MAP_INSERT:
+    return reduce_map_insert(m, a, n);
+  case OP_MAP_DELETE:
+    return reduce_map_delete(m, a, n);
+  case OP_MAP_LOOKUP:
+    return reduce_map_lookup(m, a, n);
+  case OP_MAP_FOLD:
+    return reduce_map_fold(m, a, n);
+  case OP_MAP_SIZE:
+    return reduce_map_size(m, a, n);
+  case OP_BYTES_LEN:
+  case OP_TEXT_LEN:
+  case OP_TEXT_BYTE_LEN:
+    return reduce_text_len(m, op, a, n);
+  case OP_BYTES_SLICE:
+  case OP_TEXT_SLICE:
+    return reduce_text_slice(m, op, a, n);
+  case OP_BYTES_CONCAT:
+  case OP_TEXT_CONCAT:
+    return reduce_text_concat(m, op, a, n);
+  case OP_BYTES_EQ:
+  case OP_BYTES_LT:
+  case OP_TEXT_EQ:
+  case OP_TEXT_LT:
+  case OP_TEXT_STARTS_WITH:
+  case OP_TEXT_ENDS_WITH:
+    return reduce_text_test(m, op, a, n);
+  case OP_TEXT_TO_BYTES:
+  case OP_BYTES_TO_TEXT:
+  case OP_BYTES_UTF8_ERROR:
+    return reduce_text_bytes(m, op, a, n);
+  case OP_TEXT_TRIM:
+  case OP_TEXT_UPPER:
+  case OP_TEXT_LOWER:
+    return reduce_text_map(m, op, a, n);
+  case OP_TEXT_FIND:
+    return reduce_text_find(m, a, n);
+  case OP_TEXT_REPLACE:
+    return reduce_text_replace(m, a, n);
+  case OP_TEXT_SPLIT:
+    return reduce_text_split(m, a, n);
+  case OP_TEXT_LINES:
+    return reduce_text_lines(m, a, n);
+  case OP_TEXT_JOIN:
+    return reduce_text_join(m, a, n);
+  case OP_INT_TO_TEXT:
+    return reduce_int_to_text(m, a, n);
+  case OP_TEXT_TO_INT:
+    return reduce_text_to_int(m, a, n);
+  case OP_PAT_MATCH_WHOLE:
+  case OP_PAT_MATCH_PREFIX:
+  case OP_PAT_FIND:
+  case OP_PAT_CONTAINS:
+  case OP_PAT_SCAN:
+  case OP_PAT_FIND_ALL:
+  case OP_PAT_REPLACE_ALL:
+  case OP_PAT_REPLACE_FIRST:
+  case OP_PAT_SPLIT:
+  case OP_PAT_COUNT:
+    return reduce_pat_op(m, op, a, n);
+  case OP_FOUND_START:
+    return reduce_part(m, op, a, n, OP_FOUND_OF, 0);
+  case OP_FOUND_END:
+    return reduce_part(m, op, a, n, OP_FOUND_OF, 1);
+  case OP_FOUND_VALUE:
+    return reduce_part(m, op, a, n, OP_FOUND_OF, 2);
+  case OP_FOLD_PIECE:
+    return reduce_fold_piece(m, a, n);
+  case OP_SHA256:
+    return reduce_sha256(m, a, n);
+  case OP_SHA256_TO_BYTES:
+    return reduce_sha256_to_bytes(m, a, n);
+  case OP_HEX_ENCODE:
+    return reduce_hex_encode(m, a, n);
+  case OP_HEX_DECODE:
+    return reduce_hex_decode(m, a, n);
+  case OP_BASE64_ENCODE:
+    return reduce_base64_encode(m, a, n);
+  case OP_BASE64_DECODE:
+    return reduce_base64_decode(m, a, n);
+  case OP_JSON_DECIMAL:
+    return reduce_json_decimal(m, a, n);
+  case OP_JSON_IS_NULL:
+  case OP_JSON_AS_BOOL:
+  case OP_JSON_AS_INT:
+  case OP_JSON_AS_DECIMAL:
+  case OP_JSON_AS_TEXT:
+  case OP_JSON_AS_ARRAY:
+  case OP_JSON_AS_OBJECT:
+    return reduce_json_accessor(m, op, a, n);
+  case OP_JSON_FIELD:
+    return reduce_json_field(m, a, n);
+  case OP_JSON_INDEX:
+    return reduce_json_index(m, a, n);
+  case OP_JSON_DECODE:
+    return reduce_json_decode(m, a, n);
+  case OP_JSON_ERROR:
+    return reduce_json_error(m, a, n);
+  case OP_JSON_PRINT:
+    return reduce_json_print(m, a, n);
   }
   return internal(m, "an unknown operation");
 }
@@ -3148,6 +5711,12 @@ static const Value *eval_inner(Machine *m, const Env *env, const Core *c) {
     return def_value(m, c->index);
   case CORE_NAT:
     return val_nat(m, c->nat);
+  case CORE_INT:
+    return val_int(m, c->bigint);
+  case CORE_TEXT:
+    return val_text(m, c->bytes, c->byte_len);
+  case CORE_BYTES:
+    return val_bytes(m, c->bytes, c->byte_len);
   case CORE_UNIV:
     return val_univ(m, c->nat);
   case CORE_LAM:
@@ -3264,6 +5833,11 @@ static int conv_loop(Machine *m, uint32_t level, const Value *a, const Value *b)
     case VAL_UNIV:
     case VAL_VAR:
       return a->nat == b->nat;
+    case VAL_INT:
+      return bigint_eq(&a->bigint, &b->bigint);
+    case VAL_TEXT:
+    case VAL_BYTES:
+      return a->byte_len == b->byte_len && (a->byte_len == 0u || memcmp(a->bytes, b->bytes, a->byte_len) == 0);
     case VAL_LAM:
     case VAL_PLAM:
       return 0;
@@ -3470,10 +6044,32 @@ static const Core *quote_op(Machine *m, uint32_t level, const Value *v) {
   return c;
 }
 
+static const Core *core_int_val(Machine *m, BigInt bi) {
+  Core *c = new_core(m, CORE_INT);
+  if (c != NULL)
+    c->bigint = bi;
+  return c;
+}
+
+static const Core *core_bytes_val(Machine *m, CoreKind kind, const unsigned char *bytes, size_t len) {
+  Core *c = new_core(m, kind);
+  if (c != NULL) {
+    c->bytes = bytes;
+    c->byte_len = len;
+  }
+  return c;
+}
+
 static const Core *quote_inner(Machine *m, uint32_t level, const Value *v) {
   switch (v->kind) {
   case VAL_NAT:
     return core_leaf(m, CORE_NAT, v->nat);
+  case VAL_INT:
+    return core_int_val(m, v->bigint);
+  case VAL_TEXT:
+    return core_bytes_val(m, CORE_TEXT, v->bytes, v->byte_len);
+  case VAL_BYTES:
+    return core_bytes_val(m, CORE_BYTES, v->bytes, v->byte_len);
   case VAL_UNIV:
     return core_leaf(m, CORE_UNIV, v->nat);
   case VAL_VAR:
@@ -3654,6 +6250,9 @@ static void print_binder(Printer *p, const Value *v) {
     put(p, ") ");
     break;
   case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
   case VAL_UNIV:
   case VAL_OP:
   case VAL_VAR:
@@ -3750,6 +6349,79 @@ static void print_glue(Printer *p, const Value *v, int atom) {
   put(p, atom ? ")" : "");
 }
 
+static void print_text_lit(Printer *p, const unsigned char *bytes, size_t len) {
+  size_t i = 0u;
+  char esc[16];
+  put(p, "\"");
+  while (i < len && !p->full) {
+    unsigned char b = bytes[i];
+    if (b == '\\') { put(p, "\\\\"); i++; }
+    else if (b == '"') { put(p, "\\\""); i++; }
+    else if (b == '\n') { put(p, "\\n"); i++; }
+    else if (b == '\t') { put(p, "\\t"); i++; }
+    else if (b == '\r') { put(p, "\\r"); i++; }
+    else if (b == '{') { put(p, "\\{"); i++; }
+    else if (b < 0x20u || b == 0x7Fu) {
+      snprintf(esc, sizeof esc, "\\u{%x}", (unsigned)b);
+      put(p, esc);
+      i++;
+    } else if (b < 0x80u) {
+      char ch[2];
+      ch[0] = (char)b;
+      ch[1] = '\0';
+      put(p, ch);
+      i++;
+    } else {
+      size_t w = utf8_step(bytes, len, i, NULL);
+      char utf[5];
+      if (w == 0u || w > 4u) {
+        snprintf(esc, sizeof esc, "\\u{%x}", (unsigned)b);
+        put(p, esc);
+        i++;
+      } else {
+        memcpy(utf, bytes + i, w);
+        utf[w] = '\0';
+        put(p, utf);
+        i += w;
+      }
+    }
+  }
+  put(p, "\"");
+}
+
+static void print_bytes_lit(Printer *p, const unsigned char *bytes, size_t len) {
+  size_t i;
+  char esc[8];
+  put(p, "b\"");
+  for (i = 0u; i < len && !p->full; i++) {
+    unsigned char b = bytes[i];
+    if (b == '\\') put(p, "\\\\");
+    else if (b == '"') put(p, "\\\"");
+    else if (b == '\n') put(p, "\\n");
+    else if (b == '\t') put(p, "\\t");
+    else if (b == '\r') put(p, "\\r");
+    else if (b >= 0x20u && b < 0x7Fu) {
+      char ch[2];
+      ch[0] = (char)b;
+      ch[1] = '\0';
+      put(p, ch);
+    } else {
+      snprintf(esc, sizeof esc, "\\x%02x", (unsigned)b);
+      put(p, esc);
+    }
+  }
+  put(p, "\"");
+}
+
+static void print_int_lit(Printer *p, const BigInt *bi) {
+  char *dec = NULL;
+  if (!bigint_to_dec(p->m->arena, bi, &dec, NULL)) {
+    p->full = 1;
+    return;
+  }
+  put(p, dec);
+}
+
 static void print_other(Printer *p, const Value *v, int atom) {
   char num[96];
   if (v == NULL) {
@@ -3775,6 +6447,15 @@ static void print_other(Printer *p, const Value *v, int atom) {
   case VAL_NAT:
     snprintf(num, sizeof num, "%llu", (unsigned long long)v->nat);
     put(p, num);
+    return;
+  case VAL_INT:
+    print_int_lit(p, &v->bigint);
+    return;
+  case VAL_TEXT:
+    print_text_lit(p, v->bytes, v->byte_len);
+    return;
+  case VAL_BYTES:
+    print_bytes_lit(p, v->bytes, v->byte_len);
     return;
   case VAL_VAR:
     put(p, var_name(p, v->nat));
@@ -3821,6 +6502,9 @@ static void print_other(Printer *p, const Value *v, int atom) {
     print_value(p, v->arg, 1);
     break;
   case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
   case VAL_VAR:
   case VAL_OP:
   case VAL_STUCK:
@@ -3860,7 +6544,7 @@ static void print_value(Printer *p, const Value *v, int atom) {
     return;
   }
   p->depth++;
-  while (is_chain(v) && !val_is(v, OP_KMAP_OF) && !p->full) {
+  while (is_chain(v) && !val_is(v, OP_KMAP_OF) && !val_is(v, OP_GMAP_OF) && !p->full) {
     uint32_t count = v->argc - 1u;
     if (atom) {
       put(p, "(");
@@ -3888,7 +6572,7 @@ static void print_value(Printer *p, const Value *v, int atom) {
     v = v->args[v->argc - 1u];
     atom = 1;
   }
-  if (val_is(v, OP_KMAP_OF))
+  if (val_is(v, OP_KMAP_OF) || val_is(v, OP_GMAP_OF))
     print_kmap(p, v, atom);
   else
     print_other(p, v, atom);

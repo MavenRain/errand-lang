@@ -1,0 +1,395 @@
+-- S4 U4 B3 Text evaluation vectors (guest mode, Q-S4-1 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+-- An op with an index takes the subject first (textSlice s start end).
+-- An op with a Text pattern takes the pattern first and the subject last
+-- (textSplit sep s, textFind needle s, textReplace needle new s).
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneNat : Option Nat -> Bool :=
+  fun (o : Option Nat) => option true (fun (_ : Nat) => false) o
+
+def isSomeNat : Nat -> Option Nat -> Bool :=
+  fun (want : Nat) (o : Option Nat) => option false (fun (n : Nat) => natEqB n want) o
+
+def isNoneInt : Option Int -> Bool :=
+  fun (o : Option Int) => option true (fun (_ : Int) => false) o
+
+def isSomeInt : Int -> Option Int -> Bool :=
+  fun (want : Int) (o : Option Int) => option false (fun (n : Int) => intEq n want) o
+
+-- The item I of XS is WANT.
+def itemIs : Text -> Nat -> List Text -> Bool :=
+  fun (want : Text) (i : Nat) (xs : List Text) =>
+    option false (fun (s : Text) => textEq s want) (listGet xs i)
+
+-- XS and YS are the same list. No item of a vector has U+0001 in it, so
+-- the join with U+0001 is exact when the 2 lengths are equal.
+def sameList : List Text -> List Text -> Bool :=
+  fun (xs : List Text) (ys : List Text) =>
+    boolAnd (natEqB (listLen xs) (listLen ys))
+            (textEq (textJoin "\u{1}" xs) (textJoin "\u{1}" ys))
+
+def noText : List Text := []
+
+def maxNat : Nat := 18446744073709551615
+
+-- a, e acute (2 bytes), the euro sign (3 bytes), U+1F600 (4 bytes), z.
+def mixed : Text := "a\u{e9}\u{20ac}\u{1f600}z"
+
+-- textLen counts code points. textByteLen counts UTF-8 bytes.
+def t_text_len : Bool :=
+  boolAnd (natEqB (textLen "") 0)
+  (boolAnd (natEqB (textLen "abc") 3)
+  (boolAnd (natEqB (textLen "\u{e9}") 1)
+  (boolAnd (natEqB (textLen "\u{1f600}") 1)
+           (natEqB (textLen mixed) 5))))
+
+def t_text_byte_len : Bool :=
+  boolAnd (natEqB (textByteLen "") 0)
+  (boolAnd (natEqB (textByteLen "abc") 3)
+  (boolAnd (natEqB (textByteLen "\u{e9}") 2)
+  (boolAnd (natEqB (textByteLen "\u{20ac}") 3)
+  (boolAnd (natEqB (textByteLen "\u{1f600}") 4)
+           (natEqB (textByteLen mixed) 11)))))
+
+-- textConcat.
+def t_text_concat : Bool :=
+  boolAnd (textEq (textConcat "ab" "cd") "abcd")
+  (boolAnd (textEq (textConcat "" "cd") "cd")
+  (boolAnd (textEq (textConcat "ab" "") "ab")
+  (boolAnd (textEq (textConcat "" "") "")
+  (boolAnd (textEq (textConcat "\u{e9}" "\u{20ac}") "\u{e9}\u{20ac}")
+           (natEqB (textLen (textConcat mixed mixed)) 10)))))
+
+def t_text_concat_assoc : Bool :=
+  textEq (textConcat (textConcat "a" "bc") "def") (textConcat "a" (textConcat "bc" "def"))
+
+-- textEq.
+def t_text_eq : Bool :=
+  boolAnd (textEq "" "")
+  (boolAnd (textEq "abc" "abc")
+  (boolAnd (boolNot (textEq "abc" "abd"))
+  (boolAnd (boolNot (textEq "abc" "ab"))
+  (boolAnd (boolNot (textEq "" "a"))
+  (boolAnd (boolNot (textEq "e" "\u{e9}"))
+           (boolNot (textEq "A" "a")))))))
+
+-- textLt: the byte order, which is the code point order.
+def t_text_lt_basic : Bool :=
+  boolAnd (textLt "" "a")
+  (boolAnd (boolNot (textLt "a" ""))
+  (boolAnd (boolNot (textLt "" ""))
+  (boolAnd (boolNot (textLt "abc" "abc"))
+  (boolAnd (textLt "a" "ab")
+  (boolAnd (textLt "ab" "b")
+  (boolAnd (textLt "A" "a")
+           (boolNot (textLt "b" "ab"))))))))
+
+def t_text_lt_code_point : Bool :=
+  boolAnd (textLt "z" "\u{e9}")
+  (boolAnd (textLt "\u{e9}" "\u{20ac}")
+  (boolAnd (textLt "\u{20ac}" "\u{1f600}")
+  (boolAnd (textLt "\u{ffff}" "\u{10000}")
+  (boolAnd (boolNot (textLt "\u{10000}" "\u{ffff}"))
+           (textLt "\u{7f}" "\u{80}")))))
+
+-- textSlice s start end: code point indices, the range [start, end), clamped.
+def t_text_slice_ascii : Bool :=
+  boolAnd (textEq (textSlice "hello" 1 3) "el")
+  (boolAnd (textEq (textSlice "hello" 0 5) "hello")
+  (boolAnd (textEq (textSlice "hello" 0 1) "h")
+           (textEq (textSlice "hello" 4 5) "o")))
+
+def t_text_slice_multi_byte : Bool :=
+  boolAnd (textEq (textSlice mixed 1 3) "\u{e9}\u{20ac}")
+  (boolAnd (textEq (textSlice mixed 3 4) "\u{1f600}")
+  (boolAnd (textEq (textSlice mixed 2 5) "\u{20ac}\u{1f600}z")
+  (boolAnd (textEq (textSlice mixed 0 2) "a\u{e9}")
+  (boolAnd (natEqB (textByteLen (textSlice mixed 1 3)) 5)
+           (natEqB (textLen (textSlice mixed 1 4)) 3)))))
+
+def t_text_slice_clamp : Bool :=
+  boolAnd (textEq (textSlice mixed 0 99) mixed)
+  (boolAnd (textEq (textSlice mixed 4 maxNat) "z")
+  (boolAnd (textEq (textSlice mixed 5 9) "")
+  (boolAnd (textEq (textSlice mixed 6 9) "")
+  (boolAnd (textEq (textSlice mixed maxNat maxNat) "")
+           (textEq (textSlice "" 0 5) "")))))
+
+def t_text_slice_empty_range : Bool :=
+  boolAnd (textEq (textSlice mixed 2 2) "")
+  (boolAnd (textEq (textSlice mixed 3 2) "")
+  (boolAnd (textEq (textSlice mixed 0 0) "")
+           (textEq (textSlice mixed maxNat 0) "")))
+
+def t_text_slice_of_slice : Bool :=
+  boolAnd (textEq (textSlice (textSlice mixed 1 5) 1 3) "\u{20ac}\u{1f600}")
+          (textEq (textConcat (textSlice mixed 0 2) (textSlice mixed 2 5)) mixed)
+
+-- textSplit sep s.
+def t_text_split_basic : Bool :=
+  boolAnd (sameList (textSplit "," "a,b,c") ["a", "b", "c"])
+  (boolAnd (itemIs "a" 0 (textSplit "," "a,b,c"))
+  (boolAnd (itemIs "b" 1 (textSplit "," "a,b,c"))
+  (boolAnd (itemIs "c" 2 (textSplit "," "a,b,c"))
+           (natEqB (listLen (textSplit "," "a,b,c")) 3))))
+
+def t_text_split_empty_parts : Bool :=
+  boolAnd (sameList (textSplit "," "a,,b") ["a", "", "b"])
+  (boolAnd (sameList (textSplit "," ",a,") ["", "a", ""])
+  (boolAnd (sameList (textSplit "," ",") ["", ""])
+  (boolAnd (sameList (textSplit "," ",,") ["", "", ""])
+           (itemIs "" 1 (textSplit "," "a,,b")))))
+
+def t_text_split_empty_subject : Bool :=
+  boolAnd (sameList (textSplit "," "") [""])
+  (boolAnd (natEqB (listLen (textSplit "," "")) 1)
+           (itemIs "" 0 (textSplit "," "")))
+
+def t_text_split_no_match : Bool :=
+  boolAnd (sameList (textSplit "," "abc") ["abc"])
+  (boolAnd (sameList (textSplit "xyz" "ab") ["ab"])
+           (sameList (textSplit "abc" "abc") ["", ""]))
+
+def t_text_split_long_separator : Bool :=
+  boolAnd (sameList (textSplit "ab" "xabyabz") ["x", "y", "z"])
+  (boolAnd (sameList (textSplit "aa" "aaa") ["", "a"])
+  (boolAnd (sameList (textSplit "aa" "aaaa") ["", "", ""])
+           (sameList (textSplit ", " "a, b,c") ["a", "b,c"])))
+
+def t_text_split_multi_byte : Bool :=
+  boolAnd (sameList (textSplit "\u{20ac}" "1\u{20ac}2\u{20ac}") ["1", "2", ""])
+          (sameList (textSplit "," "\u{e9},\u{1f600}") ["\u{e9}", "\u{1f600}"])
+
+-- An empty separator gives the code points.
+def t_text_split_empty_separator : Bool :=
+  boolAnd (natEqB (listLen (textSplit "" "")) 0)
+  (boolAnd (sameList (textSplit "" "abc") ["a", "b", "c"])
+  (boolAnd (natEqB (listLen (textSplit "" mixed)) 5)
+  (boolAnd (itemIs "\u{e9}" 1 (textSplit "" mixed))
+  (boolAnd (itemIs "\u{20ac}" 2 (textSplit "" mixed))
+  (boolAnd (itemIs "\u{1f600}" 3 (textSplit "" mixed))
+           (itemIs "z" 4 (textSplit "" mixed)))))))
+
+-- textJoin sep xs.
+def t_text_join : Bool :=
+  boolAnd (textEq (textJoin "," noText) "")
+  (boolAnd (textEq (textJoin "," ["a"]) "a")
+  (boolAnd (textEq (textJoin "," ["a", "b", "c"]) "a,b,c")
+  (boolAnd (textEq (textJoin "" ["a", "b", "c"]) "abc")
+  (boolAnd (textEq (textJoin ", " ["", ""]) ", ")
+  (boolAnd (textEq (textJoin "," [""]) "")
+           (textEq (textJoin "\u{20ac}" ["\u{e9}", "z"]) "\u{e9}\u{20ac}z"))))))
+
+-- The law: textJoin sep (textSplit sep s) is s.
+def joinSplit : Text -> Text -> Bool :=
+  fun (sep : Text) (s : Text) => textEq (textJoin sep (textSplit sep s)) s
+
+def t_text_join_split_law : Bool :=
+  boolAnd (joinSplit "," "a,b,c")
+  (boolAnd (joinSplit "," "")
+  (boolAnd (joinSplit "," ",,")
+  (boolAnd (joinSplit "" "")
+  (boolAnd (joinSplit "" mixed)
+  (boolAnd (joinSplit "aa" "aaaaa")
+           (joinSplit "\u{e9}" mixed))))))
+
+-- textTrim: ASCII white space (space, \t, \n, \v, \f, \r) at the 2 ends.
+def t_text_trim : Bool :=
+  boolAnd (textEq (textTrim "  a b \t\n") "a b")
+  (boolAnd (textEq (textTrim "") "")
+  (boolAnd (textEq (textTrim "   ") "")
+  (boolAnd (textEq (textTrim "a") "a")
+  (boolAnd (textEq (textTrim "\t\n\r x") "x")
+           (textEq (textTrim "x \t\n\r") "x")))))
+
+def t_text_trim_all_six : Bool :=
+  boolAnd (textEq (textTrim "\u{b}\u{c}\r\n\t x y \u{b}\u{c}\r\n\t ") "x y")
+  (boolAnd (textEq (textTrim " \u{b} ") "")
+           (natEqB (textLen (textTrim "\u{c}ab\u{c}")) 2))
+
+-- Not ASCII white space: U+00A0, U+2003, U+001F, U+0008, U+000E.
+def t_text_trim_not_ascii : Bool :=
+  boolAnd (textEq (textTrim "\u{a0}a\u{a0}") "\u{a0}a\u{a0}")
+  (boolAnd (textEq (textTrim " \u{2003}a ") "\u{2003}a")
+  (boolAnd (textEq (textTrim "\u{1f}a") "\u{1f}a")
+  (boolAnd (textEq (textTrim "\u{8}a") "\u{8}a")
+           (textEq (textTrim "a\u{e}") "a\u{e}"))))
+
+-- textReplace needle new s: each match from the left, no overlap.
+def t_text_replace_basic : Bool :=
+  boolAnd (textEq (textReplace "a" "b" "banana") "bbnbnb")
+  (boolAnd (textEq (textReplace "an" "" "banana") "ba")
+  (boolAnd (textEq (textReplace "a" "xyz" "aa") "xyzxyz")
+  (boolAnd (textEq (textReplace "x" "y" "abc") "abc")
+  (boolAnd (textEq (textReplace "abc" "" "abc") "")
+           (textEq (textReplace "a" "b" "") "")))))
+
+def t_text_replace_empty_needle : Bool :=
+  boolAnd (textEq (textReplace "" "x" "abc") "abc")
+          (textEq (textReplace "" "x" "") "")
+
+def t_text_replace_no_overlap : Bool :=
+  boolAnd (textEq (textReplace "aa" "b" "aaa") "ba")
+  (boolAnd (textEq (textReplace "aa" "b" "aaaa") "bb")
+  (boolAnd (textEq (textReplace "a" "aa" "aba") "aabaa")
+           (textEq (textReplace "ab" "ba" "aab") "aba")))
+
+def t_text_replace_multi_byte : Bool :=
+  boolAnd (textEq (textReplace "\u{e9}" "e" "caf\u{e9}") "cafe")
+  (boolAnd (textEq (textReplace "e" "\u{e9}" "eve") "\u{e9}v\u{e9}")
+           (textEq (textReplace "\u{1f600}" "" mixed) "a\u{e9}\u{20ac}z"))
+
+def t_text_replace_ends : Bool :=
+  boolAnd (textEq (textReplace "ab" "X" "abcab") "XcX")
+  (boolAnd (textEq (textReplace "ab" "X" "cabc") "cXc")
+           (textEq (textReplace "abcd" "X" "abc") "abc"))
+
+-- textFind needle s: the code point index of the first match.
+def t_text_find_basic : Bool :=
+  boolAnd (isSomeNat 3 (textFind "lo" "hello"))
+  (boolAnd (isSomeNat 0 (textFind "he" "hello"))
+  (boolAnd (isSomeNat 1 (textFind "a" "banana"))
+  (boolAnd (isSomeNat 0 (textFind "hello" "hello"))
+  (boolAnd (isNoneNat (textFind "x" "abc"))
+  (boolAnd (isNoneNat (textFind "hello!" "hello"))
+           (isNoneNat (textFind "x" "")))))))
+
+def t_text_find_empty_needle : Bool :=
+  boolAnd (isSomeNat 0 (textFind "" "abc"))
+          (isSomeNat 0 (textFind "" ""))
+
+-- The index counts code points: z is at the byte 10 and the index 4.
+def t_text_find_code_point_index : Bool :=
+  boolAnd (isSomeNat 4 (textFind "z" mixed))
+  (boolAnd (isSomeNat 1 (textFind "\u{e9}" mixed))
+  (boolAnd (isSomeNat 2 (textFind "\u{20ac}\u{1f600}" mixed))
+  (boolAnd (isSomeNat 3 (textFind "\u{1f600}z" mixed))
+           (isNoneNat (textFind "\u{e8}" mixed)))))
+
+def t_text_find_then_slice : Bool :=
+  option false
+    (fun (i : Nat) => textEq (textSlice mixed i 5) "\u{1f600}z")
+    (textFind "\u{1f600}" mixed)
+
+def t_text_find_partial_prefix : Bool :=
+  boolAnd (isSomeNat 2 (textFind "aab" "aaaab"))
+  (boolAnd (isNoneNat (textFind "aab" "aaaa"))
+           (isSomeNat 4 (textFind "b" "aaaab")))
+
+-- textStartsWith prefix s, textEndsWith suffix s.
+def t_text_starts_with : Bool :=
+  boolAnd (textStartsWith "he" "hello")
+  (boolAnd (textStartsWith "" "hello")
+  (boolAnd (textStartsWith "" "")
+  (boolAnd (textStartsWith "hello" "hello")
+  (boolAnd (boolNot (textStartsWith "hello!" "hello"))
+  (boolAnd (boolNot (textStartsWith "el" "hello"))
+  (boolAnd (boolNot (textStartsWith "a" ""))
+           (textStartsWith "a\u{e9}" mixed)))))))
+
+def t_text_ends_with : Bool :=
+  boolAnd (textEndsWith "lo" "hello")
+  (boolAnd (textEndsWith "" "hello")
+  (boolAnd (textEndsWith "" "")
+  (boolAnd (textEndsWith "hello" "hello")
+  (boolAnd (boolNot (textEndsWith "!hello" "hello"))
+  (boolAnd (boolNot (textEndsWith "ll" "hello"))
+  (boolAnd (boolNot (textEndsWith "a" ""))
+           (textEndsWith "\u{1f600}z" mixed)))))))
+
+-- textLines: a line ends at \n; the \r of a \r\n end is not in the line.
+def t_text_lines_basic : Bool :=
+  boolAnd (natEqB (listLen (textLines "")) 0)
+  (boolAnd (sameList (textLines "a") ["a"])
+  (boolAnd (sameList (textLines "a\n") ["a"])
+  (boolAnd (sameList (textLines "a\nb") ["a", "b"])
+           (sameList (textLines "a\nb\n") ["a", "b"]))))
+
+def t_text_lines_empty_lines : Bool :=
+  boolAnd (sameList (textLines "\n") [""])
+  (boolAnd (sameList (textLines "\n\n") ["", ""])
+  (boolAnd (sameList (textLines "a\n\nb") ["a", "", "b"])
+  (boolAnd (sameList (textLines "\na") ["", "a"])
+           (itemIs "" 1 (textLines "a\n\nb")))))
+
+def t_text_lines_crlf : Bool :=
+  boolAnd (sameList (textLines "a\r\nb\r\n") ["a", "b"])
+  (boolAnd (sameList (textLines "a\r\nb\r") ["a", "b\r"])
+  (boolAnd (sameList (textLines "\r\n") [""])
+  (boolAnd (sameList (textLines "a\rb\n") ["a\rb"])
+  (boolAnd (sameList (textLines "a\r\r\n") ["a\r"])
+           (sameList (textLines "\r") ["\r"])))))
+
+def t_text_lines_multi_byte : Bool :=
+  sameList (textLines "\u{e9}\n\u{1f600}\r\nz") ["\u{e9}", "\u{1f600}", "z"]
+
+-- textUpper, textLower: ASCII letters only.
+def t_text_upper : Bool :=
+  boolAnd (textEq (textUpper "aZ09 \u{e9}") "AZ09 \u{e9}")
+  (boolAnd (textEq (textUpper "") "")
+  (boolAnd (textEq (textUpper "abcxyz") "ABCXYZ")
+  (boolAnd (textEq (textUpper "`\{@[") "`\{@[")
+           (textEq (textUpper mixed) "A\u{e9}\u{20ac}\u{1f600}Z"))))
+
+def t_text_lower : Bool :=
+  boolAnd (textEq (textLower "aZ09 \u{c9}") "az09 \u{c9}")
+  (boolAnd (textEq (textLower "") "")
+  (boolAnd (textEq (textLower "ABCXYZ") "abcxyz")
+  (boolAnd (textEq (textLower "`\{@[") "`\{@[")
+           (textEq (textLower (textUpper "hello")) "hello"))))
+
+-- intToText: the canonical decimal.
+def t_int_to_text : Bool :=
+  boolAnd (textEq (intToText 0) "0")
+  (boolAnd (textEq (intToText -0) "0")
+  (boolAnd (textEq (intToText 42) "42")
+  (boolAnd (textEq (intToText -1) "-1")
+  (boolAnd (textEq (intToText 1000000) "1000000")
+           (textEq (intToText (intSub 0 7)) "-7")))))
+
+def t_int_to_text_big : Bool :=
+  boolAnd (textEq (intToText 18446744073709551615) "18446744073709551615")
+  (boolAnd (textEq (intToText 18446744073709551616) "18446744073709551616")
+  (boolAnd (textEq (intToText -340282366920938463463374607431768211456) "-340282366920938463463374607431768211456")
+           (textEq (intToText (intMul 99999999999999999999 99999999999999999999)) "9999999999999999999800000000000000000001")))
+
+-- textToInt: strict decimal (an optional "-", then 1 digit or more).
+def t_text_to_int : Bool :=
+  boolAnd (isSomeInt 0 (textToInt "0"))
+  (boolAnd (isSomeInt 42 (textToInt "42"))
+  (boolAnd (isSomeInt -12 (textToInt "-12"))
+  (boolAnd (isSomeInt 7 (textToInt "007"))
+           (isSomeInt -7 (textToInt "-007")))))
+
+def t_text_to_int_neg_zero : Bool :=
+  boolAnd (isSomeInt 0 (textToInt "-0"))
+  (boolAnd (isSomeInt 0 (textToInt "-000"))
+           (option false (fun (n : Int) => textEq (intToText n) "0") (textToInt "-0")))
+
+def t_text_to_int_big : Bool :=
+  boolAnd (isSomeInt 18446744073709551616 (textToInt "18446744073709551616"))
+  (boolAnd (isSomeInt -340282366920938463463374607431768211456 (textToInt "-340282366920938463463374607431768211456"))
+           (isSomeInt (intMul 99999999999999999999 99999999999999999999) (textToInt "9999999999999999999800000000000000000001")))
+
+def t_text_to_int_refused : Bool :=
+  boolAnd (isNoneInt (textToInt ""))
+  (boolAnd (isNoneInt (textToInt "-"))
+  (boolAnd (isNoneInt (textToInt "+1"))
+  (boolAnd (isNoneInt (textToInt " 1"))
+  (boolAnd (isNoneInt (textToInt "1 "))
+  (boolAnd (isNoneInt (textToInt "1a"))
+  (boolAnd (isNoneInt (textToInt "--1"))
+  (boolAnd (isNoneInt (textToInt "1-"))
+  (boolAnd (isNoneInt (textToInt "1.0"))
+  (boolAnd (isNoneInt (textToInt "0x10"))
+  (boolAnd (isNoneInt (textToInt "1_000"))
+  (boolAnd (isNoneInt (textToInt "\u{661}"))
+           (isNoneInt (textToInt "1\n")))))))))))))
+
+def t_int_text_roundtrip : Bool :=
+  boolAnd (isSomeInt -123456789012345678901234567890 (textToInt (intToText -123456789012345678901234567890)))
+  (boolAnd (isSomeInt 0 (textToInt (intToText 0)))
+           (textEq (intToText (option 1 (fun (n : Int) => n) (textToInt "123456789012345678901234567890"))) "123456789012345678901234567890"))

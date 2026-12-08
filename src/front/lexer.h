@@ -8,6 +8,12 @@ typedef enum {
   TOK_EOF,
   TOK_IDENT,
   TOK_NAT,
+  TOK_INT,      /* negative integer literal -[0-9]+ */
+  TOK_TEXT,      /* "..." UTF-8 text literal */
+  TOK_TEXT_HEAD, /* "...{ start of an interpolated Text literal (S4 B3) */
+  TOK_TEXT_MID,  /* }...{ segment between two interpolation holes */
+  TOK_TEXT_TAIL, /* }..." closing segment of an interpolated Text literal */
+  TOK_BYTES,     /* b"..." bytes literal */
   TOK_LPAREN,
   TOK_RPAREN,
   TOK_COLON,
@@ -42,6 +48,9 @@ typedef struct {
   const char *text;
   size_t len;
   uint64_t nat;
+  int nat_fits;
+  const unsigned char *bytes;
+  size_t byte_len;
   int line;
   int col;
 } Token;

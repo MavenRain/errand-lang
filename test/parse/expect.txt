@@ -1,6 +1,4 @@
 bad-char.lang LEX_CHAR
-nat-range.lang LEX_NAT_RANGE
-string.lang LEX_CHAR
 unclosed.lang PARSE_EXPECT
 no-body.lang PARSE_EXPECT
 no-keyword.lang PARSE_EXPECT
@@ -15,3 +13,20 @@ irrelevant-brace.lang LEX_CHAR
 irrelevant-at.lang PARSE_EXPECT
 irrelevant-attr.lang LEX_CHAR
 affine-arrow.lang LEX_CHAR
+text-unclosed.lang LEX_STRING
+text-escape.lang LEX_STRING
+text-surrogate.lang LEX_STRING
+text-u-range.lang LEX_STRING
+text-escape-brace.lang LEX_STRING
+text-u-seven.lang LEX_STRING
+text-utf8.lang LEX_UTF8
+text-interp-unclosed.lang LEX_STRING
+text-interp-empty.lang PARSE_EXPECT
+bytes-escape.lang LEX_BYTES
+bytes-nonascii.lang LEX_BYTES
+int-letter.lang LEX_CHAR
+type-neg.lang PARSE_EXPECT
+list-trailing-comma.lang PARSE_EXPECT
+list-leading-comma.lang PARSE_EXPECT
+list-unclosed.lang PARSE_EXPECT
+list-double-comma.lang PARSE_EXPECT

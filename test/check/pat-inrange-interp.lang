@@ -1,0 +1,2 @@
+-- Q-S4-11: inRange requires a Text literal; an interpolated Text is refused.
+def bad : Text -> Pattern Unit := fun (s : Text) => inRange "a" "{s}"

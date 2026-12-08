@@ -1,0 +1,2 @@
+-- S4 U5c: or requires both arms to have the same Pattern A type.
+def bad : Pattern Unit := or digit (matched digit)

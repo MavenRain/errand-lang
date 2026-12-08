@@ -1,0 +1,2 @@
+-- jsonObject requires Map Text Json, not Map Nat Json.
+def bad : Json := jsonObject (mapInsert mapEmpty 1 jsonNull)

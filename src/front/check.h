@@ -7,12 +7,20 @@
 
 #define ENTRY_PARAMS_MAX 32u /* 16 before sealed-lang S2 (R23): slashUsr takes 19 words */
 
-/* An entry: a program definition of type Nat, Flag, or a function of Nat and
-   Flag arguments to a Nat or Flag result. */
+typedef enum {
+  ENTRY_NAT,
+  ENTRY_FLAG,
+  ENTRY_BOOL,
+  ENTRY_INT,
+  ENTRY_TEXT
+} EntryKind;
+
+/* An entry: a program definition of type Nat, Flag, Bool, Int, Text, or a
+   function of such arguments to such a result (or an Option of one). */
 typedef struct {
   uint32_t param_count;
-  int param_flag[ENTRY_PARAMS_MAX];
-  int result_flag;
+  EntryKind param_kind[ENTRY_PARAMS_MAX];
+  EntryKind result_kind;
   int result_option;
 } Entry;
 

@@ -1,0 +1,38 @@
+-- S4 U3 DB roundtrip fixture: List, ordered Map, Option, and Result.
+def emptyInts : List Int := []
+def someInts : List Int := [1, -2, 3]
+def listOps : List Int -> List Int -> Option Int :=
+  fun (xs : List Int) (ys : List Int) => listGet (listAppend xs ys) (listLen xs)
+def listUnfold : Nat -> List Int :=
+  fun (limit : Nat) =>
+    unfold (fun (n : Int) => boolIf (intLe n 0) none (some (pair n (intSub n 1)))) limit 3
+
+def emptyTextMap : Map Text Int := mapEmpty
+def emptyBytesMap : Map Bytes Int := mapEmpty
+def emptyIntMap : Map Int Bool := mapEmpty
+def emptyNatMap : Map Nat Text := mapEmpty
+
+def sampleMap : Map Text Int :=
+  mapInsert (mapInsert (mapInsert mapEmpty "b" 2) "a" 1) "c" 3
+def mapOrderEq : Path (Map Text Int)
+  (mapInsert (mapInsert mapEmpty "b" 2) "a" 1)
+  (mapInsert (mapInsert mapEmpty "a" 1) "b" 2) := refl
+def mapOps : Map Text Int -> Text -> Nat :=
+  fun (m : Map Text Int) (k : Text) => mapSize (mapDelete m k)
+def mapLookupDef : Map Text Int -> Text -> Option Int :=
+  fun (m : Map Text Int) (k : Text) => mapLookup m k
+def mapSum : Map Text Int -> Int :=
+  fun (m : Map Text Int) => mapFold (fun (_ : Text) (v : Int) (acc : Int) => intAdd v acc) 0 m
+
+def optOps : Option Int -> Int :=
+  fun (o : Option Int) => option 0 (fun (n : Int) => intAdd n 1) o
+
+def resOkDef : Result Text Int := resOk Text Int 42
+def resErrDef : Result Text Int := resErr Text Int "bad"
+def resOps : Result Text Int -> Int :=
+  fun (r : Result Text Int) =>
+    resultCase Text Int Int (fun (_ : Text) => -1) (fun (n : Int) => n)
+      (resultBind Text Int Int (resultMap Text Int Int (fun (x : Int) => intAdd x 1) r)
+        (fun (y : Int) => resultPure Text Int (intMul y 2)))
+def resFoldDef : Result Text Int -> Int :=
+  fun (r : Result Text Int) => fold (fun (n : Int) => n) (fun (_ : Text) => 0) r

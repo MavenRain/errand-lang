@@ -1,0 +1,79 @@
+-- S4 U3 B2 Option and Result evaluation vectors (guest mode, Q-S4-1 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneInt : Option Int -> Bool :=
+  fun (o : Option Int) => option true (fun (_ : Int) => false) o
+
+def isSomeInt : Int -> Option Int -> Bool :=
+  fun (want : Int) (o : Option Int) => option false (fun (n : Int) => intEq n want) o
+
+-- Option: none, some, option, pure, map, bind, filter.
+def optPure : Option Int := pure 10
+def optNone : Option Int := none
+
+def t_option_ops : Bool :=
+  boolAnd (intEq (option -1 (fun (x : Int) => intAdd x 5) (some 7)) 12)
+  (boolAnd (intEq (option -1 (fun (x : Int) => intAdd x 5) optNone) -1)
+  (boolAnd (isSomeInt 10 optPure)
+  (boolAnd (isSomeInt 20 (map (fun (x : Int) => intMul x 2) (some 10)))
+  (boolAnd (isNoneInt (map (fun (x : Int) => intMul x 2) optNone))
+  (boolAnd (isSomeInt 15 (bind (some 10) (fun (x : Int) => some (intAdd x 5))))
+  (boolAnd (isNoneInt (bind (some 10) (fun (_ : Int) => optNone)))
+  (boolAnd (isNoneInt (bind optNone (fun (x : Int) => some (intAdd x 5))))
+  (boolAnd (isSomeInt 10 (filter (fun (x : Int) => intLt 0 x) (some 10)))
+           (isNoneInt (filter (fun (x : Int) => intLt 0 x) (some -1)))))))))))
+
+-- Result E A: resOk, resErr, resultPure, resultCase, resultMap, resultBind, fold.
+def rOk : Result Text Int := resultPure Text Int 21
+def rErr : Result Text Int := resErr Text Int "oops"
+
+def t_result_basic : Bool :=
+  boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -1) (fun (n : Int) => n) rOk) 21)
+  (boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -1) (fun (n : Int) => n) rErr) -1)
+  (boolAnd (intEq (fold (fun (n : Int) => intAdd n 1) (fun (_ : Text) => 0) rOk) 22)
+           (intEq (fold (fun (n : Int) => intAdd n 1) (fun (_ : Text) => 0) rErr) 0)))
+
+def p_res_err_text : Path Text
+  (resultCase Text Int Text (fun (e : Text) => e) (fun (_ : Int) => "ok") rErr)
+  "oops" := refl
+
+def t_result_map_bind : Bool :=
+  boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -1) (fun (n : Int) => n)
+                   (resultMap Text Int Int (fun (x : Int) => intMul x 2) rOk)) 42)
+  (boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -9) (fun (n : Int) => n)
+                   (resultMap Text Int Int (fun (x : Int) => intMul x 2) rErr)) -9)
+  (boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -1) (fun (n : Int) => n)
+                   (resultBind Text Int Int rOk (fun (x : Int) => resultPure Text Int (intAdd x 9)))) 30)
+  (boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -2) (fun (n : Int) => n)
+                   (resultBind Text Int Int rOk (fun (_ : Int) => resErr Text Int "fail"))) -2)
+           (intEq (resultCase Text Int Int (fun (_ : Text) => -3) (fun (n : Int) => n)
+                   (resultBind Text Int Int rErr (fun (x : Int) => resultPure Text Int (intAdd x 1)))) -3))))
+
+-- Option + Result + List + Map composition (E-4 pipeline).
+def lookupOrErr : Map Text Int -> Text -> Result Text Int :=
+  fun (m : Map Text Int) (k : Text) =>
+    option (resErr Text Int "missing") (fun (v : Int) => resOk Text Int v) (mapLookup m k)
+
+def divPipeline : Map Text Int -> Text -> Text -> Result Text Int :=
+  fun (m : Map Text Int) (ka : Text) (kb : Text) =>
+    resultBind Text Int Int (lookupOrErr m ka) (fun (a : Int) =>
+    resultBind Text Int Int (lookupOrErr m kb) (fun (b : Int) =>
+      option (resErr Text Int "zero")
+             (fun (d : NonZero Int) => resultPure Text Int (first (intDivMod a d)))
+             (nonZero b)))
+
+def envMap : Map Text Int :=
+  mapInsert (mapInsert (mapInsert mapEmpty "a" 42) "b" 6) "z" 0
+
+def p_pipe_missing : Path (Result Text Int) (divPipeline envMap "nope" "b") (resErr Text Int "missing") := refl
+def p_pipe_zero : Path (Result Text Int) (divPipeline envMap "a" "z") (resErr Text Int "zero") := refl
+def p_pipe_ok : Path (Result Text Int) (divPipeline envMap "a" "b") (resOk Text Int 7) := refl
+
+def t_pipeline : Bool :=
+  boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -1) (fun (n : Int) => n) (divPipeline envMap "a" "b")) 7)
+  (boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -1) (fun (n : Int) => n) (divPipeline envMap "nope" "b")) -1)
+  (boolAnd (intEq (resultCase Text Int Int (fun (_ : Text) => -2) (fun (n : Int) => n) (divPipeline envMap "a" "z")) -2)
+           (natEqB (listLen [divPipeline envMap "a" "b", divPipeline envMap "a" "z"]) 2)))

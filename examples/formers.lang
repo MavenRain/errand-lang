@@ -7,11 +7,11 @@ def size : (n : Nat) -> Option Nat := fun (n : Nat) => bind (addFits n 1) (fun (
 def count : (n : Nat) -> Option Nat := fun (n : Nat) => some n
 def choice : Sum Nat Nat := inr 5
 def picked : Option Nat := either size count choice
-def nothing : Option Nat := none
+def noValue : Option Nat := none
 def something : Option Nat := some 7
 def orZero : (o : Option Nat) -> Nat := fun (o : Option Nat) => option 0 (fun (n : Nat) => n) o
 def xs : FreeMon Nat := fmCons Nat 1 (fmCons Nat 2 (fmCons Nat 3 (fmUnit Nat)))
-def empty : FreeMon Nat := fmUnit Nat
+def emptyTrace : FreeMon Nat := fmUnit Nat
 -- S2 U2 (notary S4 fix): bidirectional pair fallback through flagIf (arm 1 and arm 2).
 def partFlagIf : Option Nat := first (flagIf flagYes (pair none 1) (pair (some 2) 3))
 def partFlagIfArm2 : Option Unit := first (flagIf flagYes (pair none none) (pair none (some 1)))

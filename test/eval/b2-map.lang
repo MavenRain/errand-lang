@@ -1,0 +1,212 @@
+-- S4 U3 B2 guest ordered Map K V evaluation vectors (guest mode, Q-S4-4 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneInt : Option Int -> Bool :=
+  fun (o : Option Int) => option true (fun (_ : Int) => false) o
+
+def isSomeInt : Int -> Option Int -> Bool :=
+  fun (want : Int) (o : Option Int) => option false (fun (n : Int) => intEq n want) o
+
+def listIntEq : List Int -> List Int -> Bool :=
+  fun (xs : List Int) (ys : List Int) =>
+    boolAnd (natEqB (listLen xs) (listLen ys))
+      (first (fold (fun (x : Int) (st : Prod Bool Int) =>
+        pair (boolAnd (first st)
+               (option false (fun (y : Int) => intEq x y)
+                 (listGet ys (option 0 (fun (k : Nat) => k) (intToNat (second st))))))
+             (intSub (second st) 1))
+        (pair true (intSub (natToInt (listLen xs)) 1)) xs))
+
+-- Empty map E-4 checks.
+def mTextEmpty : Map Text Int := mapEmpty
+def mBytesEmpty : Map Bytes Int := mapEmpty
+def mIntEmpty : Map Int Int := mapEmpty
+def mNatEmpty : Map Nat Int := mapEmpty
+
+def t_empty_map : Bool :=
+  boolAnd (natEqB (mapSize mTextEmpty) 0)
+  (boolAnd (isNoneInt (mapLookup mTextEmpty "missing"))
+  (boolAnd (natEqB (mapSize (mapDelete mTextEmpty "missing")) 0)
+  (boolAnd (intEq (mapFold (fun (_ : Text) (v : Int) (acc : Int) => intAdd v acc) 77 mTextEmpty) 77)
+  (boolAnd (isNoneInt (mapLookup mBytesEmpty b""))
+  (boolAnd (isNoneInt (mapLookup mIntEmpty 0))
+           (isNoneInt (mapLookup mNatEmpty 0)))))))
+
+-- Text keys: unsigned UTF-8 byte order then length (including >= 0x80 bytes).
+def mText : Map Text Int :=
+  mapInsert
+    (mapInsert
+      (mapInsert
+        (mapInsert
+          (mapInsert
+            (mapInsert
+              (mapInsert
+                (mapInsert mapEmpty "cherry" 50)
+                "apple" 30)
+              "\u{80}" 70)
+            "" 10)
+          "banana" 40)
+        "é" 80)
+      "ap" 20)
+    "\u{7f}" 60
+
+def p_text_keys_order : Path (List Text)
+  (mapFold (fun (k : Text) (_ : Int) (acc : List Text) => cons k acc) [] mText)
+  ["", "ap", "apple", "banana", "cherry", "\u{7f}", "\u{80}", "é"] := refl
+
+def t_map_text : Bool :=
+  boolAnd (natEqB (mapSize mText) 8)
+  (boolAnd (isSomeInt 10 (mapLookup mText ""))
+  (boolAnd (isSomeInt 20 (mapLookup mText "ap"))
+  (boolAnd (isSomeInt 30 (mapLookup mText "apple"))
+  (boolAnd (isSomeInt 80 (mapLookup mText "é"))
+  (boolAnd (isNoneInt (mapLookup mText "a"))
+  (boolAnd (isNoneInt (mapLookup mText "zebra"))
+           (listIntEq (mapFold (fun (_ : Text) (v : Int) (acc : List Int) => cons v acc) [] mText)
+                      [10, 20, 30, 40, 50, 60, 70, 80])))))))
+
+-- Bytes keys: unsigned byte order (0x00 < 0x7f < 0x80 < 0xff) then length.
+def mBytes : Map Bytes Int :=
+  mapInsert
+    (mapInsert
+      (mapInsert
+        (mapInsert
+          (mapInsert
+            (mapInsert mapEmpty b"\xff" 6)
+            b"\x00\x01" 3)
+          b"\x80" 5)
+        b"" 1)
+      b"\x7f" 4)
+    b"\x00" 2
+
+def p_bytes_keys_order : Path (List Bytes)
+  (mapFold (fun (k : Bytes) (_ : Int) (acc : List Bytes) => cons k acc) [] mBytes)
+  [b"", b"\x00", b"\x00\x01", b"\x7f", b"\x80", b"\xff"] := refl
+
+def t_map_bytes : Bool :=
+  boolAnd (natEqB (mapSize mBytes) 6)
+  (boolAnd (isSomeInt 1 (mapLookup mBytes b""))
+  (boolAnd (isSomeInt 3 (mapLookup mBytes b"\x00\x01"))
+  (boolAnd (isSomeInt 6 (mapLookup mBytes b"\xff"))
+  (boolAnd (isNoneInt (mapLookup mBytes b"\x01"))
+           (listIntEq (mapFold (fun (_ : Bytes) (v : Int) (acc : List Int) => cons v acc) [] mBytes)
+                      [1, 2, 3, 4, 5, 6])))))
+
+-- Int keys: bigint_cmp total order including negative bigints and -0 == 0 overwrite.
+def mInt : Map Int Int :=
+  mapInsert
+    (mapInsert
+      (mapInsert
+        (mapInsert
+          (mapInsert
+            (mapInsert
+              (mapInsert mapEmpty 340282366920938463463374607431768211456 7)
+              0 4)
+            -340282366920938463463374607431768211456 1)
+          42 6)
+        -1 3)
+      -42 2)
+    1 5
+
+def mIntZeroOverwrite : Map Int Int := mapInsert mInt -0 40
+
+def t_map_int : Bool :=
+  boolAnd (natEqB (mapSize mInt) 7)
+  (boolAnd (natEqB (mapSize mIntZeroOverwrite) 7)
+  (boolAnd (isSomeInt 40 (mapLookup mIntZeroOverwrite 0))
+  (boolAnd (isSomeInt 1 (mapLookup mInt -340282366920938463463374607431768211456))
+  (boolAnd (isNoneInt (mapLookup mInt 2))
+  (boolAnd (listIntEq (mapFold (fun (k : Int) (_ : Int) (acc : List Int) => cons k acc) [] mInt)
+                      [-340282366920938463463374607431768211456, -42, -1, 0, 1, 42, 340282366920938463463374607431768211456])
+           (listIntEq (mapFold (fun (_ : Int) (v : Int) (acc : List Int) => cons v acc) [] mInt)
+                      [1, 2, 3, 4, 5, 6, 7]))))))
+
+-- Nat keys: u64 ascending order including 2^32 and 2^64 - 1 edges.
+def mNat : Map Nat Int :=
+  mapInsert
+    (mapInsert
+      (mapInsert
+        (mapInsert
+          (mapInsert mapEmpty 18446744073709551615 5)
+          4294967295 3)
+        0 1)
+      4294967296 4)
+    1 2
+
+def p_nat_keys_order : Path (List Nat)
+  (mapFold (fun (k : Nat) (_ : Int) (acc : List Nat) => cons k acc) [] mNat)
+  [0, 1, 4294967295, 4294967296, 18446744073709551615] := refl
+
+def t_map_nat : Bool :=
+  boolAnd (natEqB (mapSize mNat) 5)
+  (boolAnd (isSomeInt 1 (mapLookup mNat 0))
+  (boolAnd (isSomeInt 5 (mapLookup mNat 18446744073709551615))
+  (boolAnd (isNoneInt (mapLookup mNat 2))
+           (listIntEq (mapFold (fun (_ : Nat) (v : Int) (acc : List Int) => cons v acc) [] mNat)
+                      [1, 2, 3, 4, 5]))))
+
+-- Overwrite, delete present/absent, delete to empty, and unannotated mapInsert inference.
+def mOps0 : Map Text Int := mapInsert (mapInsert (mapInsert mapEmpty "c" 3) "a" 1) "b" 2
+def mOps1 : Map Text Int := mapInsert mOps0 "b" 20
+def mOps2 : Map Text Int := mapDelete mOps1 "a"
+def mOps3 : Map Text Int := mapDelete mOps2 "missing"
+def mOps4 : Map Text Int := mapDelete (mapDelete mOps3 "b") "c"
+
+def t_overwrite_delete_infer : Bool :=
+  boolAnd (natEqB (mapSize mOps1) 3)
+  (boolAnd (isSomeInt 20 (mapLookup mOps1 "b"))
+  (boolAnd (natEqB (mapSize mOps2) 2)
+  (boolAnd (isNoneInt (mapLookup mOps2 "a"))
+  (boolAnd (natEqB (mapSize mOps3) 2)
+  (boolAnd (natEqB (mapSize mOps4) 0)
+  (boolAnd (isNoneInt (mapLookup mOps4 "c"))
+  (boolAnd (natEqB (mapSize (mapInsert (mapInsert mapEmpty "x" 1) "y" 2)) 2)
+           (isSomeInt 2 (mapLookup (mapInsert (mapInsert mapEmpty "x" 1) "y" 2) "y")))))))))
+
+-- Canonical representation: insertion order and insert+delete give equal values.
+def p_canon_order : Path (Map Text Int)
+  (mapInsert (mapInsert (mapInsert mapEmpty "c" 3) "a" 1) "b" 2)
+  (mapInsert (mapInsert (mapInsert mapEmpty "a" 1) "b" 2) "c" 3) := refl
+def p_canon_del : Path (Map Text Int)
+  (mapDelete (mapInsert (mapInsert mapEmpty "a" 1) "b" 2) "a")
+  (mapInsert mapEmpty "b" 2) := refl
+def p_canon_empty : Path (Map Text Int) mOps4 mapEmpty := refl
+
+-- Complex value types (List Int and Option Bool) work in guest Map.
+def mComplex : Map Text (List Int) :=
+  mapInsert (mapInsert mapEmpty "xs" [1, 2, 3]) "empty" []
+
+def t_complex_values : Bool :=
+  boolAnd (natEqB (mapSize mComplex) 2)
+  (boolAnd (option false (fun (xs : List Int) => listIntEq xs [1, 2, 3]) (mapLookup mComplex "xs"))
+           (option false (fun (xs : List Int) => natEqB (listLen xs) 0) (mapLookup mComplex "empty")))
+
+-- Binary search stress over 12 scrambled keys, lookup all/missing, delete half.
+def m12 : Map Int Int :=
+  mapInsert (mapInsert (mapInsert (mapInsert
+  (mapInsert (mapInsert (mapInsert (mapInsert
+  (mapInsert (mapInsert (mapInsert (mapInsert mapEmpty
+    7 70) 2 20) 11 110) 0 0)
+    5 50) 9 90) 1 10) 4 40)
+    10 100) 3 30) 8 80) 6 60
+
+def m6 : Map Int Int :=
+  mapDelete (mapDelete (mapDelete (mapDelete (mapDelete (mapDelete m12
+    0) 3) 6) 9) 11) 99
+
+def t_bsearch_stress : Bool :=
+  boolAnd (natEqB (mapSize m12) 12)
+  (boolAnd (isSomeInt 0 (mapLookup m12 0))
+  (boolAnd (isSomeInt 60 (mapLookup m12 6))
+  (boolAnd (isSomeInt 110 (mapLookup m12 11))
+  (boolAnd (isNoneInt (mapLookup m12 -1))
+  (boolAnd (isNoneInt (mapLookup m12 12))
+  (boolAnd (natEqB (mapSize m6) 7)
+  (boolAnd (isNoneInt (mapLookup m6 0))
+  (boolAnd (isNoneInt (mapLookup m6 6))
+  (boolAnd (isNoneInt (mapLookup m6 11))
+           (listIntEq (mapFold (fun (k : Int) (_ : Int) (acc : List Int) => cons k acc) [] m6)
+                      [1, 2, 4, 5, 7, 8, 10]))))))))))

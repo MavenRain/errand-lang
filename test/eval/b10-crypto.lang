@@ -1,0 +1,146 @@
+-- S4 U6 B10 SHA-256, hex and base64 evaluation vectors (guest mode, Q-S4-1 (a)).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def natEqB : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def isNoneBytes : Option Bytes -> Bool :=
+  fun (o : Option Bytes) => option true (fun (_ : Bytes) => false) o
+
+def isSomeBytes : Bytes -> Option Bytes -> Bool :=
+  fun (want : Bytes) (o : Option Bytes) => option false (fun (b : Bytes) => bytesEq b want) o
+
+def shaHex : Bytes -> Text :=
+  fun (b : Bytes) => hexEncode (sha256ToBytes (sha256 b))
+
+def dup : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+-- 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 copies of "a".
+def a64 : Bytes := dup (dup (dup (dup (dup (dup b"a")))))
+def a1024 : Bytes := dup (dup (dup (dup a64)))
+def a1000 : Bytes := bytesSlice a1024 0 1000
+
+-- SHA-256 FIPS 180-4 KAT vectors (empty, abc, 448-bit, 896-bit).
+def t_sha256_kat_short : Bool :=
+  boolAnd (textEq (shaHex b"") "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+  (boolAnd (textEq (shaHex b"abc") "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  (boolAnd (textEq (shaHex b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+                   "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+           (textEq (shaHex b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")
+                   "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1")))
+
+-- SHA-256 multi-block, padding boundary and raw binary vectors.
+def t_sha256_kat_long : Bool :=
+  boolAnd (textEq (shaHex a64) "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb")
+  (boolAnd (textEq (shaHex a1000) "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3")
+  (boolAnd (textEq (shaHex a1024) "2edc986847e209b4016e141a6dc8716d3207350f416969382d431539bf292e4a")
+           (textEq (shaHex b"\x00\xff\x80") "f742b965f156c10374bc23aea96e3a8aff8facd6fc079defeaa30219ad86f211")))
+
+-- sha256ToBytes always returns 32 bytes; distinct inputs produce distinct digests.
+def t_sha256_bytes_props : Bool :=
+  boolAnd (natEqB (bytesLen (sha256ToBytes (sha256 b""))) 32)
+  (boolAnd (natEqB (bytesLen (sha256ToBytes (sha256 a1000))) 32)
+  (boolAnd (bytesEq (sha256ToBytes (sha256 b"abc")) (sha256ToBytes (sha256 (textToBytes "abc"))))
+           (boolNot (bytesEq (sha256ToBytes (sha256 b"")) (sha256ToBytes (sha256 b"\x00"))))))
+
+-- hexEncode produces lower case hex; hexDecode accepts both cases and roundtrips.
+def t_hex_ok : Bool :=
+  boolAnd (textEq (hexEncode b"") "")
+  (boolAnd (textEq (hexEncode b"\x00\x0f\x10\xab\xcd\xef\xff") "000f10abcdefff")
+  (boolAnd (textEq (hexEncode b"abc") "616263")
+  (boolAnd (isSomeBytes b"" (hexDecode ""))
+  (boolAnd (isSomeBytes b"\x00\x0f\x10\xab\xcd\xef\xff" (hexDecode "000f10abcdefff"))
+  (boolAnd (isSomeBytes b"\x00\x0f\x10\xab\xcd\xef\xff" (hexDecode "000F10ABCDEFFF"))
+  (boolAnd (isSomeBytes b"\x0a\xbc\xde\xf0" (hexDecode "0aBcDeF0"))
+           (isSomeBytes b"\x00\xff\x80" (hexDecode (hexEncode b"\x00\xff\x80")))))))))
+
+-- hexDecode refuses odd lengths, white space, and non-hex characters.
+def t_hex_refuse : Bool :=
+  boolAnd (isNoneBytes (hexDecode "a"))
+  (boolAnd (isNoneBytes (hexDecode "abc"))
+  (boolAnd (isNoneBytes (hexDecode "0g"))
+  (boolAnd (isNoneBytes (hexDecode "g0"))
+  (boolAnd (isNoneBytes (hexDecode "00 "))
+  (boolAnd (isNoneBytes (hexDecode " 00"))
+  (boolAnd (isNoneBytes (hexDecode "00\n"))
+  (boolAnd (isNoneBytes (hexDecode "0x00"))
+  (boolAnd (isNoneBytes (hexDecode "-1"))
+           (isNoneBytes (hexDecode "é0"))))))))))
+
+-- base64Encode and base64Decode: RFC 4648 section 10 test vectors.
+def t_base64_rfc4648 : Bool :=
+  boolAnd (textEq (base64Encode b"") "")
+  (boolAnd (textEq (base64Encode b"f") "Zg==")
+  (boolAnd (textEq (base64Encode b"fo") "Zm8=")
+  (boolAnd (textEq (base64Encode b"foo") "Zm9v")
+  (boolAnd (textEq (base64Encode b"foob") "Zm9vYg==")
+  (boolAnd (textEq (base64Encode b"fooba") "Zm9vYmE=")
+  (boolAnd (textEq (base64Encode b"foobar") "Zm9vYmFy")
+  (boolAnd (isSomeBytes b"" (base64Decode ""))
+  (boolAnd (isSomeBytes b"f" (base64Decode "Zg=="))
+  (boolAnd (isSomeBytes b"fo" (base64Decode "Zm8="))
+  (boolAnd (isSomeBytes b"foo" (base64Decode "Zm9v"))
+  (boolAnd (isSomeBytes b"foob" (base64Decode "Zm9vYg=="))
+  (boolAnd (isSomeBytes b"fooba" (base64Decode "Zm9vYmE="))
+           (isSomeBytes b"foobar" (base64Decode "Zm9vYmFy"))))))))))))))
+
+-- base64 binary vectors (+, /, 0x00, 0xff, 0x80) and encode-decode roundtrip.
+def t_base64_binary : Bool :=
+  boolAnd (textEq (base64Encode b"\x00\xff\x80") "AP+A")
+  (boolAnd (textEq (base64Encode b"\xfb\xff\xbf") "+/+/")
+  (boolAnd (textEq (base64Encode b"\x00") "AA==")
+  (boolAnd (textEq (base64Encode b"\x00\x00") "AAA=")
+  (boolAnd (textEq (base64Encode b"\x00\x00\x00") "AAAA")
+  (boolAnd (isSomeBytes b"\x00\xff\x80" (base64Decode "AP+A"))
+  (boolAnd (isSomeBytes b"\xfb\xff\xbf" (base64Decode "+/+/"))
+  (boolAnd (isSomeBytes (sha256ToBytes (sha256 b"abc"))
+                        (base64Decode (base64Encode (sha256ToBytes (sha256 b"abc")))))
+           (option false (fun (b : Bytes) => textEq (base64Encode b) "AP+A") (base64Decode "AP+A")))))))))
+
+-- base64Decode refuses unpadded, white space, URL-safe alphabet, bad padding, and non-zero unused bits.
+def t_base64_refuse : Bool :=
+  boolAnd (isNoneBytes (base64Decode "Zg"))
+  (boolAnd (isNoneBytes (base64Decode "Zg="))
+  (boolAnd (isNoneBytes (base64Decode "Zm8"))
+  (boolAnd (isNoneBytes (base64Decode "A"))
+  (boolAnd (isNoneBytes (base64Decode " Zg=="))
+  (boolAnd (isNoneBytes (base64Decode "Zg== "))
+  (boolAnd (isNoneBytes (base64Decode "Zg==\n"))
+  (boolAnd (isNoneBytes (base64Decode "Zm9v\nYmFy"))
+  (boolAnd (isNoneBytes (base64Decode "AP-A"))
+  (boolAnd (isNoneBytes (base64Decode "AP_A"))
+  (boolAnd (isNoneBytes (base64Decode "===="))
+  (boolAnd (isNoneBytes (base64Decode "A==="))
+  (boolAnd (isNoneBytes (base64Decode "=AAA"))
+  (boolAnd (isNoneBytes (base64Decode "Zg=A"))
+  (boolAnd (isNoneBytes (base64Decode "Zg==Zg=="))
+  (boolAnd (isNoneBytes (base64Decode "Zh=="))
+  (boolAnd (isNoneBytes (base64Decode "AB=="))
+  (boolAnd (isNoneBytes (base64Decode "Zm9="))
+           (isNoneBytes (base64Decode "AAB=")))))))))))))))))))
+
+-- Definitional Path laws on closed B10 terms.
+def p_hex_roundtrip : Path (Option Bytes) (hexDecode (hexEncode b"\x00\xff\x80")) (some b"\x00\xff\x80") := refl
+def p_b64_roundtrip : Path (Option Bytes) (base64Decode (base64Encode b"\x00\xff\x80")) (some b"\x00\xff\x80") := refl
+def p_b64_exact_dec : Path (Option Bytes) (base64Decode "AP+A") (some b"\x00\xff\x80") := refl
+def p_b64_exact_enc : Path Text (base64Encode b"\x00\xff\x80") "AP+A" := refl
+def p_sha256_abc : Path Text (hexEncode (sha256ToBytes (sha256 b"abc"))) "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" := refl
+def p_sha256_eq : Path Sha256Digest (sha256 b"abc") (sha256 (textToBytes "abc")) := refl
+def p_hex_bad : Path (Option Bytes) (hexDecode "0g") none := refl
+def p_b64_unused_bits : Path (Option Bytes) (base64Decode "Zh==") none := refl
+
+-- SHA-256 padding boundary: 55 bytes is the longest message that fits in 1 padded block.
+def t_u7_c01_sha256_pad55 : Bool :=
+  textEq (shaHex (bytesSlice a64 0 55)) "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
+
+-- base64Decode refuses non-zero unused bits: the 4 low bits in xx== and the 2 low bits in xxx=.
+def t_u7_c05_base64_unused_bits : Bool :=
+  boolAnd (isNoneBytes (base64Decode "Zo=="))
+  (boolAnd (isNoneBytes (base64Decode "AI=="))
+           (isNoneBytes (base64Decode "AAC=")))
+
+-- base64Decode refuses a padded quad that is not the last quad.
+def t_u7_c09_base64_inner_pad : Bool :=
+  boolAnd (isNoneBytes (base64Decode "Zm8=Zm9v"))
+          (isNoneBytes (base64Decode "AAA=AAAA"))

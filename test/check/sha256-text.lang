@@ -1,0 +1,2 @@
+-- sha256 requires Bytes, not Text.
+def bad : Sha256Digest := sha256 "abc"

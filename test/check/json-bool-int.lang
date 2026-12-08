@@ -1,0 +1,2 @@
+-- jsonBool requires Bool, not Int.
+def bad : Json := jsonBool 1

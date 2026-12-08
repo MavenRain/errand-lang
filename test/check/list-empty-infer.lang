@@ -1,0 +1,2 @@
+-- S4 U3: empty list literal without a List A type hint is refused.
+def bad : Nat := listLen []

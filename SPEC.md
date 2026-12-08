@@ -1,6 +1,6 @@
 # errand-lang specification
 
-Status: S3 complete (2026-12-07, before milestone S4). `errand-lang` is a
+Status: S4 complete (2026-12-07, before milestone S5). `errand-lang` is a
 working name.
 
 ## 1. Purpose
@@ -61,12 +61,32 @@ obligation, `REFUSE_PARTIAL` for a divisor that is not `NonZero`, and
 `REFUSE_CELL` for a family outside the strict W-type rule (Q-S2-1;
 section 3).
 
-Today the lexer also refuses a string literal (`test/parse/string.lang`)
-and a `Nat` literal above 2^64 - 1 (`LEX_NAT_RANGE`). S4 adds valid UTF-8
-`Text` literals and arbitrary-precision `Int` literals (Q-S1-5 (a)). Thus
-a program cannot add an unproved axiom or general recursion. Recursion
-comes only from structural `fold` and guarded `unfold` (F6, F7). The
-compiler writes the target; a program cannot.
+S4 adds guest literals (Q-S4-2 (a), Q-S4-3 (a), Q-S4-5 (a)):
+
+- `Int` literals: arbitrary-precision decimal digits; a leading `-` with
+  digits is one token (`-5`). Under a `Nat` or `Fin` expected type hint, a
+  non-negative literal up to 2^64 - 1 checks as u64 `Nat` (overflow gives
+  `NAT_RANGE`).
+- `Text` literals: `"..."` checked at lex time. Invalid UTF-8 gives `LEX_UTF8`.
+  Unescaped control bytes and unknown escapes give `LEX_STRING`. Escapes are
+  `\n`, `\t`, `\r`, `\\`, `\"`, `\{`, and `\u{HEX}` (1 to 6 hex digits for a
+  valid Unicode scalar value), plus one interpolation form `"a{e}b"` where
+  each `{e}` has type `Text` and desugars to `textConcat`.
+- `Bytes` literals: `b"..."` with printable ASCII bytes and escapes `\n`,
+  `\t`, `\r`, `\\`, `\"`, and `\xHH` (`LEX_BYTES` on invalid escapes or
+  non-ASCII bytes).
+- List literals: `[a, b, c]` and `[]` (requiring an expected `List A` type).
+
+In the database, `Int`, `Text`, and `Bytes` literals encode canonically with
+`TREE_TAG_INT` (0x13), `TREE_TAG_TEXT` (0x14), and `TREE_TAG_BYTES` (0x15),
+while `TREE_TAG_NAT` stays 8 bytes for u64 `Nat`. To preserve stored hashes,
+export writes normalized digest and decimal values as `sha256Of` with a
+32-byte `Bytes` literal and `jsonDecimalOf` with a `Text` literal containing
+a valid JSON number with a fraction or exponent. In `langc eval`, entry
+parameters and results support `Nat`, `Flag`, `Int`, `Bool`, and `Text`.
+Results also support `Option` of each. A program cannot add an unproved
+axiom or general recursion. Recursion comes only from structural `fold` and guarded `unfold`
+(F6, F7). The compiler writes the target; a program cannot.
 
 The unit is the codebase database (`errand.db` by default, or `--db PATH`;
 `docs/PLAN.md` section 4), not the file. `langc [--kit] [--db PATH] add PROG`
@@ -90,8 +110,11 @@ failures on `add`) prints one 6-field JSON fault line on stdout (`fault`,
 `domain/domain.lang` holds the prelude of the S2 port (guest definitions
 such as `transport` and `trans` over the Cubical TT kernel, Q-S1-8 (a)),
 the prelude families (for example `Size`, `FreeMon` and `Pos`), the IR
-test families (`Tree`, `Signal`, `Hop`) and the W-type test families
-`WTree`, `Ord`, `DepW`, `MiniScript` and `WRec` (section 3.3).
+test families (`Tree`, `Signal`, `Hop`), the W-type test families `WTree`,
+`Ord`, `DepW`, `MiniScript` and `WRec` (section 3.3), and the S4 base
+families `Result`, `Utf8Err` and `JsonErr` with `resultPure`, `resultCase`,
+`resultMap`, `resultBind`, `bytesDecodeUtf8` and `jsonParse`
+(`domain/README.md`).
 
 ## 3. Type formers
 
@@ -211,38 +234,41 @@ line streams, `langc mcp` and `langc serve` (S7, S10).
 The design specifies the minimum base signature for agent scripting
 (`design/DESIGN.md` section 1). The corpus survey (`docs/CORPUS.md`,
 14,106 in-scope scripts) confirms groups B1 to B10 and records B11 network
-usage; Q-S1-13 (b) places B11 IN. The slice of each group fixes its exact
-host representation (O14).
+usage; Q-S1-13 (b) places B11 IN. O14 is RULED for S4 groups B1 to B5 and
+B10 (Q-S4-1 (a), Q-S4-8, Q-S4-20 (a)) and remains open for S5 groups B6 to
+B9 and B11.
 
 | Group | Types | Meaning (`design/DESIGN.md` section 1; `docs/CORPUS.md`) | Host form and notes |
 |---|---|---|---|
-| B1 values | `Bool`, `Int`, `Nat`, `Bytes`, `Text`, `Unit`, records, sums | Core values (int in 5,665 Py files, str 5,826, bool 3,621, bytes 970, UTF-8 1,657) | `Int` is arbitrary precision (Q-S1-5 (a)); probe-forced multi-word in C because kit `Nat` is u64 (`probe/CAPABILITY.md` section 4). `Text` is valid UTF-8 by construction. Slice S4. |
-| B2 collections | `List`, `Map`, `Option`, `Result` | Ordered collections and typed optional/fallible cells (list 5,230, dict 3,277, None 2,215, try 1,272) | All cells. `Map` is ordered by key. Slice S4. |
-| B3 text | (`Text`, `Int`, `Nat`, `List Text`) | Pure text operations (76,928 Py calls; 70,372 shell text pipeline calls) | Uses B1/B2 types. Slice S4. |
-| B4 regex | `Regex`, `Match` | Compiled linear-time Pike VM regex (`re` in 1,674 Py files; `rg` 23,058 shell calls) | Regex literals compile at check time; run-time patterns give a decode sum (E-5, E-8). Slice S4. |
-| B5 JSON | `Json`, `JsonErr` | Sum type for JSON interchange (`json` in 1,687 Py files; `jq` 77 shell calls) | Canonical print and typed field access giving `Option` (E-5). Slice S4. |
+| B1 values | `Bool`, `Int`, `Nat`, `Bytes`, `Text`, `Unit`, `Prod`/`Sigma`, `Sum`, `NonZero`, `Utf8Err` | Core values (int in 5,665 Py files, str 5,826, bool 3,621, bytes 970, UTF-8 1,657) | C-core carriers (`Int` is sign + u32 limbs in C, Q-S1-5 (a), Q-S4-2 (a); guest `Nat` is u64 for sizes, indices and fuel; `Text` is valid UTF-8 by construction); `Utf8Err` is a domain family (`domain/domain.lang`). Done in S4. |
+| B2 collections | `List A`, `Map K V`, `Option A`, `Result E A` | Ordered collections and typed optional/fallible cells (list 5,230, dict 3,277, None 2,215, try 1,272) | `List`, `Map` and `Option` are C-core (`List` open to guests with `[a, b, c]` literals, Q-S4-5 (a); `Map` admits `Text`, `Bytes`, `Int` and `Nat` keys in total order, Q-S4-4 (a)); `Result E A` is a domain family (`domain/domain.lang`). Done in S4. |
+| B3 text | (`Text`, `Int`, `Nat`, `List Text`) | Pure text operations (76,928 Py calls; 70,372 shell text pipeline calls) | Uses B1/B2 C-core types; one interpolation form `"a{e}b"` for `Text` holes (Q-S4-3 (a)). Done in S4. |
+| B4 text patterns | `Pattern A`, `Found A`, `Piece A` | Text pattern combinator vocabulary with a denotation: regular languages on code points, a Kleene algebra with tests on text positions, typed results in place of capture groups (`re` in 1,674 Py files; `rg` 23,058 shell calls; `docs/PATTERNS.md`) | C-core types (`Found A` and `Piece A` placed in C core by Q-S4-20 (a) so Rule R1 stays unchanged). No regex syntax and no `RegexErr`; linear-time matching (E-5, E-8, Q-S4-8 to Q-S4-20). Done in S4. |
+| B5 JSON | `Json`, `JsonErr` | Strict RFC 8259 JSON interchange (`json` in 1,687 Py files; `jq` 77 shell calls) | `Json` is an opaque C-core carrier (integers as `Int`, fraction/exponent numbers as validated text, depth cap 512, duplicate keys refused, canonical print, Q-S4-7 (a)); `JsonErr` is a 9-arm domain family (`domain/domain.lang`). Done in S4. |
 | B6 paths and files | `FsPath`, `FsStat`, `FsErr` | Pure paths and total file system results (`pathlib` 2,431, 50,621 Py FS calls, 19,683 shell FS cmds) | Every read takes a byte cap with an `Over` arm (E-6, E-9, Q-S1-6 (a)). Slice S5. |
 | B7 processes | `CmdSpec`, `ProcResult` | Subprocess invocation and two-command pipes (`subprocess` 2,497 Py files; 197,336 shell cmds, 48,469 pipes) | Argument vector only (no shell text), timeout and output caps; result sum `Exited`, `Signaled`, `SpawnFailed`, `TimedOut`, `Over` (E-7). Slice S5. |
 | B8 environment | `ExitCode`, `Signal`, `StdinStream` | CLI arguments, env, cwd, stdio and signal arms (`sys` 4,599, `os.environ` 696, `signal` 279; 101,003 redirects) | Raw args and env are `Bytes` with UTF-8 decode sum (E-12). `SIGINT` and `SIGTERM` have typed handler arms (Q-S1-7 (b), O21). `StdinStream` is a cocell (S7). Slices S5, S7. |
 | B9 time | `UtcTime`, `Instant`, `Duration` | Wall UTC clock, monotonic clock, bounded sleep, ISO 8601 (`time` 732, `datetime` 149; `date` 1,828, `sleep` 238) | Bounded sleep only (E-8). Slice S5. |
-| B10 hashing and encoding | `Sha256Digest` | Script SHA-256, hex and base64 (`hashlib` 1,840 Py files; `shasum` 5,643 shell calls) | Distinct from codebase definition hashing (Poseidon2 over BN254 Fr, Q-S1-4 (c)). Slice S4. |
+| B10 hashing and encoding | `Sha256Digest` | Script SHA-256, hex and base64 (`hashlib` 1,840 Py files; `shasum` 5,643 shell calls) | Opaque 32-byte C-core carrier (Q-S4-1 (a)), distinct from codebase definition hashing (Poseidon2 over BN254 Fr, Q-S1-4 (c)). Done in S4. |
 | B11 network | `HttpReq`, `HttpResp`, `HttpErr` | Native HTTP/HTTPS client (`curl` 40, `gh` 11, `urllib` 15, `http` 3, `socket` 6) | Backed by a TLS library compiled by TinyCC (Q-S1-13 (b), O20); response body takes a byte cap (E-9). Slice S5. |
 | Effects and duals (R4) | `Script A`, `Server Req Resp` | Free cell monad for scripts; final coalgebra (Mealy machine) for servers | `Script` continuation `Resp c -> Script A` admitted under Q-S1-3 (b). Slices S5, S7. |
 
 ## 6. Core operations
 
 Each group below follows `docs/PLAN.md` section 5 and `docs/CORPUS.md`.
-Exact function signatures are fixed in the slice of each group.
+S4 fixes all operations for B1 to B5 and B10 (all refuse Wasm lowering
+with `REFUSE_LOWER` until S6 and export as plain names in the database).
+Exact function signatures for S5 groups are fixed in S5.
 
 | Group | Operations | Meaning and R1 obligation (`docs/PLAN.md` sections 2 and 5) | Slice |
 |---|---|---|---|
 | Kit `Nat` | `natAdd`, `natSub`, `natMul`, `natDiv`, `natMod`, `natEq`, `natLe` | Kit u64 arithmetic. `natAdd` and `natMul` take `AddFits` or `MulFits` evidence (`REFUSE_TRAP`); `natDiv` and `natMod` take a `NonZero Nat` divisor (`REFUSE_PARTIAL`) (section 3.2) | S0, S2 |
-| B1 values | `Int` add, sub, mul, div/mod (`NonZero` or `Option`), cmp; `Bool` logic; `Bytes` length, total slice, concat, eq; UTF-8 encode and decode sum | Arbitrary-precision `Int` never overflows (E-3, Q-S1-5 (a)); UTF-8 decode gives a sum (E-5) | S4 |
-| B2 collections | `List` map, fold, filter, total lookup (`Option`), length, append; `Map` empty, insert, delete, lookup (`Option`), ordered fold; `Option` and `Result` monad ops | No partial head, tail or index (E-4) | S4 |
-| B3 text | length, total slice, split, join, trim, replace, find, prefix/suffix, lines, ASCII case, one interpolation form, `Int` to and from `Text` | Total operations; `Text -> Int` gives a decode sum (E-5) | S4 |
-| B4 regex | compile literal (check time), compile runtime (sum), linear-time match, find all, captures, replace | Pike VM guarantees linear time and termination (E-5, E-8) | S4 |
-| B5 JSON | parse (sum), canonical print, typed field lookup (`Option`) | Total parse and lookup (E-4, E-5) | S4 |
-| B10 hashing and encoding | `sha256`, hex encode/decode (sum), base64 encode/decode (sum) | Total decode sums (E-5) | S4 |
+| B1 values | `Bool`: `true`, `false`, `boolAnd`, `boolOr`, `boolNot`, `boolEq`, `boolIf`; `Int`: `intAdd`, `intSub`, `intMul`, `intNeg`, `intEq`, `intLt`, `intLe`, `intDivMod` (`NonZero Int`), `natToInt`, `intToNat` (`Option Nat`), `nonZero`, `nonZeroValue`; `Bytes`: `bytesLen`, `bytesSlice`, `bytesConcat`, `bytesEq`, `bytesLt`, `textToBytes`, `bytesToText` (`Option Text`), `bytesUtf8Error`, domain `bytesDecodeUtf8` (`Result Utf8Err Text`) | Arbitrary-precision `Int` never overflows; division takes `NonZero Int` (E-3, Q-S1-5 (a), Q-S4-2 (a)); UTF-8 decode gives `Option` or `Result Utf8Err Text` (E-5) | S4 |
+| B2 collections | `List`: `nil`, `cons`, `[...]`, `fold`, `map`, `filter`, `pure`, `bind`, `listLen`, `listAppend`, `listGet` (`Option`); `Map`: `mapEmpty`, `mapInsert`, `mapDelete`, `mapLookup` (`Option`), `mapFold`, `mapSize` (`K` in `Text`, `Bytes`, `Int`, `Nat`); `Option`: `none`, `some`, `option`, `pure`, `map`, `bind`; domain `Result`: `resOk`, `resErr`, `resultPure`, `resultCase`, `resultMap`, `resultBind` | No partial head, tail or index; every lookup gives `Option` (E-4, Q-S4-4 (a), Q-S4-5 (a)) | S4 |
+| B3 text | `textLen` (code points), `textByteLen` (bytes), `textConcat`, `textEq`, `textLt`, `textSlice` (clamped), `textSplit`, `textJoin`, `textTrim`, `textReplace`, `textFind` (`Option Nat`), `textStartsWith`, `textEndsWith`, `textLines`, `textUpper`, `textLower`, `intToText`, `textToInt` (`Option Int`), `"a{e}b"` interpolation | Total operations; `textToInt` gives `Option Int` (E-5); indices count Unicode scalar values | S4 |
+| B4 text patterns | 42 `Pattern` combinators (`nothing`, `empty`, `literal`, `anyChar`, `notNewline`, `digit`, `letter`, `whitespace`, `wordChar`, `oneOf`, `inRange`, `anyCharExcept`, `then`, `thenSkip`, `skipThen`, `or`, greedy and `Fewest` iteration/optional forms, anchors, word boundaries, 4 lookarounds, `ignoreCase`, `patPure`, `patMap`, `matched`, `span`), 10 text functions (`patMatchWhole`, `patMatchPrefix`, `patFind`, `patContains`, `patScan`, `patFindAll`, `patReplaceAll`, `patReplaceFirst`, `patSplit`, `patCount`), `Found`/`Piece` ops (`docs/PATTERNS.md`) | Total pattern values with no pattern text to refuse; `inRange` checks 1-code-point literals at check time (`PAT_RANGE`); linear-time Pike VM guarantees termination (E-4, E-5, E-8, Q-S4-8 to Q-S4-20) | S4 |
+| B5 JSON | Constructors `jsonNull`, `jsonBool`, `jsonInt`, `jsonDecimal` (`Option`), `jsonText`, `jsonArray`, `jsonObject`; accessors `jsonIsNull`, `jsonAsBool`, `jsonAsInt`, `jsonAsDecimal`, `jsonAsText`, `jsonAsArray`, `jsonAsObject`, `jsonField` (`Option`), `jsonIndex` (`Option`); `jsonDecode` (`Option`), `jsonError`, domain `jsonParse` (`Result JsonErr Json`), `jsonPrint` (canonical fixed point) | Total strict RFC 8259 parse (`JsonErr`, depth cap 512, duplicate keys refused) and `Option` accessors (E-4, E-5, Q-S4-7 (a)) | S4 |
+| B10 hashing and encoding | `sha256` (`Bytes -> Sha256Digest`), `sha256ToBytes`, `hexEncode` (lower case), `hexDecode` (`Option Bytes`), `base64Encode`, `base64Decode` (`Option Bytes`, RFC 4648 standard alphabet) | Total decode sums (E-5); FIPS 180-4 SHA-256 distinct from Poseidon2 DB hashing (Q-S1-4 (c)) | S4 |
 | B6 paths and files | path join, parent, name, ext; read (byte cap), write, append, atomic replace, list, glob, stat, mkdir, remove, copy, move, tempdir | Every world fault is an explicit arm; every read enforces a byte cap (E-6, E-9) | S5 |
 | B7 processes | `run` (argv, cwd, env, stdin, timeout, stdout/stderr caps), two-command pipeline | No shell string parsing; typed `ProcResult` sum (E-7, E-9) | S5 |
 | B8 environment | `argv`, `env` (`Option Bytes`), `cwd`, `exit`, `writeStdout`, `writeStderr`, `stdinLines` (cocell), `SIGINT`/`SIGTERM` handler arm | `SIGPIPE` masked (`Closed` arm); interrupt signals handled by typed arm (E-10, E-12, Q-S1-7 (b)) | S5, S7 |
@@ -325,8 +351,9 @@ TinyCC.
 
 O1 to O13 are the S1 questions Q-S1-1 to Q-S1-13 (`docs/PLAN.md` section 1;
 verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5). O15,
-O18 and O19 are the S2 questions Q-S2-2, Q-S2-1 and Q-S2-3 (verbatim labels
-in `errand-lang-work/USER-ASK.md` section 6).
+O18 and O19 are the S2 questions Q-S2-2, Q-S2-1 and Q-S2-3 (section 6). O16
+is Q-S3-1 (section 7). O14 is ruled for S4 (B1 to B5, B10) by Q-S4-1 (a),
+Q-S4-8 and Q-S4-20 (a) (section 8 and U5 rulings).
 
 - O1. Codebase definitions (Q-S1-1). RULED 2026-12-06 (USER): (a) the
   database holds errand-lang definitions; TypeScript is not part of the
@@ -366,7 +393,13 @@ in `errand-lang-work/USER-ASK.md` section 6).
   native HTTP client backed by a TLS library built by TinyCC. Slice S5
   (see O20).
 - O14. Host form of each confirmed base type B1 to B11 (core type in C vs
-  domain family). Open (slices S4, S5).
+  domain family). RULED for S4 (B1 to B5, B10) 2026-12-07 (USER Q-S4-1 (a),
+  Q-S4-8, Q-S4-20 (a)): opaque C-core carriers (`Bool`, `Int`, `Nat`,
+  `Bytes`, `Text`, `List`, `Map`, `Option`, `Pattern`, `Found`, `Piece`,
+  `Json`, `Sha256Digest`, `NonZero`) with total C operations hashed by name,
+  plus small domain families in `domain/domain.lang` (`Result`, `Utf8Err`,
+  `JsonErr`). `Found A` and `Piece A` live in the C core under Q-S4-20 (a)
+  so Rule R1 (`REFUSE_CELL`) stays unchanged. Open for S5 (B6 to B9, B11).
 - O15. Evaluator step limit (`EVAL_FUEL`, 20000000) and depth limit
   (`EVAL_DEPTH`, 2000) under PLAN R1. Probe-forced (`probe/CAPABILITY.md`
   section 3). RULED Q-S2-2 2026-12-06 (USER): "Host tool limit". They are
@@ -417,6 +450,33 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S9 | Adoption: top corpus script ports and global agent rules/skill/hook install |
 | S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
 | S11 | Measure agent traffic, payments and adoption |
+
+Status 2026-12-07 (S4): S4 is complete. The USER ruled Q-S4-0 to Q-S4-20
+(`docs/PLAN.md` section 1), ruling O14 for B1 to B5 and B10. S4 implements
+guest literals (`Int`, `Nat` under hint, valid UTF-8 `Text` with `"a{e}b"`
+interpolation, `Bytes` `b"..."`, list `[a, b, c]`), canonical DB literal
+tags (`TREE_TAG_INT`, `TREE_TAG_TEXT`, `TREE_TAG_BYTES`), guest entry ABI
+for `Int`, `Bool` and `Text`, arbitrary-precision `Int` (`src/front/bigint.{h,c}`),
+`Bool`, guest `Nat`, `Bytes` and UTF-8 decode (`Utf8Err`, `bytesDecodeUtf8`),
+guest `List`, ordered `Map K V` (`Text`, `Bytes`, `Int`, `Nat` keys),
+`Option` and domain `Result E A`, B3 pure text operations, B4 denotational
+text patterns (`src/front/pattern.{h,c}`, `Pattern A`, `Found A`, `Piece A`,
+52 ops, `docs/PATTERNS.md`), B5 strict RFC 8259 JSON (`src/front/json.{h,c}`,
+`Json`, `JsonErr`, `jsonParse`, canonical `jsonPrint`), and B10 FIPS 180-4
+SHA-256, hex and RFC 4648 base64 (`src/front/crypto.{h,c}`, `Sha256Digest`).
+All S4 operations refuse Wasm lowering (`REFUSE_LOWER`) until S6 and export
+as plain names in the database. A mutation run of 41 targeted semantic
+mutants across S4 killed 41 of 41 (0 survived, 0 equivalent, 0 `src/`
+defects); mutants `p02` and `p04`, killed by `test/eval/b4-laws.lang
+t_derived_laws`, cover the greedy order and lower count bound of `REP_CS`,
+while a separate multi-entry check on `REP_CS` remains open (`docs/PLAN.md`
+section 9). Open working answers Q-S4-21 (a), Q-S4-22 (a) and Q-S4-23 (a)
+are pinned by guest vectors. The gate (`make check`) has 0 failures:
+check-clang 8 targets, 34 examples, 32 parse refusals, 214 check refusals,
+8 kit-only refusals, 1 time hint, 110 evals, 14 B-group files / 264 vectors
+/ 12 ABI checks, 34 IR lowerings, 18 IR refusals, 4 no-trap modules with 9
+bad rows, 37 valid Wasm modules, 2114 differential cases with 0 mismatches,
+3 `PROBE OK`, 32 DB rows checked, and 0 dash hits.
 
 Status 2026-12-07 (S3): S3 is complete. The USER ruled Q-S3-1 to Q-S3-4
 (`docs/PLAN.md` section 1) and three U5 close points, so O16 is RULED. S3

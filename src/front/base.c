@@ -80,3 +80,129 @@ int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ..
 void diag_print(const Diag *diag, FILE *out) {
   fprintf(out, "langc: %s: %s: %s\n", diag->code, diag->def, diag->msg);
 }
+
+size_t utf8_step(const unsigned char *s, size_t len, size_t pos, uint32_t *cp) {
+  unsigned char b0;
+  if (pos >= len) return 0u;
+  b0 = s[pos];
+  if (b0 < 0x80u) {
+    if (cp != NULL) *cp = b0;
+    return 1u;
+  }
+  if (b0 >= 0xC2u && b0 <= 0xDFu) {
+    if (pos + 1u >= len) return 0u;
+    if ((s[pos + 1u] & 0xC0u) != 0x80u) return 0u;
+    if (cp != NULL) *cp = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(s[pos + 1u] & 0x3Fu);
+    return 2u;
+  }
+  if (b0 >= 0xE0u && b0 <= 0xEFu) {
+    unsigned char b1;
+    unsigned char b2;
+    if (pos + 2u >= len) return 0u;
+    b1 = s[pos + 1u];
+    b2 = s[pos + 2u];
+    if ((b2 & 0xC0u) != 0x80u) return 0u;
+    if (b0 == 0xE0u && (b1 < 0xA0u || b1 > 0xBFu)) return 0u;
+    if (b0 == 0xEDu && (b1 < 0x80u || b1 > 0x9Fu)) return 0u;
+    if (b0 != 0xE0u && b0 != 0xEDu && (b1 & 0xC0u) != 0x80u) return 0u;
+    if (cp != NULL) {
+      *cp = ((uint32_t)(b0 & 0x0Fu) << 12) | ((uint32_t)(b1 & 0x3Fu) << 6) | (uint32_t)(b2 & 0x3Fu);
+    }
+    return 3u;
+  }
+  if (b0 >= 0xF0u && b0 <= 0xF4u) {
+    unsigned char b1;
+    unsigned char b2;
+    unsigned char b3;
+    if (pos + 3u >= len) return 0u;
+    b1 = s[pos + 1u];
+    b2 = s[pos + 2u];
+    b3 = s[pos + 3u];
+    if ((b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return 0u;
+    if (b0 == 0xF0u && (b1 < 0x90u || b1 > 0xBFu)) return 0u;
+    if (b0 == 0xF4u && (b1 < 0x80u || b1 > 0x8Fu)) return 0u;
+    if (b0 != 0xF0u && b0 != 0xF4u && (b1 & 0xC0u) != 0x80u) return 0u;
+    if (cp != NULL) {
+      *cp = ((uint32_t)(b0 & 0x07u) << 18) | ((uint32_t)(b1 & 0x3Fu) << 12) |
+            ((uint32_t)(b2 & 0x3Fu) << 6) | (uint32_t)(b3 & 0x3Fu);
+    }
+    return 4u;
+  }
+  return 0u;
+}
+
+int utf8_check(const unsigned char *s, size_t len, size_t *offset, int *truncated) {
+  size_t pos = 0u;
+  while (pos < len) {
+    size_t w = utf8_step(s, len, pos, NULL);
+    if (w != 0u) {
+      pos += w;
+      continue;
+    }
+    if (offset != NULL) *offset = pos;
+    if (truncated != NULL) {
+      unsigned char b0 = s[pos];
+      size_t rem = len - pos;
+      int trunc = 0;
+      if (b0 >= 0xC2u && b0 <= 0xDFu) {
+        trunc = rem <= 1u;
+      } else if (b0 >= 0xE0u && b0 <= 0xEFu) {
+        if (rem <= 1u) {
+          trunc = 1;
+        } else {
+          unsigned char b1 = s[pos + 1u];
+          int ok1 = b0 == 0xE0u ? (b1 >= 0xA0u && b1 <= 0xBFu)
+                  : b0 == 0xEDu ? (b1 >= 0x80u && b1 <= 0x9Fu)
+                  : (b1 & 0xC0u) == 0x80u;
+          trunc = ok1 && rem <= 2u;
+        }
+      } else if (b0 >= 0xF0u && b0 <= 0xF4u) {
+        if (rem <= 1u) {
+          trunc = 1;
+        } else {
+          unsigned char b1 = s[pos + 1u];
+          int ok1 = b0 == 0xF0u ? (b1 >= 0x90u && b1 <= 0xBFu)
+                  : b0 == 0xF4u ? (b1 >= 0x80u && b1 <= 0x8Fu)
+                  : (b1 & 0xC0u) == 0x80u;
+          if (ok1) {
+            if (rem <= 2u)
+              trunc = 1;
+            else if ((s[pos + 2u] & 0xC0u) == 0x80u && rem <= 3u)
+              trunc = 1;
+          }
+        }
+      }
+      *truncated = trunc;
+    }
+    return 0;
+  }
+  return 1;
+}
+
+int utf8_valid(const unsigned char *s, size_t len) {
+  return utf8_check(s, len, NULL, NULL);
+}
+
+size_t utf8_encode(uint32_t cp, unsigned char out[4]) {
+  if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) return 0u;
+  if (cp < 0x80u) {
+    out[0] = (unsigned char)cp;
+    return 1u;
+  }
+  if (cp < 0x800u) {
+    out[0] = (unsigned char)(0xC0u | (cp >> 6));
+    out[1] = (unsigned char)(0x80u | (cp & 0x3Fu));
+    return 2u;
+  }
+  if (cp < 0x10000u) {
+    out[0] = (unsigned char)(0xE0u | (cp >> 12));
+    out[1] = (unsigned char)(0x80u | ((cp >> 6) & 0x3Fu));
+    out[2] = (unsigned char)(0x80u | (cp & 0x3Fu));
+    return 3u;
+  }
+  out[0] = (unsigned char)(0xF0u | (cp >> 18));
+  out[1] = (unsigned char)(0x80u | ((cp >> 12) & 0x3Fu));
+  out[2] = (unsigned char)(0x80u | ((cp >> 6) & 0x3Fu));
+  out[3] = (unsigned char)(0x80u | (cp & 0x3Fu));
+  return 4u;
+}
