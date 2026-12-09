@@ -1,0 +1,2 @@
+-- S5 U4: utcTimeOf refuses Nat numeral above 315537897599999999.
+def bad : UtcTime := utcTimeOf 315537897600000000

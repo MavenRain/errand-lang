@@ -13,5 +13,13 @@ sqlite url: https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
 sqlite zip size: 2990966 bytes
 sqlite zip SHA3-256: 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
 sqlite tcc flags: -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
+bearssl: 0.6 portable C subset in vendor/bearssl (255 .c, 15 .h, LICENSE.txt; 22 hw/128-bit .c and 8 .t0 excluded)
+bearssl url: https://www.bearssl.org/bearssl-0.6.tar.gz
+bearssl tar.gz size: 765094 bytes
+bearssl tar.gz SHA3-256: a7ec7cb6b349fe9f85fe7558bc19b216094b70a2ec8e701e7e2bbca3a9439917
+bearssl tar.gz SHA-256: 6705bba1714961b41a728dfc5debbe348d2966c117649392f8c8139efc83ff14
+bearssl upstream hash: NOT FOUND (no checksum published on bearssl.org; SHA-256 matches FreeBSD FreshPorts and Carbs Linux)
+bearssl flags: -DBR_INT128=0 -DBR_UMUL128=0 -DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_RDRAND=0 -DBR_POWER8=0 -DBR_ARMEL_CORTEXM_GCC=0 -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0 -DBR_USE_URANDOM=1 -DBR_USE_UNIX_TIME=1
 poseidon2 kat: BN254 Fr width 3 R_F 8 R_P 56 x^5 (HorizenLabs permute(0, 1, 2))
 Validation: make probes gives PROBE OK for sqlite, libtcc and hash on 2026-12-06.
+Validation: make probes gives PROBE OK for sqlite, libtcc, hash and tls on 2026-12-07.

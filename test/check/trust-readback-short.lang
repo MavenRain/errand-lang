@@ -1,0 +1,3 @@
+-- S5 U8: trustAnchorsOf refuses buffer shorter than 4-byte count header.
+def bad : TrustAnchors :=
+  trustAnchorsOf b"\x00\x00\x00"

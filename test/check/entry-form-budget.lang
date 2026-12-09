@@ -1,0 +1,5 @@
+-- S5 U4: an Entry def whose budget is not a Nat numeral is refused with ENTRY_FORM.
+def myBudget : Nat := 64
+
+def badBudget : Entry :=
+  entryOf myBudget 0 (scriptPure ExitCode (exitCodeOf 0)) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))

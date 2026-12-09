@@ -251,7 +251,64 @@ typedef enum {
   OP_JSON_INDEX,
   OP_JSON_DECODE,
   OP_JSON_ERROR,
-  OP_JSON_PRINT
+  OP_JSON_PRINT,
+  /* S5 U4 (Q-S5-3 (a), Q-S5-9 (a)): Script carriers and pure ops. */
+  OP_FS_PATH,
+  OP_FS_PATH_OF,
+  OP_FS_PATH_MAKE,
+  OP_FS_PATH_BYTES,
+  OP_UTC_TIME,
+  OP_UTC_TIME_OF,
+  OP_UTC_TIME_MICROS,
+  OP_UTC_TIME_OF_MICROS,
+  OP_FORMAT_ISO8601,
+  OP_ISO8601_PARSE,
+  OP_INSTANT,
+  OP_INSTANT_OF,
+  OP_INSTANT_SINCE,
+  OP_DURATION,
+  OP_DURATION_OF,
+  OP_DURATION_OF_NANOS,
+  OP_DURATION_NANOS,
+  OP_EXIT_CODE,
+  OP_EXIT_CODE_OF,
+  OP_EXIT_CODE_CLAMP,
+  OP_EXIT_CODE_NAT,
+  OP_SCRIPT_BIND,
+  /* S5 U5: B6 paths, glob and FsStat carrier and pure ops. */
+  OP_FS_PATH_JOIN,
+  OP_FS_PATH_PARENT,
+  OP_FS_PATH_NAME,
+  OP_FS_PATH_EXT,
+  OP_FS_GLOB_MATCH,
+  OP_FS_STAT,
+  OP_FS_STAT_OF,
+  OP_FS_STAT_KIND_CODE,
+  OP_FS_STAT_SIZE,
+  OP_FS_STAT_MODIFIED,
+  OP_FS_STAT_MODE,
+  /* S5 U6: B7 CmdSpec carrier and pure ops. */
+  OP_CMD_SPEC,
+  OP_CMD_SPEC_OF,
+  OP_CMD_SPEC_MAKE,
+  OP_CMD_WITH_CWD,
+  OP_CMD_WITH_ENV,
+  OP_CMD_CLEAR_ENV,
+  /* S5 U8: B11 HttpReq and HttpResp carriers and pure ops. */
+  OP_HTTP_REQ,
+  OP_HTTP_REQ_OF,
+  OP_HTTP_REQ_MAKE,
+  OP_HTTP_WITH_HEADER,
+  OP_HTTP_RESP,
+  OP_HTTP_RESP_OF,
+  OP_HTTP_RESP_STATUS,
+  OP_HTTP_RESP_HEADER,
+  OP_HTTP_RESP_BODY,
+  /* S5 U8: B11 TrustAnchors carrier and pure ops. */
+  OP_TRUST_ANCHORS,
+  OP_TRUST_ANCHORS_OF,
+  OP_TRUST_PEM_PARSE,
+  OP_TRUST_ANCHORS_COUNT
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -373,7 +430,8 @@ typedef enum {
   CLOS_SYS_UNGLUE,     /* PLAM: j |-> unglue (b j) at the Glue type G; args: b, G */
   CLOS_GLUE_HFILL,     /* PLAM: j |-> witness e (hfill T psi u u0 j); args: pack T e, psi, u, u0 */
   CLOS_SYS_RESTRICT,   /* PLAM: j |-> b j restricted to the Glue key K; args: b, K */
-  CLOS_EQUIV_LINE      /* PLAM: j |-> Equiv T (b (~j)) (hcomp in U); args: b, T */
+  CLOS_EQUIV_LINE,     /* PLAM: j |-> Equiv T (b (~j)) (hcomp in U); args: b, T */
+  CLOS_SCRIPT_BIND     /* LAM: r |-> bind queue over base_k r (Q-S5-9 (a)); args: base_k, queue, b_last */
 } ClosTag;
 
 typedef struct Value Value;

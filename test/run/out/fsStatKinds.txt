@@ -1,0 +1,4 @@
+fsKindFile
+5
+fsKindDir
+fsKindOther

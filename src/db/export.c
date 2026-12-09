@@ -130,7 +130,19 @@ static const char *const EX_PLAIN_OK[] = {
   "jsonText", "jsonArray", "jsonObject",
   "jsonIsNull", "jsonAsBool", "jsonAsInt", "jsonAsDecimal",
   "jsonAsText", "jsonAsArray", "jsonAsObject",
-  "jsonField", "jsonIndex", "jsonDecode", "jsonError", "jsonPrint"
+  "jsonField", "jsonIndex", "jsonDecode", "jsonError", "jsonPrint",
+  "FsPath", "fsPathOf", "fsPath", "fsPathBytes",
+  "fsPathJoin", "fsPathParent", "fsPathName", "fsPathExt", "fsGlobMatch",
+  "FsStat", "fsStatKindCode", "fsStatSize", "fsStatModified", "fsStatMode",
+  "UtcTime", "utcTimeOf", "utcTimeMicros", "utcTimeOfMicros", "formatIso8601", "iso8601Parse",
+  "Instant", "instantSince",
+  "Duration", "durationOf", "durationOfNanos", "durationNanos",
+  "ExitCode", "exitCodeOf", "exitCodeClamp", "exitCodeNat",
+  "CmdSpec", "cmdSpecOf", "cmdSpec", "cmdWithCwd", "cmdWithEnv", "cmdClearEnv",
+  "HttpReq", "httpReqOf", "httpReq", "httpWithHeader",
+  "HttpResp", "httpRespStatus", "httpRespHeader", "httpRespBody",
+  "TrustAnchors", "trustAnchorsOf", "trustPemParse", "trustAnchorsCount",
+  "scriptBind"
 };
 
 /* ---- decoder ---- */

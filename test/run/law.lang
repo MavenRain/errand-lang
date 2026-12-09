@@ -1,0 +1,95 @@
+-- S5 U4 Script monad laws and left-nested 1000-command bind chain.
+def lawOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def emitTag : Bytes -> Script Bytes :=
+  fun (tag : Bytes) =>
+    scriptBind (Result StdioErr Unit) Bytes
+      (writeStdout (bytesConcat tag b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Bytes tag)
+
+def stepF : Bytes -> Script Bytes :=
+  fun (x : Bytes) => emitTag (bytesConcat x b"-F")
+
+def stepG : Bytes -> Script ExitCode :=
+  fun (x : Bytes) =>
+    scriptBind Bytes ExitCode
+      (emitTag (bytesConcat x b"-G"))
+      (fun (_ : Bytes) => scriptPure ExitCode (exitCodeOf 0))
+
+-- Left identity: scriptBind (scriptPure x) f == f x (also holds definitionally).
+def lawLeftDef : Path (Script Bytes) (scriptBind Bytes Bytes (scriptPure Bytes b"L") stepF) (stepF b"L") := refl
+
+def lawLeftA : Entry :=
+  entryOf 0 0
+    (scriptBind Bytes ExitCode
+      (scriptBind Bytes Bytes (scriptPure Bytes b"L") stepF)
+      (fun (_ : Bytes) => scriptPure ExitCode (exitCodeOf 0)))
+    lawOnInt
+
+def lawLeftB : Entry :=
+  entryOf 0 0
+    (scriptBind Bytes ExitCode
+      (stepF b"L")
+      (fun (_ : Bytes) => scriptPure ExitCode (exitCodeOf 0)))
+    lawOnInt
+
+-- Right identity: scriptBind m scriptPure == m.
+def lawRightM : Script ExitCode :=
+  scriptBind Bytes ExitCode (emitTag b"R") (fun (_ : Bytes) => scriptPure ExitCode (exitCodeOf 3))
+
+def lawRightA : Entry :=
+  entryOf 0 0
+    (scriptBind ExitCode ExitCode lawRightM (scriptPure ExitCode))
+    lawOnInt
+
+def lawRightB : Entry :=
+  entryOf 0 0
+    lawRightM
+    lawOnInt
+
+-- Associativity: scriptBind (scriptBind m f) g == scriptBind m (fun x => scriptBind (f x) g).
+def lawAssocA : Entry :=
+  entryOf 0 0
+    (scriptBind Bytes ExitCode
+      (scriptBind Bytes Bytes (emitTag b"A") stepF)
+      stepG)
+    lawOnInt
+
+def lawAssocB : Entry :=
+  entryOf 0 0
+    (scriptBind Bytes ExitCode
+      (emitTag b"A")
+      (fun (x : Bytes) => scriptBind Bytes ExitCode (stepF x) stepG))
+    lawOnInt
+
+-- Functor map law: scriptMap h m == scriptBind m (fun x => scriptPure (h x)).
+def tagToCode : Bytes -> ExitCode :=
+  fun (b : Bytes) => exitCodeClamp (bytesLen b)
+
+def lawMapA : Entry :=
+  entryOf 0 0
+    (scriptMap Bytes ExitCode tagToCode (emitTag b"MAP"))
+    lawOnInt
+
+def lawMapB : Entry :=
+  entryOf 0 0
+    (scriptBind Bytes ExitCode (emitTag b"MAP") (fun (x : Bytes) => scriptPure ExitCode (tagToCode x)))
+    lawOnInt
+
+-- Left-nested 1000-command bind chain (Q-S5-9 (a)): runs in O(1) depth and linear fuel.
+def noopSleep : Script Unit :=
+  sleepBounded (durationOf 0)
+
+def leftChain1000 : Script Unit :=
+  fold
+    (fun (acc : Script Unit) => scriptBind Unit Unit acc (fun (_ : Unit) => noopSleep))
+    (scriptPure Unit unit)
+    1000
+
+def bindLeft1000 : Entry :=
+  entryOf 0 0
+    (scriptBind Unit ExitCode leftChain1000 (fun (_ : Unit) =>
+      scriptBind (Result StdioErr Unit) ExitCode (writeStdout b"bindLeft1000\n")
+        (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0))))
+    lawOnInt

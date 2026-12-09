@@ -1,0 +1,206 @@
+-- S5 U6 B7 process run vectors: the 5 ProcResult arms, the fields of
+-- CmdSpec, procSpawnFailed from a failed fork, and procPipe.
+def defaultOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def finish : ExitCode -> Script ExitCode :=
+  fun (c : ExitCode) => scriptPure ExitCode c
+
+def line : Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (next : Script ExitCode) =>
+    scriptBind Unit ExitCode (writeLine b) (fun (_ : Unit) => next)
+
+def failStep : Bytes -> Script ExitCode :=
+  fun (msg : Bytes) => line (bytesConcat b"FAIL:" msg) (finish (exitCodeOf 1))
+
+def done : Script ExitCode :=
+  finish (exitCodeOf 0)
+
+def fsErrName : FsErr -> Bytes :=
+  fun (e : FsErr) =>
+    fold b"fsNotFound" b"fsPermission" b"fsNotDir" b"fsIsDir" b"fsExists" b"fsNotEmpty" b"fsNoSpace" b"fsCrossDevice" b"fsNameTooLong" b"fsIo" b"fsLimit" (fun (_ : Nat) => b"fsOther") e
+
+def natShow : Nat -> Bytes :=
+  fun (n : Nat) => textToBytes (intToText (natToInt n))
+
+-- The two captured streams, each in brackets, so that an empty stream and a
+-- last newline are visible in the expected stdout file.
+def streamsShow : Bytes -> Bytes -> Bytes :=
+  fun (out : Bytes) (err : Bytes) =>
+    bytesConcat b"out=["
+      (bytesConcat out
+        (bytesConcat b"]\nerr=["
+          (bytesConcat err b"]")))
+
+-- The arm name is the first line. The fields of the arm follow.
+def resShow : ProcResult -> Bytes :=
+  fun (r : ProcResult) =>
+    fold
+      (fun (code : Nat) (out : Bytes) (err : Bytes) =>
+        bytesConcat b"procExited\ncode="
+          (bytesConcat (natShow code) (bytesConcat b"\n" (streamsShow out err))))
+      (fun (sig : Nat) (out : Bytes) (err : Bytes) =>
+        bytesConcat b"procSignaled\nsignal="
+          (bytesConcat (natShow sig) (bytesConcat b"\n" (streamsShow out err))))
+      (fun (cause : FsErr) =>
+        bytesConcat b"procSpawnFailed\n" (fsErrName cause))
+      (fun (out : Bytes) (err : Bytes) =>
+        bytesConcat b"procTimedOut\n" (streamsShow out err))
+      b"procOver"
+      r
+
+-- 5 s and 100 ms in nanoseconds.
+def longWait : Duration :=
+  durationOf 5000000000
+
+def shortWait : Duration :=
+  durationOf 100000000
+
+def runThen : Option CmdSpec -> Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (ms : Option CmdSpec) (inp : Bytes) (next : Script ExitCode) =>
+    option
+      (failStep b"badSpec")
+      (fun (sp : CmdSpec) =>
+        scriptBind ProcResult ExitCode (procRun sp inp)
+          (fun (r : ProcResult) => line (resShow r) next))
+      ms
+
+def runSay : Option CmdSpec -> Bytes -> Script ExitCode :=
+  fun (ms : Option CmdSpec) (inp : Bytes) => runThen ms inp done
+
+def pipeSay : Option CmdSpec -> Bytes -> Option CmdSpec -> Script ExitCode :=
+  fun (m1 : Option CmdSpec) (inp : Bytes) (m2 : Option CmdSpec) =>
+    option
+      (failStep b"badSpec1")
+      (fun (s1 : CmdSpec) =>
+        option
+          (failStep b"badSpec2")
+          (fun (s2 : CmdSpec) =>
+            scriptBind (Prod ProcResult ProcResult) ExitCode (procPipe s1 inp s2)
+              (fun (pr : Prod ProcResult ProcResult) =>
+                line (resShow (first pr)) (line (resShow (second pr)) done)))
+          m2)
+      m1
+
+def shSpec : Bytes -> Duration -> Nat -> Nat -> Option CmdSpec :=
+  fun (script : Bytes) (wait : Duration) (outCap : Nat) (errCap : Nat) =>
+    cmdSpec (cons b"/bin/sh" (cons b"-c" (cons script nil))) wait outCap errCap
+
+-- The 5 ProcResult arm vectors (design section 7.2).
+def procExit3 : Entry :=
+  entryOf 1024 0
+    (runSay (shSpec b"echo out; echo err 1>&2; exit 3" longWait 256 256) b"")
+    defaultOnInt
+
+def procKilled : Entry :=
+  entryOf 1024 0
+    (runSay (shSpec b"kill -9 $$" longWait 256 256) b"")
+    defaultOnInt
+
+def procSpawnMissing : Entry :=
+  entryOf 1024 0
+    (runSay (cmdSpec (cons b"/nonexistent/prog" nil) longWait 256 256) b"")
+    defaultOnInt
+
+def procTimeout : Entry :=
+  entryOf 1024 0
+    (runSay (cmdSpec (cons b"/bin/sleep" (cons b"5" nil)) shortWait 256 256) b"")
+    defaultOnInt
+
+def procStdoutOver : Entry :=
+  entryOf 1024 0
+    (runSay (shSpec b"printf 12345" longWait 4 256) b"")
+    defaultOnInt
+
+-- The 9 vectors that are not arm rows (design section 7.4).
+
+-- Run 1: the child gets one added variable. Run 2: the child gets only the
+-- variables of the CmdSpec, in the sorted sequence of the codec.
+def procEnv : Entry :=
+  entryOf 4096 0
+    (runThen
+      (option none
+        (fun (s : CmdSpec) => cmdWithEnv b"ERRAND_PROC_ENV" b"okval" s)
+        (shSpec b"printf %s \"$ERRAND_PROC_ENV\"" longWait 64 64))
+      b""
+      (runSay
+        (option none
+          (fun (s : CmdSpec) =>
+            option none
+              (fun (t : CmdSpec) => cmdWithEnv b"ERRAND_PROC_A" b"1" t)
+              (cmdWithEnv b"ERRAND_PROC_B" b"2" (cmdClearEnv s)))
+          (cmdSpec (cons b"/usr/bin/env" nil) longWait 64 64))
+        b""))
+    defaultOnInt
+
+def procCwd : Entry :=
+  entryOf 1024 0
+    (runSay
+      (option none
+        (fun (s : CmdSpec) => cmdWithCwd (fsPathOf b"/") s)
+        (cmdSpec (cons b"/bin/pwd" nil) longWait 256 256))
+      b"")
+    defaultOnInt
+
+def procStdin : Entry :=
+  entryOf 1024 0
+    (runSay (cmdSpec (cons b"/bin/cat" nil) longWait 256 256) b"from-stdin")
+    defaultOnInt
+
+-- Run 1: PATH of the runner. Run 2: no PATH in the child environment, thus
+-- the default search path.
+def procPathSearch : Entry :=
+  entryOf 4096 0
+    (runThen
+      (cmdSpec (cons b"echo" (cons b"via-path" nil)) longWait 64 64)
+      b""
+      (runSay
+        (option none
+          (fun (s : CmdSpec) => some (cmdClearEnv s))
+          (cmdSpec (cons b"echo" (cons b"via-default" nil)) longWait 64 64))
+        b""))
+    defaultOnInt
+
+-- With fork@1=errno:EAGAIN the result is procSpawnFailed fsOther.
+def procForkFail : Entry :=
+  entryOf 1024 0
+    (runSay (cmdSpec (cons b"/bin/echo" (cons b"hello" nil)) longWait 256 256) b"")
+    defaultOnInt
+
+def pipeOk : Entry :=
+  entryOf 1024 0
+    (pipeSay
+      (cmdSpec (cons b"/bin/cat" nil) longWait 0 256)
+      b"hello pipe"
+      (cmdSpec (cons b"/usr/bin/tr" (cons b"a-z" (cons b"A-Z" nil))) longWait 256 256))
+    defaultOnInt
+
+def pipeSpawnSecond : Entry :=
+  entryOf 1024 0
+    (pipeSay
+      (cmdSpec (cons b"/bin/sleep" (cons b"5" nil)) longWait 0 256)
+      b""
+      (cmdSpec (cons b"/nonexistent/prog" nil) longWait 256 256))
+    defaultOnInt
+
+def pipeOver : Entry :=
+  entryOf 1024 0
+    (pipeSay
+      (shSpec b"printf 12345" longWait 0 256)
+      b""
+      (cmdSpec (cons b"/bin/cat" nil) longWait 4 256))
+    defaultOnInt
+
+def pipeTimedOut : Entry :=
+  entryOf 1024 0
+    (pipeSay
+      (cmdSpec (cons b"/bin/sleep" (cons b"5" nil)) longWait 0 256)
+      b""
+      (cmdSpec (cons b"/bin/cat" nil) shortWait 256 256))
+    defaultOnInt

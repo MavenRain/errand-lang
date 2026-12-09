@@ -1,0 +1,6 @@
+-- S5 U7 peak vector: the fixed part of the bound (design section 5.5).
+def peakOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def peakEmpty : Entry :=
+  entryOf 0 0 (scPure ExitCode (exitCodeOf 0)) peakOnInt

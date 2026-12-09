@@ -1,0 +1,41 @@
+-- S5 U7 peak vector: the arena part of the bound (design section 5.5).
+-- Budget 0. Each of 100 steps does pure work that uses most of one grant.
+def peakOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def dupBytes : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+def big16 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes b"a")))
+def big256 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big16)))
+def big4k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big256)))
+def big64k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big4k)))
+def big1m : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big64k)))
+
+-- One step with 303 bytesEq calls passes the 20,000,000-step grant and 304
+-- hits RUN_FUEL. 257 calls use about 85 percent of one grant.
+def burnOn : Nat -> Bool :=
+  fun (n : Nat) => fold (fun (acc : Bool) => boolAnd acc (bytesEq big1m big1m)) true n
+
+-- One step also keeps 2 MiB of new arena bytes (the arena frees nothing).
+-- The work is in the continuation, so each step does it again.
+def doneExit : Script ExitCode := scPure ExitCode (exitCodeOf 0)
+def failExit : Script ExitCode := scPure ExitCode (exitCodeOf 1)
+def zeroDur : Duration := durationOf 0
+
+def arenaSteps : Nat -> Script ExitCode :=
+  fun (n : Nat) =>
+    fold
+      (fun (next : Script ExitCode) =>
+        scSleep ExitCode zeroDur (fun (_ : Unit) =>
+          boolIf (boolAnd (burnOn 257) (intEq (natToInt (bytesLen (dupBytes big1m))) 2097152))
+            next
+            failExit))
+      doneExit
+      n
+
+def peakArena : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv (fun (xs : List Bytes) =>
+      arenaSteps (boolIf (intEq (natToInt (listLen xs)) 0) 100 0)))
+    peakOnInt

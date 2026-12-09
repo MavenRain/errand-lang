@@ -1,0 +1,195 @@
+-- S5 U8 B11 pure HttpReq construction, validation, headers, limits and neutral HttpResp vectors (guest mode).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def isNoneReq : Option HttpReq -> Bool :=
+  fun (o : Option HttpReq) => option true (fun (_ : HttpReq) => false) o
+
+def isSomeReq : Option HttpReq -> Bool :=
+  fun (o : Option HttpReq) => option false (fun (_ : HttpReq) => true) o
+
+def dupB : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+def b16 : Bytes := dupB (dupB (dupB (dupB b"a")))
+def b256 : Bytes := dupB (dupB (dupB (dupB b16)))
+def b4096 : Bytes := dupB (dupB (dupB (dupB b256)))
+def b16384 : Bytes := dupB (dupB b4096)
+
+def b253 : Bytes := bytesSlice b256 0 253
+def b254 : Bytes := bytesSlice b256 0 254
+def url2048 : Bytes := bytesConcat b"http://a/" (bytesSlice b4096 0 2039)
+def url2049 : Bytes := bytesConcat b"http://a/" (bytesSlice b4096 0 2040)
+def url2048Query : Bytes := bytesConcat b"http://a?" (bytesSlice b4096 0 2039)
+def val16316 : Bytes := bytesSlice b16384 0 16316
+def val16325 : Bytes := bytesSlice b16384 0 16325
+def val16326 : Bytes := bytesSlice b16384 0 16326
+
+-- Canonical byte literal: timeout=1000, response_cap=4096, scheme=0 (http),
+-- port=80, host="example.com", target="/", method="GET", header_count=0 (50 bytes).
+def litHttpBasic : HttpReq :=
+  httpReqOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x50\x00\x0b\x00\x00\x00example.com\x01\x00\x00\x00/\x03\x00\x00\x00GET\x00\x00\x00\x00"
+
+-- Canonical byte literal: timeout=1, response_cap=0, scheme=1 (https),
+-- port=443, host="127.0.0.1", target="/?a=1&b=2", method="POST", header_count=0.
+def litHttpsQuery : HttpReq :=
+  httpReqOf b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\xbb\x01\x09\x00\x00\x00127.0.0.1\x09\x00\x00\x00/?a=1&b=2\x04\x00\x00\x00POST\x00\x00\x00\x00"
+
+-- Canonical byte literal: timeout=1000, response_cap=4096, scheme=0 (http),
+-- port=8080, host="a_b-1.local", target="/v1/items?x=1", method="DELETE", header_count=0.
+def litPortExplicit : HttpReq :=
+  httpReqOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x90\x1f\x0b\x00\x00\x00a_b-1.local\x0d\x00\x00\x00/v1/items?x=1\x06\x00\x00\x00DELETE\x00\x00\x00\x00"
+
+-- Same as litHttpBasic with 3 headers in insertion order (names lowered, duplicate kept).
+def litWithHeaders : HttpReq :=
+  httpReqOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x50\x00\x0b\x00\x00\x00example.com\x01\x00\x00\x00/\x03\x00\x00\x00GET\x03\x00\x00\x00\x05\x00\x00\x00x-one\x08\x00\x00\x00  val 1\t\x05\x00\x00\x00x-one\x00\x00\x00\x00\x11\x00\x00\x00x-!#$%&'*+-.^_`|~\x06\x00\x00\x00second"
+
+def madeBasic : Option HttpReq :=
+  httpReq b"GET" b"http://Example.COM" (durationOf 1000) 4096
+
+def madeHttpsQuery : Option HttpReq :=
+  httpReq b"POST" b"https://127.0.0.1?a=1&b=2" (durationOf 1) 0
+
+def madePortExplicit : Option HttpReq :=
+  httpReq b"DELETE" b"http://A_B-1.LOCAL:08080/v1/items?x=1" (durationOf 1000) 4096
+
+def p_make_basic : Path (Option HttpReq) madeBasic (some litHttpBasic) := refl
+
+def p_make_https_query : Path (Option HttpReq) madeHttpsQuery (some litHttpsQuery) := refl
+
+def p_make_port_explicit : Path (Option HttpReq) madePortExplicit (some litPortExplicit) := refl
+
+def hdrStep1 : Option HttpReq := httpWithHeader b"X-One" b"  val 1\t" litHttpBasic
+def hdrStep2 : Option HttpReq := bind hdrStep1 (fun (r : HttpReq) => httpWithHeader b"x-one" b"" r)
+def hdrStep3 : Option HttpReq := bind hdrStep2 (fun (r : HttpReq) => httpWithHeader b"X-!#$%&'*+-.^_`|~" b"second" r)
+
+def p_headers_order_and_case : Path (Option HttpReq) hdrStep3 (some litWithHeaders) := refl
+
+def p_transp_req : Path HttpReq (transp (fun (_ : I) => HttpReq) i0 litHttpBasic) litHttpBasic := refl
+
+def p_transp_resp : (r : HttpResp) -> Path HttpResp (transp (fun (_ : I) => HttpResp) i0 r) r :=
+  fun (r : HttpResp) => refl
+
+-- Partial application (eta expansion of 4-arg httpReq, 3-arg httpWithHeader, 2-arg httpRespHeader).
+def mkGet : Nat -> Option HttpReq :=
+  httpReq b"GET" b"http://example.com" (durationOf 1000)
+
+def addAccept : HttpReq -> Option HttpReq :=
+  httpWithHeader b"Accept" b"text/plain"
+
+def getContentType : HttpResp -> Option Bytes :=
+  httpRespHeader b"Content-Type"
+
+-- Neutral arguments keep ops stuck until applied.
+def delayReq : Duration -> Option HttpReq :=
+  fun (d : Duration) => httpReq b"GET" b"http://example.com" d 4096
+
+def respSummary : HttpResp -> Prod Nat Bytes :=
+  fun (r : HttpResp) => pair (httpRespStatus r) (httpRespBody r)
+
+def p_partial_and_stuck : Path (Option HttpReq) (mkGet 4096) (delayReq (durationOf 1000)) := refl
+
+def t_httpreq_valid : Bool :=
+  boolAnd (isSomeReq madeBasic)
+  (boolAnd (isSomeReq madeHttpsQuery)
+  (boolAnd (isSomeReq madePortExplicit)
+  (boolAnd (isSomeReq (mkGet 4096))
+  (boolAnd (isSomeReq (addAccept litHttpBasic))
+  (boolAnd (isSomeReq (httpReq b"A" b"http://a" (durationOf 1) 0))
+  (boolAnd (isSomeReq (httpReq b"ABCDEFGHIJKLMNOP" b"https://a:0/" (durationOfNanos 1) 10))
+  (boolAnd (isSomeReq (httpReq b"CONNECTS" b"http://example.com:65535/a/b?c=d&e=~!$&'()*+,;=:@%20" (durationOf 1) 0))
+  (boolAnd (isSomeReq (httpReq b"HEAD" (bytesConcat b"http://" b253) (durationOf 1) 0))
+  (boolAnd (isSomeReq (httpReq b"GET" url2048 (durationOf 1) 0))
+           (isSomeReq (httpReq b"GET" url2048Query (durationOf 1) 0)))))))))))
+
+def t_httpreq_refuse_method_and_timeout : Bool :=
+  boolAnd (isNoneReq (httpReq b"GET" b"http://example.com" (durationOf 0) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com" (durationOfNanos 0) 10))
+  (boolAnd (isNoneReq (httpReq b"" b"http://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"ABCDEFGHIJKLMNOPQ" b"http://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"get" b"http://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"Get" b"http://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET1" b"http://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"A-B" b"http://example.com" (durationOf 1) 10))
+           (isNoneReq (httpReq b"CONNECT" b"http://example.com" (durationOf 1) 10)))))))))
+
+def t_httpreq_refuse_url_authority : Bool :=
+  boolAnd (isNoneReq (httpReq b"GET" b"" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"ftp://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"HTTP://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"HTTPS://example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http:/example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http:///" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://:80/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://.example.com" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com." (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://a..b" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" (bytesConcat b"http://" b254) (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://user@example.com/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://u:p@example.com/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://[::1]/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://[127.0.0.1]/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://a]b/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://a%20b/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://a;b/" (durationOf 1) 10))
+           (isNoneReq (httpReq b"GET" b"http://a b/" (durationOf 1) 10))))))))))))))))))))
+
+def t_httpreq_refuse_port_and_target : Bool :=
+  boolAnd (isNoneReq (httpReq b"GET" b"http://example.com:/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com:000080/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com:65536/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com:80a/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com:80:90/" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com#frag" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/#frag" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/?a=1#frag" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com?a=1#frag" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/a b" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/a\r\n" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/a\nb" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/a\x00b" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/a\tb" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/a\x7fb" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com/a\x80b" (durationOf 1) 10))
+  (boolAnd (isNoneReq (httpReq b"GET" b"http://example.com?a b" (durationOf 1) 10))
+           (isNoneReq (httpReq b"GET" url2049 (durationOf 1) 10))))))))))))))))))
+
+def t_httpheader_valid_and_refuse : Bool :=
+  boolAnd (isSomeReq hdrStep3)
+  (boolAnd (isSomeReq (httpWithHeader b"X-Bin" b"a\x80\xff\t b" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"host" b"a" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"Host" b"a" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"HOST" b"a" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"content-length" b"0" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"Content-Length" b"0" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"transfer-encoding" b"chunked" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"Transfer-Encoding" b"chunked" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"connection" b"close" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"Connection" b"close" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X:Y" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X Y" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X\tY" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X(Y)" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X/Y" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X=Y" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X@Y" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X[Y]" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X\x00Y" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X\x80Y" b"v" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X-Val" b"a\rb" litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"X-Val" b"a\nb" litHttpBasic))
+           (isNoneReq (httpWithHeader b"X-Val" b"a\x00b" litHttpBasic)))))))))))))))))))))))))
+
+def req16384 : HttpReq :=
+  option litHttpBasic (fun (r : HttpReq) => r) (httpWithHeader b"x" val16325 litHttpBasic)
+
+def req16375 : HttpReq :=
+  option litHttpBasic (fun (r : HttpReq) => r) (httpWithHeader b"x" val16316 litHttpBasic)
+
+def t_httpreq_size_limits : Bool :=
+  boolAnd (isSomeReq (httpWithHeader b"x" val16325 litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"x" val16326 litHttpBasic))
+  (boolAnd (isNoneReq (httpWithHeader b"y" b"" req16384))
+  (boolAnd (isSomeReq (httpWithHeader b"y" b"" req16375))
+           (isNoneReq (httpWithHeader b"y" b"1" req16375)))))

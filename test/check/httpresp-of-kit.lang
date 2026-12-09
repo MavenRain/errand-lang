@@ -1,0 +1,34 @@
+-- S5 U8: httpRespOf is internal (VIS_INTERNAL); guest mode refuses with REFUSE_KIT.
+-- Under --kit, the Path refl defs also check httpRespStatus, httpRespHeader and httpRespBody.
+def respBasic : HttpResp :=
+  httpRespOf b"HTTP/1.1 200 OK\r\nContent-Type:  text/plain \t\r\nX-Dup: first\r\nx-dup: second\r\nX-Empty:   \t \r\n\r\nhello\x00world"
+
+def respHttp10 : HttpResp :=
+  httpRespOf b"HTTP/1.0 100 Continue\r\n\r\n"
+
+def respNoReason : HttpResp :=
+  httpRespOf b"HTTP/1.1 599\r\nX-Inner:  a \t b \r\n\r\n"
+
+def p_status_200 : Path Nat (httpRespStatus respBasic) 200 := refl
+def p_status_100 : Path Nat (httpRespStatus respHttp10) 100 := refl
+def p_status_599 : Path Nat (httpRespStatus respNoReason) 599 := refl
+
+def p_hdr_ct_lower : Path (Option Bytes) (httpRespHeader b"content-type" respBasic) (some b"text/plain") := refl
+def p_hdr_ct_upper : Path (Option Bytes) (httpRespHeader b"CONTENT-TYPE" respBasic) (some b"text/plain") := refl
+def p_hdr_first_dup : Path (Option Bytes) (httpRespHeader b"X-DUP" respBasic) (some b"first") := refl
+def p_hdr_empty_val : Path (Option Bytes) (httpRespHeader b"x-empty" respBasic) (some b"") := refl
+def p_hdr_missing : Path (Option Bytes) (httpRespHeader b"missing" respBasic) none := refl
+def p_hdr_empty_name : Path (Option Bytes) (httpRespHeader b"" respBasic) none := refl
+def p_hdr_no_headers : Path (Option Bytes) (httpRespHeader b"x" respHttp10) none := refl
+def p_hdr_inner_ws : Path (Option Bytes) (httpRespHeader b"x-inner" respNoReason) (some b"a \t b") := refl
+
+def p_body_binary : Path Bytes (httpRespBody respBasic) b"hello\x00world" := refl
+def p_body_empty_10 : Path Bytes (httpRespBody respHttp10) b"" := refl
+def p_body_empty_599 : Path Bytes (httpRespBody respNoReason) b"" := refl
+
+def p_transp_resp : Path HttpResp (transp (fun (_ : I) => HttpResp) i0 respBasic) respBasic := refl
+
+def respStuck : Bytes -> Nat :=
+  fun (b : Bytes) => httpRespStatus (httpRespOf b)
+
+def p_stuck_apply : Path Nat (respStuck b"HTTP/1.1 204 No Content\r\n\r\n") 204 := refl

@@ -1,6 +1,6 @@
 # errand-lang specification
 
-Status: S4 complete (2026-12-07, before milestone S5). `errand-lang` is a
+Status: S5 complete (2026-12-08, before milestone S6). `errand-lang` is a
 working name.
 
 ## 1. Purpose
@@ -22,11 +22,11 @@ Poseidon2 hash over the BN254 scalar field Fr of its canonical resolved
 syntax tree (Q-S1-4 (c); `docs/PLAN.md` section 4). Source text is an
 input format and an export view.
 
-The host is TinyCC (`PIN`). Today the seeded kit writes a Wasm MVP module.
-S6 removes the Wasm writer and replaces it with native execution in memory
-through libtcc (`langc run`) and standalone executables through TinyCC
-(`langc build`), keeping the kit evaluator as the differential oracle
-(Q-S1-9 (a)).
+The host is TinyCC (`PIN`). Today the seeded kit writes a Wasm MVP module,
+and S5 runs `Script` entries on the evaluator (`langc run`). S6 removes the
+Wasm writer and replaces it with native execution in memory through libtcc
+(`langc run`) and standalone executables through TinyCC (`langc build`),
+keeping the kit evaluator as the differential oracle (Q-S1-9 (a)).
 
 Its type formers are F1 to F15 of `formers/FORMERS.md`, read as cell
 monads (extended to general W-types with strictly positive function
@@ -80,11 +80,18 @@ S4 adds guest literals (Q-S4-2 (a), Q-S4-3 (a), Q-S4-5 (a)):
 In the database, `Int`, `Text`, and `Bytes` literals encode canonically with
 `TREE_TAG_INT` (0x13), `TREE_TAG_TEXT` (0x14), and `TREE_TAG_BYTES` (0x15),
 while `TREE_TAG_NAT` stays 8 bytes for u64 `Nat`. To preserve stored hashes,
-export writes normalized digest and decimal values as `sha256Of` with a
-32-byte `Bytes` literal and `jsonDecimalOf` with a `Text` literal containing
-a valid JSON number with a fraction or exponent. In `langc eval`, entry
-parameters and results support `Nat`, `Flag`, `Int`, `Bool`, and `Text`.
-Results also support `Option` of each. A program cannot add an unproved
+export writes normalized carrier values through canonical literal forms
+checked by `RULE_CANONICAL_LITERAL` (`CANONICAL_LITERAL` on invalid payload):
+S4 `sha256Of` (32-byte `Bytes` literal) and `jsonDecimalOf` (`Text` literal
+with a valid JSON fraction or exponent), and S5 `fsPathOf`, `cmdSpecOf`,
+`utcTimeOf`, `durationOf`, `httpReqOf`, `exitCodeOf`, and `trustAnchorsOf`
+(section 6.1). In `langc eval`, entry parameters and results support `Nat`,
+`Flag`, `Int`, `Bool`, and `Text`. Results also support `Option` of each.
+For S5 script entries (`def NAME : Entry := entryOf BUDGET FUEL BODY HANDLER`;
+check refusals `ENTRY_FORM` and `ENTRY_BUDGET`), `langc check FILE` prints
+one `entry NAME budget=N cleanup=N peak=N` line for each entry in source
+order before `ok`, and `langc run FILE NAME [ARG ...]` runs the named entry
+on the evaluator runner (section 6.2). A program cannot add an unproved
 axiom or general recursion. Recursion comes only from structural `fold` and guarded `unfold`
 (F6, F7). The compiler writes the target; a program cannot.
 
@@ -111,9 +118,12 @@ failures on `add`) prints one 6-field JSON fault line on stdout (`fault`,
 such as `transport` and `trans` over the Cubical TT kernel, Q-S1-8 (a)),
 the prelude families (for example `Size`, `FreeMon` and `Pos`), the IR
 test families (`Tree`, `Signal`, `Hop`), the W-type test families `WTree`,
-`Ord`, `DepW`, `MiniScript` and `WRec` (section 3.3), and the S4 base
+`Ord`, `DepW`, `MiniScript` and `WRec` (section 3.3), the S4 base
 families `Result`, `Utf8Err` and `JsonErr` with `resultPure`, `resultCase`,
-`resultMap`, `resultBind`, `bytesDecodeUtf8` and `jsonParse`
+`resultMap`, `resultBind`, `bytesDecodeUtf8` and `jsonParse`, and the S5
+families `FsErr`, `FsKind`, `StdioErr`, `ProcResult`, `HttpErr`, `TrustErr`,
+`Iso8601Err`, `Interrupt`, `Capped`, `Script` (26 constructors on one line)
+and `Entry` with their monad defs, command defs and response decoders
 (`domain/README.md`).
 
 ## 3. Type formers
@@ -124,8 +134,8 @@ seeds from the tcc-wasm column of the realization matrix.
 
 | ID | Status on tcc-wasm | Effect on this language | Open item |
 |---|---|---|---|
-| F15 | PARTIAL: only the domain file declares a family (kit rule R1); a family can have indices, and each constructor gives its result index (`family Pos : Size -> Type 0`); the index erases on Wasm | Base types and `Script` are core in C or domain families; a domain family can have strict W-type function fields (RULED Q-S2-1; section 3.3) | O14 |
-| F6 | DONE with a host limit: a fold over a run-time tree refuses with `REFUSE_RUNTIME_TREE` | `Script` trees interpret in the S5 runner; pure folds compile to loops in S6 with static stack depth (E-9) | O14 |
+| F15 | PARTIAL: only the domain file declares a family (kit rule R1); a family can have indices, and each constructor gives its result index (`family Pos : Size -> Type 0`); the index erases on Wasm | Base types and `Script` are core in C or domain families; a domain family can have strict W-type function fields (RULED Q-S2-1; section 3.3) | none (O14 RULED) |
+| F6 | DONE with a host limit: a fold over a run-time tree refuses with `REFUSE_RUNTIME_TREE` | `Script` trees interpret in the S5 runner (`scriptBind` is C op `OP_SCRIPT_BIND`, Q-S5-9 (a)); pure folds compile to loops in S6 with static stack depth (E-9) | none (O14 RULED) |
 | F9 | DONE with a host limit: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | `Script` continuations (`Resp c -> Script A`) and W-type function fields check, fold and eliminate in the checker and in `langc eval`; `langc ir` and `langc build` refuse a family that has a function field until S6 (Q-S2-1) | none (O18 RULED) |
 | F12, F13 | DONE on `Path`: the S2 kernel has `I`, `Path`, `PathP`, `hcomp`, `transp` and `Glue`; `Path` replaces `Eq` (RULED Q-S2-3) | `refl`, `sym`, `cong` and `funExt` are builtins; `trans` and `transport` are guest definitions of `domain/domain.lang`; a path erases on Wasm | none (O19 RULED) |
 
@@ -218,25 +228,26 @@ N-1 to N-5 are domain rows of `test/fronttool.c`.
 
 ## 4. Structures
 
-- **Monad**: `pure`, `map`, `bind` on `Option`, `Sum E` and `List` today;
-  `Result` and `Script` join in S4 and S5.
+- **Monad**: `pure`, `map`, `bind` builtins apply to `Option`, `Sum E` and
+  `List` only. `Result` and `Script` do not use those builtins (C5 resolved):
+  `Result` uses its domain functions `resultPure`, `resultCase`, `resultMap`
+  and `resultBind`, and `Script` uses domain `scriptPure` and `scriptMap`
+  plus C op `scriptBind` (`OP_SCRIPT_BIND`, Q-S5-3 (a), Q-S5-9 (a)).
 - **Algebra**: `fold` on `Nat`, `List` and the domain families. `unfold`
   into `List`, with a `Nat` step limit.
 - **Filterable**: `filter` on `Option` and `List`. `filter` on `Sum`
   refuses with `TYPE_MISMATCH` (`test/check/filter-sum.lang`).
 
-Carriers that the seed host does not give yet: ordered `Map` and `Json`
-(S4), the `Script` cell monad (S5), and the cofree cocell duals for stdin
-line streams, `langc mcp` and `langc serve` (S7, S10).
+Carriers that the host does not give yet: the cofree cocell duals for stdin
+line streams (`StdinStream`), `langc mcp` and `langc serve` (S7, S10).
 
 ## 5. Core types
 
 The design specifies the minimum base signature for agent scripting
 (`design/DESIGN.md` section 1). The corpus survey (`docs/CORPUS.md`,
 14,106 in-scope scripts) confirms groups B1 to B10 and records B11 network
-usage; Q-S1-13 (b) places B11 IN. O14 is RULED for S4 groups B1 to B5 and
-B10 (Q-S4-1 (a), Q-S4-8, Q-S4-20 (a)) and remains open for S5 groups B6 to
-B9 and B11.
+usage; Q-S1-13 (b) places B11 IN. O14 is RULED for all base groups B1 to B11
+(S4: Q-S4-1 (a), Q-S4-8, Q-S4-20 (a); S5: Q-S5-3 (a), Q-S5-9 (a)).
 
 | Group | Types | Meaning (`design/DESIGN.md` section 1; `docs/CORPUS.md`) | Host form and notes |
 |---|---|---|---|
@@ -245,20 +256,23 @@ B9 and B11.
 | B3 text | (`Text`, `Int`, `Nat`, `List Text`) | Pure text operations (76,928 Py calls; 70,372 shell text pipeline calls) | Uses B1/B2 C-core types; one interpolation form `"a{e}b"` for `Text` holes (Q-S4-3 (a)). Done in S4. |
 | B4 text patterns | `Pattern A`, `Found A`, `Piece A` | Text pattern combinator vocabulary with a denotation: regular languages on code points, a Kleene algebra with tests on text positions, typed results in place of capture groups (`re` in 1,674 Py files; `rg` 23,058 shell calls; `docs/PATTERNS.md`) | C-core types (`Found A` and `Piece A` placed in C core by Q-S4-20 (a) so Rule R1 stays unchanged). No regex syntax and no `RegexErr`; linear-time matching (E-5, E-8, Q-S4-8 to Q-S4-20). Done in S4. |
 | B5 JSON | `Json`, `JsonErr` | Strict RFC 8259 JSON interchange (`json` in 1,687 Py files; `jq` 77 shell calls) | `Json` is an opaque C-core carrier (integers as `Int`, fraction/exponent numbers as validated text, depth cap 512, duplicate keys refused, canonical print, Q-S4-7 (a)); `JsonErr` is a 9-arm domain family (`domain/domain.lang`). Done in S4. |
-| B6 paths and files | `FsPath`, `FsStat`, `FsErr` | Pure paths and total file system results (`pathlib` 2,431, 50,621 Py FS calls, 19,683 shell FS cmds) | Every read takes a byte cap with an `Over` arm (E-6, E-9, Q-S1-6 (a)). Slice S5. |
-| B7 processes | `CmdSpec`, `ProcResult` | Subprocess invocation and two-command pipes (`subprocess` 2,497 Py files; 197,336 shell cmds, 48,469 pipes) | Argument vector only (no shell text), timeout and output caps; result sum `Exited`, `Signaled`, `SpawnFailed`, `TimedOut`, `Over` (E-7). Slice S5. |
-| B8 environment | `ExitCode`, `Signal`, `StdinStream` | CLI arguments, env, cwd, stdio and signal arms (`sys` 4,599, `os.environ` 696, `signal` 279; 101,003 redirects) | Raw args and env are `Bytes` with UTF-8 decode sum (E-12). `SIGINT` and `SIGTERM` have typed handler arms (Q-S1-7 (b), O21). `StdinStream` is a cocell (S7). Slices S5, S7. |
-| B9 time | `UtcTime`, `Instant`, `Duration` | Wall UTC clock, monotonic clock, bounded sleep, ISO 8601 (`time` 732, `datetime` 149; `date` 1,828, `sleep` 238) | Bounded sleep only (E-8). Slice S5. |
+| B6 paths and files | `FsPath`, `FsStat`, `FsKind`, `FsErr`, `Capped E A` | Pure paths and total file system results (`pathlib` 2,431, 50,621 Py FS calls, 19,683 shell FS cmds) | `FsPath` (`fsPathOf` guest) and `FsStat` (`fsStatOf` internal) are opaque C-core carriers; `FsKind`, `FsErr` (12 arms) and `Capped E A` (`capOk`, `capOver`, `capErr`) are domain families (Q-S5-3 (a)). Every read and list takes a byte cap with `capOver` (E-6, E-9, Q-S1-6 (a), Q-S5-4 (a)). Done in S5. |
+| B7 processes | `CmdSpec`, `ProcResult` | Subprocess invocation and two-command pipes (`subprocess` 2,497 Py files; 197,336 shell cmds, 48,469 pipes) | `CmdSpec` (`cmdSpecOf` guest) is an opaque C-core carrier; `ProcResult` is a 5-arm domain family (`procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver`). Argument vector only (no shell text), timeout and output caps (E-7, E-9, Q-S5-3 (a), Q-S5-8 (a)). Done in S5. |
+| B8 environment | `ExitCode`, `StdioErr`, `Interrupt`, `Entry`; `StdinStream` (S7) | CLI arguments, env, cwd, stdio and interrupt handler arm (`sys` 4,599, `os.environ` 696, `signal` 279; 101,003 redirects) | `ExitCode` (`exitCodeOf` guest, 0 to 255) is an opaque C-core carrier; `StdioErr` (`stdioClosed`, `stdioFailed`), `Interrupt` (`sigInt`, `sigTerm`; replaces `Signal` per C1) and `Entry` are domain families. Raw args and env are `Bytes` with UTF-8 decode sum (E-12). S5 provides capped `readStdin` (Q-S5-6 (a), C3, C4); `StdinStream` cocell stays S7. `SIGINT` and `SIGTERM` dispatch to `entryOnInterrupt` under cleanup fuel (Q-S5-2 (a), O21, C2). Done in S5 (S7 adds `StdinStream`). |
+| B9 time | `UtcTime`, `Instant`, `Duration`, `Iso8601Err` | Wall UTC clock, monotonic clock, bounded sleep, ISO 8601 (`time` 732, `datetime` 149; `date` 1,828, `sleep` 238) | `UtcTime` (`utcTimeOf` guest), `Instant` (`instantOf` internal) and `Duration` (`durationOf` guest) are opaque C-core carriers; `Iso8601Err` (3 arms) is a domain family (Q-S5-3 (a)). Bounded sleep only (`RUN_SLEEP_MAX_MS = 3600000`, E-8). Done in S5. |
 | B10 hashing and encoding | `Sha256Digest` | Script SHA-256, hex and base64 (`hashlib` 1,840 Py files; `shasum` 5,643 shell calls) | Opaque 32-byte C-core carrier (Q-S4-1 (a)), distinct from codebase definition hashing (Poseidon2 over BN254 Fr, Q-S1-4 (c)). Done in S4. |
-| B11 network | `HttpReq`, `HttpResp`, `HttpErr` | Native HTTP/HTTPS client (`curl` 40, `gh` 11, `urllib` 15, `http` 3, `socket` 6) | Backed by a TLS library compiled by TinyCC (Q-S1-13 (b), O20); response body takes a byte cap (E-9). Slice S5. |
-| Effects and duals (R4) | `Script A`, `Server Req Resp` | Free cell monad for scripts; final coalgebra (Mealy machine) for servers | `Script` continuation `Resp c -> Script A` admitted under Q-S1-3 (b). Slices S5, S7. |
+| B11 network | `HttpReq`, `HttpResp`, `HttpErr`, `TrustAnchors`, `TrustErr` | Native HTTP/HTTPS client (`curl` 40, `gh` 11, `urllib` 15, `http` 3, `socket` 6) | `HttpReq` (`httpReqOf` guest), `HttpResp` (`httpRespOf` internal) and `TrustAnchors` (`trustAnchorsOf` guest) are opaque C-core carriers; `HttpErr` (8 arms) and `TrustErr` (4 arms) are domain families. Backed by vendored BearSSL 0.6 built by TinyCC with 0 OS calls in runtime objects (Q-S1-13 (b), Q-S5-1 (a), Q-S5-7 (a), O20); response and trust bundle loads take byte caps (`Capped`, E-9, C3). Done in S5. |
+| Effects and duals (R4) | `Script A`, `Entry`, `Server Req Resp` | Free cell monad for scripts; entry contract; final coalgebra (Mealy machine) for servers | `Script A` is an unsealed 26-constructor domain family (`scriptPure` and `scriptMap` domain defs, `scriptBind` C op `OP_SCRIPT_BIND` per Q-S5-3 (a), Q-S5-9 (a)); `Entry` declares budget, cleanup fuel, body and `Interrupt` handler (Q-S5-2 (a), Q-S5-4 (a)). `Script` and `Entry` done in S5; duals in S7 and S10. |
 
 ## 6. Core operations
 
 Each group below follows `docs/PLAN.md` section 5 and `docs/CORPUS.md`.
-S4 fixes all operations for B1 to B5 and B10 (all refuse Wasm lowering
-with `REFUSE_LOWER` until S6 and export as plain names in the database).
-Exact function signatures for S5 groups are fixed in S5.
+S4 fixes all operations for B1 to B5 and B10, and S5 fixes all operations and
+exact function signatures for B6 to B9, B11, `Script`, `Entry`, `Capped`,
+`Interrupt` and response decoders (section 6.1). All S4 and S5 C ops refuse
+Wasm lowering with `REFUSE_LOWER`, and `Script` and `Entry` definitions refuse
+with `REFUSE_RUNTIME_CLOSURE` until S6. All guest ops export as plain names in
+the database.
 
 | Group | Operations | Meaning and R1 obligation (`docs/PLAN.md` sections 2 and 5) | Slice |
 |---|---|---|---|
@@ -269,12 +283,231 @@ Exact function signatures for S5 groups are fixed in S5.
 | B4 text patterns | 42 `Pattern` combinators (`nothing`, `empty`, `literal`, `anyChar`, `notNewline`, `digit`, `letter`, `whitespace`, `wordChar`, `oneOf`, `inRange`, `anyCharExcept`, `then`, `thenSkip`, `skipThen`, `or`, greedy and `Fewest` iteration/optional forms, anchors, word boundaries, 4 lookarounds, `ignoreCase`, `patPure`, `patMap`, `matched`, `span`), 10 text functions (`patMatchWhole`, `patMatchPrefix`, `patFind`, `patContains`, `patScan`, `patFindAll`, `patReplaceAll`, `patReplaceFirst`, `patSplit`, `patCount`), `Found`/`Piece` ops (`docs/PATTERNS.md`) | Total pattern values with no pattern text to refuse; `inRange` checks 1-code-point literals at check time (`PAT_RANGE`); linear-time Pike VM guarantees termination (E-4, E-5, E-8, Q-S4-8 to Q-S4-20) | S4 |
 | B5 JSON | Constructors `jsonNull`, `jsonBool`, `jsonInt`, `jsonDecimal` (`Option`), `jsonText`, `jsonArray`, `jsonObject`; accessors `jsonIsNull`, `jsonAsBool`, `jsonAsInt`, `jsonAsDecimal`, `jsonAsText`, `jsonAsArray`, `jsonAsObject`, `jsonField` (`Option`), `jsonIndex` (`Option`); `jsonDecode` (`Option`), `jsonError`, domain `jsonParse` (`Result JsonErr Json`), `jsonPrint` (canonical fixed point) | Total strict RFC 8259 parse (`JsonErr`, depth cap 512, duplicate keys refused) and `Option` accessors (E-4, E-5, Q-S4-7 (a)) | S4 |
 | B10 hashing and encoding | `sha256` (`Bytes -> Sha256Digest`), `sha256ToBytes`, `hexEncode` (lower case), `hexDecode` (`Option Bytes`), `base64Encode`, `base64Decode` (`Option Bytes`, RFC 4648 standard alphabet) | Total decode sums (E-5); FIPS 180-4 SHA-256 distinct from Poseidon2 DB hashing (Q-S1-4 (c)) | S4 |
-| B6 paths and files | path join, parent, name, ext; read (byte cap), write, append, atomic replace, list, glob, stat, mkdir, remove, copy, move, tempdir | Every world fault is an explicit arm; every read enforces a byte cap (E-6, E-9) | S5 |
-| B7 processes | `run` (argv, cwd, env, stdin, timeout, stdout/stderr caps), two-command pipeline | No shell string parsing; typed `ProcResult` sum (E-7, E-9) | S5 |
-| B8 environment | `argv`, `env` (`Option Bytes`), `cwd`, `exit`, `writeStdout`, `writeStderr`, `stdinLines` (cocell), `SIGINT`/`SIGTERM` handler arm | `SIGPIPE` masked (`Closed` arm); interrupt signals handled by typed arm (E-10, E-12, Q-S1-7 (b)) | S5, S7 |
-| B9 time | `utcNow`, `monotonicNow`, `sleepBounded`, `formatIso8601`, `parseIso8601` (sum) | Bounded wait only (E-8) | S5 |
-| B11 network | `httpRequest` (method, URL, headers, body, timeout, response byte cap) | Native TLS client compiled by TinyCC; typed `HttpErr` and `Over` arms (Q-S1-13 (b), O20) | S5 |
+| B6 paths and files | Pure: `fsPath`, `fsPathBytes`, `fsPathJoin`, `fsPathParent`, `fsPathName`, `fsPathExt`, `fsGlobMatch`, `fsStatKind`, `fsStatSize`, `fsStatModified`, `fsStatMode`; commands: `fsRead`, `fsWrite`, `fsAppend`, `fsReplace`, `fsList`, `fsGlob`, `fsStat`, `fsMkdir`, `fsRemove`, `fsCopy`, `fsMove`, `fsTempdir` | Every world fault is an explicit `FsErr` arm; `fsRead`, `fsList` and `fsGlob` enforce byte caps with `capOver` (E-6, E-9, Q-S5-10 (a)) | S5 |
+| B7 processes | Pure: `cmdSpec`, `cmdWithCwd`, `cmdWithEnv`, `cmdClearEnv`; commands: `procRun`, `procPipe` (renamed from `run` per Q-S5-8 (a)) | No shell string parsing; stdin is guest `Bytes` (C3); typed `ProcResult` sum (`procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver`) (E-7, E-9) | S5 |
+| B8 environment | Pure: `exitCodeClamp`, `exitCodeNat`; commands: `argv`, `env` (`Option Bytes`), `cwd`, `exit`, `writeStdout`, `writeStderr`, `readStdin` (S5, Q-S5-6 (a)); `entryOnInterrupt : Interrupt -> Script ExitCode`; `stdinLines` cocell (S7, C4) | `SIGPIPE` masked (`stdioClosed` arm); `SIGINT` and `SIGTERM` dispatch to `entryOnInterrupt` under cleanup fuel (E-10, E-12, Q-S5-2 (a), C1, C2, C3, C4) | S5, S7 |
+| B9 time | Pure: `utcTimeMicros`, `utcTimeOfMicros`, `formatIso8601`, `parseIso8601` (`Result Iso8601Err UtcTime`), `instantSince`, `durationOfNanos`, `durationNanos`; commands: `utcNow`, `monotonicNow`, `sleepBounded` | Bounded wait only (`RUN_SLEEP_MAX_MS = 3600000`, E-8); strict ISO 8601 decode sum (E-5) | S5 |
+| B11 network | Pure: `httpReq`, `httpWithHeader`, `httpRespStatus`, `httpRespHeader`, `httpRespBody`, `trustAnchorsOfPem`, `trustAnchorsCount`; commands: `httpRequest`, `systemTrust` | Native BearSSL 0.6 TLS client built by TinyCC with 0 OS calls in runtime objects; client request body is guest `Bytes` (C3); response and trust bundle loads return `Capped` with `HttpErr`/`TrustErr` and `capOver` (Q-S1-13 (b), Q-S5-1 (a), Q-S5-7 (a), O20) | S5 |
 | Database (R6, R8) | `langc add`, `export`, `rename`, `query` (`name`, `hash`, `refs`, `callers`, `type`, `dependents`, `find-by-signature`, `history`) | Atomic SQLite transactions with `PRAGMA foreign_keys = ON`, Poseidon2 hashes and JSON fault lines (E-11, Q-S1-4 (c), Q-S1-8 (a)) | S3 |
+
+### 6.1 S5 exact signatures (`Script`, `Entry`, `Capped`, `Interrupt`, B6 to B9, B11, decoders)
+
+S5 adds 10 C-core carriers (`FsPath`, `FsStat`, `CmdSpec`, `UtcTime`,
+`Instant`, `Duration`, `HttpReq`, `HttpResp`, `ExitCode`, `TrustAnchors`),
+52 C-core ops (10 types, 10 value forms, 32 pure ops including `scriptBind`
+per Q-S5-9 (a)), and 11 domain families in `domain/domain.lang` (Q-S5-3 (a)).
+
+Domain families:
+
+```
+family FsErr := fsNotFound | fsPermission | fsNotDir | fsIsDir | fsExists | fsNotEmpty | fsNoSpace | fsCrossDevice | fsNameTooLong | fsIo | fsLimit | fsOther (fsOtherErrno : Nat)
+family FsKind := fsKindFile | fsKindDir | fsKindLink | fsKindOther
+family StdioErr := stdioClosed | stdioFailed (stdioFailedErrno : Nat)
+family ProcResult := procExited (procExitedCode : Nat) (procExitedOut : Bytes) (procExitedErr : Bytes) | procSignaled (procSignaledSig : Nat) (procSignaledOut : Bytes) (procSignaledErr : Bytes) | procSpawnFailed (procSpawnFailedCause : FsErr) | procTimedOut (procTimedOutOut : Bytes) (procTimedOutErr : Bytes) | procOver
+family HttpErr := httpDns | httpConnect | httpTls (httpTlsCode : Nat) | httpCert (httpCertCode : Nat) | httpTimedOut | httpClosed | httpBadResponse | httpIo (httpIoErrno : Nat)
+family TrustErr := trustMissing | trustEmpty | trustTooMany | trustIo (trustIoErrno : Nat)
+family Iso8601Err := iso8601BadSyntax | iso8601BadField | iso8601OutOfRange
+family Interrupt := sigInt | sigTerm
+family Capped (E : Type 0) (A : Type 0) := capOk (capOkVal : A) | capOver | capErr (capErrVal : E)
+family Entry := entryOf (entryBudget : Nat) (entryCleanupFuel : Nat) (entryBody : Script ExitCode) (entryOnInterrupt : Interrupt -> Script ExitCode)
+```
+
+`Script` cell monad (26 constructors declared on one line in
+`domain/domain.lang`, with 5 `Capped` command constructors: `scReadStdin`,
+`scFsRead`, `scFsList`, `scHttpRequest`, `scSystemTrust`):
+
+- Ends (2): `scPure (scPureVal : A)`, `scExit (scExitCode : ExitCode)`.
+- B8 (6): `scArgv (scArgvNext : List Bytes -> Script A)`,
+  `scEnv (scEnvName : Bytes) (scEnvNext : Option Bytes -> Script A)`,
+  `scCwd (scCwdNext : Result FsErr FsPath -> Script A)`,
+  `scWriteStdout (scWriteStdoutBytes : Bytes) (scWriteStdoutNext : Result StdioErr Unit -> Script A)`,
+  `scWriteStderr (scWriteStderrBytes : Bytes) (scWriteStderrNext : Result StdioErr Unit -> Script A)`,
+  `scReadStdin (scReadStdinCap : Nat) (scReadStdinNext : Capped StdioErr Bytes -> Script A)`.
+- B9 (3): `scUtcNow (scUtcNowNext : UtcTime -> Script A)`,
+  `scMonotonicNow (scMonotonicNowNext : Instant -> Script A)`,
+  `scSleep (scSleepFor : Duration) (scSleepNext : Unit -> Script A)`.
+- B6 (11): `scFsRead (scFsReadPath : FsPath) (scFsReadCap : Nat) (scFsReadNext : Capped FsErr Bytes -> Script A)`,
+  `scFsWrite (scFsWritePath : FsPath) (scFsWriteBytes : Bytes) (scFsWriteNext : Result FsErr Unit -> Script A)`,
+  `scFsAppend (scFsAppendPath : FsPath) (scFsAppendBytes : Bytes) (scFsAppendNext : Result FsErr Unit -> Script A)`,
+  `scFsReplace (scFsReplacePath : FsPath) (scFsReplaceBytes : Bytes) (scFsReplaceNext : Result FsErr Unit -> Script A)`,
+  `scFsList (scFsListPath : FsPath) (scFsListCap : Nat) (scFsListNext : Capped FsErr (List Bytes) -> Script A)`,
+  `scFsStat (scFsStatPath : FsPath) (scFsStatFollow : Bool) (scFsStatNext : Result FsErr FsStat -> Script A)`,
+  `scFsMkdir (scFsMkdirPath : FsPath) (scFsMkdirParents : Bool) (scFsMkdirNext : Result FsErr Unit -> Script A)`,
+  `scFsRemove (scFsRemovePath : FsPath) (scFsRemoveNext : Result FsErr Unit -> Script A)`,
+  `scFsCopy (scFsCopyFrom : FsPath) (scFsCopyTo : FsPath) (scFsCopyNext : Result FsErr Unit -> Script A)`,
+  `scFsMove (scFsMoveFrom : FsPath) (scFsMoveTo : FsPath) (scFsMoveNext : Result FsErr Unit -> Script A)`,
+  `scFsTempdir (scFsTempdirNext : Result FsErr FsPath -> Script A)`.
+- B7 (2): `scProcRun (scProcRunSpec : CmdSpec) (scProcRunStdin : Bytes) (scProcRunNext : ProcResult -> Script A)`,
+  `scProcPipe (scProcPipeFirst : CmdSpec) (scProcPipeStdin : Bytes) (scProcPipeSecond : CmdSpec) (scProcPipeNext : Prod ProcResult ProcResult -> Script A)`.
+- B11 (2): `scHttpRequest (scHttpRequestReq : HttpReq) (scHttpRequestBody : Bytes) (scHttpRequestTrust : TrustAnchors) (scHttpRequestNext : Capped HttpErr HttpResp -> Script A)`,
+  `scSystemTrust (scSystemTrustCap : Nat) (scSystemTrustNext : Capped TrustErr TrustAnchors -> Script A)`.
+
+Monad operations:
+
+- `scriptPure : (A : Type 0) -> A -> Script A` (domain def)
+- `scriptMap : (A : Type 0) -> (B : Type 0) -> (A -> B) -> Script A -> Script B` (domain def)
+- `scriptBind : (A : Type 0) -> (B : Type 0) -> Script A -> (A -> Script B) -> Script B` (C op `OP_SCRIPT_BIND` with flat continuation queue `CLOS_SCRIPT_BIND`, Q-S5-9 (a); O(1) depth and amortized O(1) fuel on left-nested and right-nested chains)
+
+Canonical literal readback forms (`VIS_GUEST`, checked by
+`RULE_CANONICAL_LITERAL`, `CANONICAL_LITERAL` on invalid literal) and internal
+carrier ops (`VIS_INTERNAL`, refused in guest mode with `REFUSE_KIT`):
+
+- Guest canonical forms: `fsPathOf : Bytes -> FsPath` (1 to 1023 bytes, no
+  NUL), `cmdSpecOf : Bytes -> CmdSpec` (canonical encoding, at most 65536
+  bytes), `utcTimeOf : Nat -> UtcTime` (at most 315537897599999999),
+  `durationOf : Nat -> Duration`, `httpReqOf : Bytes -> HttpReq` (canonical
+  encoding, at most 16384 bytes), `exitCodeOf : Nat -> ExitCode` (0 to 255),
+  `trustAnchorsOf : Bytes -> TrustAnchors` (canonical DER encoding, at most
+  256 anchors fitting `TRUST_SCRATCH_BYTES` = 262144).
+- Internal ops (`VIS_INTERNAL`): `fsStatOf : Bytes -> FsStat`,
+  `instantOf : Nat -> Instant`, `httpRespOf : Bytes -> HttpResp`,
+  `fsStatKindCode : FsStat -> Nat`, `iso8601Parse : Text -> Sum Nat UtcTime`,
+  `trustPemParse : Bytes -> Sum Nat TrustAnchors`.
+
+B6 paths and files:
+
+- Pure C ops: `fsPath : Bytes -> Option FsPath`, `fsPathBytes : FsPath -> Bytes`,
+  `fsPathJoin : FsPath -> FsPath -> Option FsPath`, `fsPathParent : FsPath -> FsPath`,
+  `fsPathName : FsPath -> Bytes`, `fsPathExt : FsPath -> Bytes`,
+  `fsGlobMatch : Bytes -> Bytes -> Bool`, `fsStatSize : FsStat -> Nat`,
+  `fsStatModified : FsStat -> UtcTime`, `fsStatMode : FsStat -> Nat`.
+- Domain defs and commands: `fsStatKind : FsStat -> FsKind`,
+  `fsRead : FsPath -> Nat -> Script (Capped FsErr Bytes)`,
+  `fsWrite : FsPath -> Bytes -> Script (Result FsErr Unit)`,
+  `fsAppend : FsPath -> Bytes -> Script (Result FsErr Unit)`,
+  `fsReplace : FsPath -> Bytes -> Script (Result FsErr Unit)`,
+  `fsList : FsPath -> Nat -> Script (Capped FsErr (List Bytes))`,
+  `fsGlob : FsPath -> Bytes -> Nat -> Script (Capped FsErr (List Bytes))`,
+  `fsStat : FsPath -> Bool -> Script (Result FsErr FsStat)`,
+  `fsMkdir : FsPath -> Bool -> Script (Result FsErr Unit)`,
+  `fsRemove : FsPath -> Script (Result FsErr Unit)`,
+  `fsCopy : FsPath -> FsPath -> Script (Result FsErr Unit)` (self-copy returns
+  `resOk FsErr Unit unit` without truncating per Q-S5-10 (a)),
+  `fsMove : FsPath -> FsPath -> Script (Result FsErr Unit)`,
+  `fsTempdir : Script (Result FsErr FsPath)`.
+
+B7 processes (Q-S5-8 (a)):
+
+- Pure C ops: `cmdSpec : List Bytes -> Duration -> Nat -> Nat -> Option CmdSpec`,
+  `cmdWithCwd : FsPath -> CmdSpec -> Option CmdSpec`,
+  `cmdWithEnv : Bytes -> Bytes -> CmdSpec -> Option CmdSpec`,
+  `cmdClearEnv : CmdSpec -> CmdSpec`.
+- Commands: `procRun : CmdSpec -> Bytes -> Script ProcResult`,
+  `procPipe : CmdSpec -> Bytes -> CmdSpec -> Script (Prod ProcResult ProcResult)`.
+
+B8 environment:
+
+- Pure C ops: `exitCodeClamp : Nat -> ExitCode`, `exitCodeNat : ExitCode -> Nat`.
+- Commands and domain defs: `argv : Script (List Bytes)`,
+  `env : Bytes -> Script (Option Bytes)`,
+  `cwd : Script (Result FsErr FsPath)`,
+  `exit : (A : Type 0) -> ExitCode -> Script A`,
+  `writeStdout : Bytes -> Script (Result StdioErr Unit)`,
+  `writeStderr : Bytes -> Script (Result StdioErr Unit)`,
+  `readStdin : Nat -> Script (Capped StdioErr Bytes)` (Q-S5-6 (a); `StdinStream`
+  and `stdinLines` stay in S7).
+
+B9 time:
+
+- Pure C ops: `utcTimeMicros : UtcTime -> Nat`,
+  `utcTimeOfMicros : Nat -> Option UtcTime`, `formatIso8601 : UtcTime -> Text`,
+  `instantSince : Instant -> Instant -> Duration`,
+  `durationOfNanos : Nat -> Duration`, `durationNanos : Duration -> Nat`.
+- Domain defs and commands: `parseIso8601 : Text -> Result Iso8601Err UtcTime`,
+  `utcNow : Script UtcTime`, `monotonicNow : Script Instant`,
+  `sleepBounded : Duration -> Script Unit`.
+
+B11 network:
+
+- Pure C ops: `httpReq : Bytes -> Bytes -> Duration -> Nat -> Option HttpReq`,
+  `httpWithHeader : Bytes -> Bytes -> HttpReq -> Option HttpReq`,
+  `httpRespStatus : HttpResp -> Nat`,
+  `httpRespHeader : Bytes -> HttpResp -> Option Bytes`,
+  `httpRespBody : HttpResp -> Bytes`,
+  `trustAnchorsCount : TrustAnchors -> Nat`.
+- Domain defs and commands:
+  `trustAnchorsOfPem : Bytes -> Result TrustErr TrustAnchors`,
+  `httpRequest : HttpReq -> Bytes -> TrustAnchors -> Script (Capped HttpErr HttpResp)`,
+  `systemTrust : Nat -> Script (Capped TrustErr TrustAnchors)`.
+
+Response decode definitions (`domain/domain.lang`, 17 defs):
+
+- `fsErrOfCode : Nat -> FsErr`, `stdioErrOfCode : Nat -> StdioErr`,
+  `iso8601ErrOfCode : Nat -> Iso8601Err`, `interruptOfCode : Nat -> Interrupt`,
+  `fsKindOfCode : Nat -> FsKind`, `httpErrOfCode : Nat -> Nat -> HttpErr`,
+  `trustErrOfCode : Nat -> TrustErr`.
+- `respFsPath : Sum Nat FsPath -> Result FsErr FsPath`,
+  `respFsUnit : Sum Nat Unit -> Result FsErr Unit`,
+  `respFsBytes : Sum Nat Bytes -> Capped FsErr Bytes`,
+  `respFsNames : Sum Nat (List Bytes) -> Capped FsErr (List Bytes)`,
+  `respFsStat : Sum Nat FsStat -> Result FsErr FsStat`,
+  `respStdio : Sum Nat Unit -> Result StdioErr Unit`,
+  `respStdin : Sum Nat Bytes -> Capped StdioErr Bytes`,
+  `procResultOf : Nat -> Nat -> Bytes -> Bytes -> ProcResult`,
+  `respHttp : Sum (Prod Nat Nat) HttpResp -> Capped HttpErr HttpResp`,
+  `respTrust : Sum Nat TrustAnchors -> Capped TrustErr TrustAnchors`.
+
+### 6.2 S5 runner, peak bound, Darwin `mmap` limit and cleanup bound
+
+An entry definition has the syntactic form
+`def NAME : Entry := entryOf BUDGET FUEL BODY HANDLER` where `BUDGET` and
+`FUEL` are `Nat` numerals and `BUDGET <= RUN_BUDGET_MAX` (1073741824). Other
+shapes refuse with `ENTRY_FORM`; budgets above the maximum refuse with
+`ENTRY_BUDGET`. `langc check FILE` prints
+`entry NAME budget=N cleanup=N peak=N` for each entry before `ok`, with
+`cleanup = min(FUEL, RUN_CLEANUP_FUEL_MAX)` and
+`peak = budget + RUN_FIXED_BYTES`.
+
+Peak bound constants (`src/run/run.h`, verified in U7 under Q-S5-4 (a) and
+Q-S5-11 (a)):
+
+- `RUN_FIXED_BYTES = 572208258` = `RUN_BASE_BYTES` (33554432) +
+  `RUN_ARGS_BYTES` (1048576) + `RUN_ARENA_BYTES` (536870912) +
+  `RUN_STATIC_BYTES` (734338).
+- `RUN_STATIC_BYTES` = `RUN_TLS_BYTES` (40066) + `TRUST_SCRATCH_BYTES`
+  (262144) + `TRUST_TABLE_BYTES` (16384) + `RUN_IO_SCRATCH_BYTES` (65536) +
+  `RUN_PATH_SCRATCH_BYTES` (4096) + `RUN_TEMPDIR_TABLE_BYTES` (66560) +
+  `RUN_SWEEP_STACK_BYTES` (17408) + `RUN_SPAWN_SCRATCH_BYTES` (262144).
+
+Before the first effect, `langc run FILE NAME [ARG ...]` makes one
+`sh_mmap(NULL, budget + (RUN_ARENA_BYTES - A0), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)`
+reservation (failure stops with `RUN_RESERVE` and exit 126 with no effect).
+World-sized commands check `cap <= budget - ledger_used` before the OS call
+(returning `capOver` or `procOver` with no side effect when short) and commit
+kept bytes into the world region; kept bytes remain debited for the run until
+S6 linear memory.
+
+Darwin anonymous `mmap` reservation limit: on Darwin, anonymous `mmap`
+reserves virtual address space and the OS faults physical pages on first
+write. The reservation enforces `peak` as a hard upper bound on what the
+runner can allocate, bounds peak RSS below
+`budget + RUN_FIXED_BYTES = budget + 572208258`, and refuses a run when
+address space or a resource limit cannot hold the bound. It is not an OS
+promise that every physical page stays available later. S5 does not touch
+the pages at start, because touching them would make the resident set equal
+to the full bound for every run.
+
+Interrupt handler and cleanup bound (O21, Q-S5-2 (a), C1, C2): `SIGINT` and
+`SIGTERM` stop the body at the safe point and dispatch `sigInt` or `sigTerm`
+to `entryOnInterrupt` under cleanup fuel `min(entryCleanupFuel, RUN_CLEANUP_FUEL_MAX)`
+(`RUN_CLEANUP_FUEL_MAX = 256`), cleanup wall deadline
+`RUN_CLEANUP_WALL_MS = 5000` ms, and handler evaluator grant
+`RUN_CLEANUP_EVAL_STEPS = 2000000` (body grant 20000000,
+`RUN_COMMANDS_MAX = 1000000`, `RUN_TEMPDIRS_MAX = 64`,
+`RUN_SWEEP_WALL_MS = 2000` ms). A bound end or second signal prints
+`RUN_BOUND` and exits `128 + sig`; a third signal calls `_exit(128 + sig)`.
+The runner sweeps all temporary directories made by `fsTempdir` at exit
+(emitting `RUN_SWEEP` without changing the exit code if removal fails).
+Runner codes (`src/run/codes.h`, 13 codes): `RUN_ENTRY`, `RUN_FAULT_SPEC`,
+`RUN_RESERVE`, `RUN_START` (exit 126); `RUN_STUCK`, `RUN_COMMANDS`,
+`RUN_FUEL`, `RUN_DEPTH`, `RUN_OOM`, `RUN_CLOCK`, `RUN_INTERNAL` (exit 125);
+`RUN_BOUND` (exit `128 + sig`); `RUN_SWEEP` (warning, exit unchanged).
+Guest exits via `scPure` or `scExit` return `exitCodeNat c` (0 to 255).
+
+E-9 byte caps scope (C3, C4): stdin cap is provided by `readStdin` in S5
+(Q-S5-6 (a)) while `StdinStream` / `stdinLines` cocell stays in S7; HTTP
+server request body caps stay in S10; B11 client request body and
+`procRun`/`procPipe` stdin are guest `Bytes` values with no ledger debit.
 
 ## 7. Target and instance encoding
 
@@ -289,7 +522,8 @@ targets generated from one UB-free C99 lowering (E-2):
 | Target | Form | Slice |
 |---|---|---|
 | Wasm (temporary seed) | Kit Wasm writer; trap-free in S2, removed in S6 (Q-S1-9 (a)) | S0, S2 |
-| Native in memory (`langc run`) | Core lowered to C99 (unsigned fixed-width words, static memory reservation per Q-S1-6 (a), UB scan in gate), compiled and relocated in process by libtcc (`TCC_OUTPUT_MEMORY`) | S6 |
+| Evaluator runner (`langc run`, S5) | S5 `Script` runner (`src/run/`) on the evaluator with BearSSL 0.6 and OS shim table (`build/langc-fault` with `-DERRAND_FAULT_SHIM=1`) | S5 |
+| Native in memory (`langc run`, S6) | Core lowered to C99 (unsigned fixed-width words, static memory reservation per Q-S1-6 (a), UB scan in gate), compiled and relocated in process by libtcc (`TCC_OUTPUT_MEMORY`) | S6 |
 | Native executable (`langc build`) | Same C99 lowering compiled to one executable file through TinyCC | S6 |
 | Evaluator (`src/front/eval.c`) | Reference oracle for the differential gate (0 mismatches against native) | S0 to S11 |
 
@@ -301,15 +535,15 @@ An instance is a top-level definition whose type is a data type (F14).
 | `Flag` | 0 or 1 |
 | A data type | The heap form of `docs/host/README.md` (S0-S5); static pre-reserved arena in S6 (Q-S1-6 (a)) |
 | A definition hash | 32 bytes, big-endian Poseidon2 over BN254 Fr (Q-S1-4 (c)) |
-| Base types B1 to B11 and `Script` | Check and eval in S4-S5; UB-free C99 and native runtime in S6 |
+| Base types B1 to B11 and `Script` | Check, eval (S4) and evaluator `langc run` (S5); UB-free C99 and native runtime in S6 |
 
 ## 8. Host and target
 
 The host is TinyCC (`PIN`): tcc 0.9.28rc 2026-09-04 mob@0fb54300 (AArch64
 Darwin), node v23.10.0, wasm-validate and wasm-objdump 1.0.39.
 
-Three S1 capability probes (`make probes`, gate rows in `test/gate.sh`,
-measurements in `probe/CAPABILITY.md` section 11) verify the host
+Four capability probes (`make probes`, gate rows in `test/gate.sh`,
+measurements in `probe/CAPABILITY.md` sections 11 and 12) verify the host
 components:
 
 - **SQLite amalgamation (`probe/sqlite-probe.c`)**: SQLite 3.54.1 in
@@ -336,6 +570,17 @@ components:
   poseidon2-bn254 kat3 0bb61d24daca55ee...`, median 7.63 ms). From S3,
   `probe/hash-probe.c` links directly to `src/db/fr.c` and
   `src/db/poseidon2.c` (Q-S3-1 (a)).
+- **BearSSL 0.6 TLS (`probe/tls-probe.c`, S5 U2, Q-S5-1 (a), O20)**:
+  BearSSL 0.6 portable C subset (255 `.c` files, 15 `.h`, `LICENSE.txt`, 0
+  source patches) vendored in `vendor/bearssl/` with SHA3-256 and SHA-256
+  pins in `PIN`. Both `tcc` and `cc` build all 255 files with 0 warnings;
+  BearSSL self-tests pass under TinyCC; the probe runs in-memory and
+  loopback TLS 1.2 handshakes plus 2 negative controls (`PROBE OK tls
+  bearssl-0.6 mem ok loopback ok ctrl-ta 62 ctrl-host 56`). For `langc`
+  and the test tools, `build/bearssl-run/libbearssl.a` compiles the 255
+  files with `-DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0` so the runtime
+  objects make 0 direct OS calls (verified via `nm`; the runner supplies
+  entropy and time).
 
 `probe/CAPABILITY.md` sections 1 to 10 record the 89-step host probe
 baseline of the seed `build/langc` before S2 (one file per program, u64
@@ -345,15 +590,21 @@ file gives the S2 changes to that baseline. S3 added `src/db/` (SQLite
 codebase store with `PRAGMA foreign_keys = ON`, Poseidon2 over BN254 Fr,
 Core tree encoder, exporter and query engine) and `build/dbtool`, with
 `build/langc` and `build/dbtool` linking `vendor/sqlite/sqlite3.c` via
-TinyCC.
+TinyCC. S5 added `src/run/` (the `Script` runner, OS shim table, world
+ledger and B6 to B9 and B11 commands), `src/front/script.{h,c}`,
+`build/langc-fault` (`-DERRAND_FAULT_SHIM=1`) and `build/test/http-fixture`,
+with `build/langc`, `build/langc-fault`, `build/fronttool`, `build/pathtool`
+and `build/dbtool` linking `build/bearssl-run/libbearssl.a`.
 
 ## 9. Open items
 
 O1 to O13 are the S1 questions Q-S1-1 to Q-S1-13 (`docs/PLAN.md` section 1;
 verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5). O15,
 O18 and O19 are the S2 questions Q-S2-2, Q-S2-1 and Q-S2-3 (section 6). O16
-is Q-S3-1 (section 7). O14 is ruled for S4 (B1 to B5, B10) by Q-S4-1 (a),
-Q-S4-8 and Q-S4-20 (a) (section 8 and U5 rulings).
+is Q-S3-1 (section 7). O14 is ruled for all base groups B1 to B11 (S4:
+Q-S4-1 (a), Q-S4-8, Q-S4-20 (a); S5: Q-S5-3 (a), Q-S5-9 (a)). O20 and O21
+are ruled in S5 (Q-S5-1 (a), Q-S5-2 (a)). All items O1 to O21 are closed
+(O17 stays recorded for the S6 linker switch).
 
 - O1. Codebase definitions (Q-S1-1). RULED 2026-12-06 (USER): (a) the
   database holds errand-lang definitions; TypeScript is not part of the
@@ -393,13 +644,23 @@ Q-S4-8 and Q-S4-20 (a) (section 8 and U5 rulings).
   native HTTP client backed by a TLS library built by TinyCC. Slice S5
   (see O20).
 - O14. Host form of each confirmed base type B1 to B11 (core type in C vs
-  domain family). RULED for S4 (B1 to B5, B10) 2026-12-07 (USER Q-S4-1 (a),
-  Q-S4-8, Q-S4-20 (a)): opaque C-core carriers (`Bool`, `Int`, `Nat`,
-  `Bytes`, `Text`, `List`, `Map`, `Option`, `Pattern`, `Found`, `Piece`,
-  `Json`, `Sha256Digest`, `NonZero`) with total C operations hashed by name,
-  plus small domain families in `domain/domain.lang` (`Result`, `Utf8Err`,
-  `JsonErr`). `Found A` and `Piece A` live in the C core under Q-S4-20 (a)
-  so Rule R1 (`REFUSE_CELL`) stays unchanged. Open for S5 (B6 to B9, B11).
+  domain family). RULED for all groups B1 to B11:
+  - S4 (B1 to B5, B10; 2026-12-07, USER Q-S4-1 (a), Q-S4-8, Q-S4-20 (a)):
+    opaque C-core carriers (`Bool`, `Int`, `Nat`, `Bytes`, `Text`, `List`,
+    `Map`, `Option`, `Pattern`, `Found`, `Piece`, `Json`, `Sha256Digest`,
+    `NonZero`) with total C operations hashed by name, plus small domain
+    families in `domain/domain.lang` (`Result`, `Utf8Err`, `JsonErr`).
+    `Found A` and `Piece A` live in the C core under Q-S4-20 (a) so Rule R1
+    (`REFUSE_CELL`) stays unchanged.
+  - S5 (B6 to B9, B11, `Script`, `Entry`; 2026-12-07 and 2026-12-08, USER
+    Q-S5-1 to Q-S5-7, Q-S5-9 (a)): opaque C-core carriers (`FsPath`,
+    `FsStat`, `CmdSpec`, `UtcTime`, `Instant`, `Duration`, `HttpReq`,
+    `HttpResp`, `ExitCode`, `TrustAnchors`) with 52 new C ops (including
+    `scriptBind` per Q-S5-9 (a)), plus domain families in
+    `domain/domain.lang` (`FsErr`, `FsKind`, `StdioErr`, `ProcResult`,
+    `HttpErr`, `TrustErr`, `Iso8601Err`, `Interrupt`, `Capped`,
+    26-constructor `Script A` and `Entry`) with response decoders (section
+    6.1).
 - O15. Evaluator step limit (`EVAL_FUEL`, 20000000) and depth limit
   (`EVAL_DEPTH`, 2000) under PLAN R1. Probe-forced (`probe/CAPABILITY.md`
   section 3). RULED Q-S2-2 2026-12-06 (USER): "Host tool limit". They are
@@ -426,11 +687,27 @@ Q-S4-8 and Q-S4-20 (a) (section 8 and U5 rulings).
 - O19. Relation of `Eq` to `Path` after the S2 Cubical TT kernel port.
   RULED Q-S2-3 2026-12-06 (USER): "Path replaces Eq".
 - O20. Choice, pin and TinyCC build probe of the TLS library for the B11
-  native HTTP/HTTPS client (`docs/PLAN.md` Q-S5-1, from Q-S1-13 (b)). Open
-  (slice S5).
+  native HTTP/HTTPS client (`docs/PLAN.md` Q-S5-1, from Q-S1-13 (b)). RULED
+  2026-12-07 (USER Q-S5-1 (a)): BearSSL 0.6 portable C subset (255 `.c`, 15
+  `.h`, `LICENSE.txt`, 0 source patches) vendored in `vendor/bearssl/` with
+  SHA3-256 and SHA-256 pins in `PIN`, built by TinyCC and `cc` with 0
+  warnings. `probe/tls-probe.c` passes in-memory and loopback handshakes
+  plus 2 negative controls (`PROBE OK tls bearssl-0.6 ...`). Runtime object
+  set `build/bearssl-run/libbearssl.a` compiles with `-DBR_USE_URANDOM=0
+  -DBR_USE_UNIX_TIME=0` and makes 0 direct OS calls (verified via `nm`).
+  TLS 1.2 max (no TLS 1.3), zero `malloc` (`RUN_TLS_BYTES = 40066`).
 - O21. Signature and bounded cleanup fuel of the `SIGINT` and `SIGTERM`
-  typed handler arm (`docs/PLAN.md` Q-S5-2, from Q-S1-7 (b)). Open
-  (slice S5).
+  typed handler arm (`docs/PLAN.md` Q-S5-2, from Q-S1-7 (b)). RULED
+  2026-12-07 (USER Q-S5-2 (a)): `Entry` carries
+  `entryOnInterrupt : Interrupt -> Script ExitCode` (`Interrupt := sigInt |
+  sigTerm`, replacing `Signal` per C1) and `entryCleanupFuel : Nat`
+  ("cleanup fuel", C2). On a signal, the runner stops the body at the safe
+  point and runs the handler under `min(entryCleanupFuel,
+  RUN_CLEANUP_FUEL_MAX)` (`RUN_CLEANUP_FUEL_MAX = 256`), wall deadline
+  `RUN_CLEANUP_WALL_MS = 5000` ms, and per-step evaluator grant
+  `RUN_CLEANUP_EVAL_STEPS = 2000000`. Bound end or second signal exits
+  `128 + sig` with `RUN_BOUND`; third signal calls `_exit(128 + sig)`;
+  tempdirs are swept at exit (`RUN_SWEEP_WALL_MS = 2000` ms).
 
 ## 10. Milestones
 
@@ -450,6 +727,35 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S9 | Adoption: top corpus script ports and global agent rules/skill/hook install |
 | S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
 | S11 | Measure agent traffic, payments and adoption |
+
+Status 2026-12-08 (S5): S5 is complete (staged, pending commit). The USER
+ruled Q-S5-0 to Q-S5-11 (all (a); `docs/PLAN.md` section 1), closing O14
+for B6 to B9 and B11, O20 and O21, and resolving doc contradictions C1 to
+C6 (`Interrupt` replacing `Signal`, "cleanup fuel", E-9 byte caps scope,
+`readStdin` in S5 vs `StdinStream` in S7, `Result`/`Script` own monad
+names, `procRun`/`procPipe` for B7). S5 vendors BearSSL 0.6 (255 portable
+C files, 0 warnings on `tcc` and `cc`, 0 source patches, 0 OS calls in
+`build/bearssl-run/libbearssl.a` verified via `nm`), adds 10 C-core
+carriers, 52 C-core ops (including `OP_SCRIPT_BIND` per Q-S5-9 (a)), 11
+domain families (including 26-constructor `Script A` and `Entry`), 17
+decode defs, the `langc run` evaluator runner (`src/run/`, 34-call OS shim
+table, `build/langc-fault` with `-DERRAND_FAULT_SHIM=1`, `sh_mmap` peak
+reservation with `RUN_FIXED_BYTES = 572208258`, world ledger, `SIGINT` and
+`SIGTERM` handler dispatch, tempdir sweep), and loopback HTTP/TLS fixture
+`build/test/http-fixture`. Recorded U8 choices R-U8-1 to R-U8-15 are built
+as (a), with R-U8-15 (fixture route `/redirect`) awaiting USER
+confirmation; S4 open items (`REP_CS` multi-entry check and working answers
+Q-S4-21 (a), Q-S4-22 (a), Q-S4-23 (a)) stay open. Verification: 7 of 7
+arm-table red controls OK, 37 of 37 S5 mutants killed (0 survivors, 0
+buildfail, 0 miss), U10 scratch red control OK, and the timed full gate
+(`make check` outside the sandbox) exits 0 with 0 failures and 0 warnings
+(34 examples, 32 parse refusals, 240 check refusals, 14 kit-only refusals,
+1 time hint, 110 evals, 19 B-group files / 290 vectors / 12 ABI checks,
+34 IR lowerings, 48 IR refusals, 4 no-trap modules with 9 bad rows, 37
+valid Wasm modules, 2114 differential cases with 0 mismatches, 4 `PROBE OK`,
+37 DB rows checked, 54 arm-table rows checked covering 36 arms + 5
+`capOver` + 13 runner codes, 141 run vectors across 15 files with 4 peak
+RSS checks, 3 regression suites passed, 0 dash hits, peak RSS below 4 GB).
 
 Status 2026-12-07 (S4): S4 is complete. The USER ruled Q-S4-0 to Q-S4-20
 (`docs/PLAN.md` section 1), ruling O14 for B1 to B5 and B10. S4 implements

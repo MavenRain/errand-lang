@@ -1,0 +1,12 @@
+-- S5 U7 DB roundtrip fixture: readStdin command and respStdin decoder.
+def decRespStdin : Sum Nat Bytes -> Capped StdioErr Bytes :=
+  fun (r : Sum Nat Bytes) => respStdin r
+
+def sumCappedStdin : Capped StdioErr Bytes :=
+  capOver StdioErr Bytes
+
+def dbStdinEntry : Entry :=
+  entryOf 4096 16
+    (scriptBind (Capped StdioErr Bytes) ExitCode (readStdin 64) (fun (_ : Capped StdioErr Bytes) =>
+      scriptPure ExitCode (exitCodeOf 0)))
+    (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))

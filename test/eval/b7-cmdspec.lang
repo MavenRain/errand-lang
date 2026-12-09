@@ -1,0 +1,235 @@
+-- S5 U6 B7 pure CmdSpec construction, validation, mutation and limit vectors (guest mode).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def isNoneCmd : Option CmdSpec -> Bool :=
+  fun (o : Option CmdSpec) => option true (fun (_ : CmdSpec) => false) o
+
+def isSomeCmd : Option CmdSpec -> Bool :=
+  fun (o : Option CmdSpec) => option false (fun (_ : CmdSpec) => true) o
+
+def dupB : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+def b16 : Bytes := dupB (dupB (dupB (dupB b"a")))
+def b256 : Bytes := dupB (dupB (dupB (dupB b16)))
+def b4096 : Bytes := dupB (dupB (dupB (dupB b256)))
+def b65536 : Bytes := dupB (dupB (dupB (dupB b4096)))
+
+def b65489 : Bytes := bytesSlice b65536 0 65489
+def b65492 : Bytes := bytesSlice b65536 0 65492
+def b65493 : Bytes := bytesSlice b65536 0 65493
+def b65498 : Bytes := bytesSlice b65536 0 65498
+def b65499 : Bytes := bytesSlice b65536 0 65499
+
+-- Canonical byte literal: timeout=1000, stdout_cap=256, stderr_cap=0,
+-- cwd_flag=0, env_mode=0, env_count=0, argc=2, argv=["echo", ""].
+def litBasic : CmdSpec :=
+  cmdSpecOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x04\x00\x00\x00echo\x00\x00\x00\x00"
+
+-- Same spec with cwd="/tmp".
+def litCwdTmp : CmdSpec :=
+  cmdSpecOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x04\x00\x00\x00/tmp\x00\x00\x00\x00\x00\x02\x00\x00\x00\x04\x00\x00\x00echo\x00\x00\x00\x00"
+
+-- Same spec with cwd="/".
+def litCwdRoot : CmdSpec :=
+  cmdSpecOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00/\x00\x00\x00\x00\x00\x02\x00\x00\x00\x04\x00\x00\x00echo\x00\x00\x00\x00"
+
+-- Same spec with env: A="", M="22", Z="3" (ascending byte order), env_mode=0.
+def litEnvSorted : CmdSpec :=
+  cmdSpecOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00A\x00\x00\x00\x00\x01\x00\x00\x00M\x02\x00\x00\x0022\x01\x00\x00\x00Z\x01\x00\x00\x003\x02\x00\x00\x00\x04\x00\x00\x00echo\x00\x00\x00\x00"
+
+-- Same spec with env_mode=1 (cleared base env, keeping A, M, Z).
+def litEnvCleared : CmdSpec :=
+  cmdSpecOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x03\x00\x00\x00\x01\x00\x00\x00A\x00\x00\x00\x00\x01\x00\x00\x00M\x02\x00\x00\x0022\x01\x00\x00\x00Z\x01\x00\x00\x003\x02\x00\x00\x00\x04\x00\x00\x00echo\x00\x00\x00\x00"
+
+-- Unsigned byte order check: 0x7f < 0x80 (env_mode=0).
+def litEnvHighByte : CmdSpec :=
+  cmdSpecOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x7f\x01\x00\x00\x001\x01\x00\x00\x00\x80\x01\x00\x00\x002\x02\x00\x00\x00\x04\x00\x00\x00echo\x00\x00\x00\x00"
+
+-- Spec with cwd="/", env_mode=1, env A="", M="22", Z="3".
+def litCwdAndCleared : CmdSpec :=
+  cmdSpecOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00/\x01\x03\x00\x00\x00\x01\x00\x00\x00A\x00\x00\x00\x00\x01\x00\x00\x00M\x02\x00\x00\x0022\x01\x00\x00\x00Z\x01\x00\x00\x003\x02\x00\x00\x00\x04\x00\x00\x00echo\x00\x00\x00\x00"
+
+def madeBasic : Option CmdSpec :=
+  cmdSpec (cons b"echo" (cons b"" nil)) (durationOf 1000) 256 0
+
+def p_make_canonical : Path (Option CmdSpec) madeBasic (some litBasic) := refl
+
+def p_cwd_set : Path (Option CmdSpec) (cmdWithCwd (fsPathOf b"/tmp") litBasic) (some litCwdTmp) := refl
+
+def p_cwd_replace : Path (Option CmdSpec) (cmdWithCwd (fsPathOf b"/") litCwdTmp) (some litCwdRoot) := refl
+
+def envStep1 : Option CmdSpec := cmdWithEnv b"Z" b"3" litBasic
+def envStep2 : Option CmdSpec := bind envStep1 (fun (s : CmdSpec) => cmdWithEnv b"A" b"" s)
+def envStep3 : Option CmdSpec := bind envStep2 (fun (s : CmdSpec) => cmdWithEnv b"M" b"1" s)
+def envStep4 : Option CmdSpec := bind envStep3 (fun (s : CmdSpec) => cmdWithEnv b"M" b"22" s)
+
+def p_env_sort_replace : Path (Option CmdSpec) envStep4 (some litEnvSorted) := refl
+
+def p_env_unsigned :
+  Path (Option CmdSpec)
+    (bind (cmdWithEnv b"\x80" b"2" litBasic) (fun (s : CmdSpec) => cmdWithEnv b"\x7f" b"1" s))
+    (some litEnvHighByte) := refl
+
+def p_clear_env : Path CmdSpec (cmdClearEnv litEnvSorted) litEnvCleared := refl
+
+def p_clear_idempotent : Path CmdSpec (cmdClearEnv litEnvCleared) litEnvCleared := refl
+
+def p_clear_commutes :
+  Path (Option CmdSpec)
+    (bind (cmdWithEnv b"Z" b"3" (cmdClearEnv litBasic))
+      (fun (s1 : CmdSpec) =>
+        bind (cmdWithEnv b"A" b"" s1)
+          (fun (s2 : CmdSpec) => cmdWithEnv b"M" b"22" s2)))
+    (some litEnvCleared) := refl
+
+def p_cwd_keeps_env :
+  Path (Option CmdSpec) (cmdWithCwd (fsPathOf b"/") litEnvCleared) (some litCwdAndCleared) := refl
+
+def p_transp_const : Path CmdSpec (transp (fun (_ : I) => CmdSpec) i0 litBasic) litBasic := refl
+
+-- Partial application (eta expansion of 4-arg cmdSpec and 3-arg cmdWithEnv).
+def mkEcho : Nat -> Option CmdSpec :=
+  cmdSpec (cons b"echo" (cons b"" nil)) (durationOf 1000) 256
+
+def addFoo : CmdSpec -> Option CmdSpec :=
+  cmdWithEnv b"FOO" b"bar"
+
+-- Neutral argument keeps ops stuck until applied.
+def delayCmd : Duration -> Option CmdSpec :=
+  fun (d : Duration) => cmdSpec (cons b"echo" (cons b"" nil)) d 256 0
+
+def p_partial_and_stuck : Path (Option CmdSpec) (mkEcho 0) (delayCmd (durationOf 1000)) := refl
+
+def t_cmdspec_valid : Bool :=
+  boolAnd (isSomeCmd madeBasic)
+  (boolAnd (isSomeCmd (mkEcho 0))
+  (boolAnd (isSomeCmd (addFoo litBasic))
+  (boolAnd (isSomeCmd (cmdSpec (cons b"/bin/true" nil) (durationOf 1) 0 0))
+  (boolAnd (isSomeCmd (cmdSpec (cons b"a" (cons b"" (cons b"c" nil))) (durationOfNanos 1) 1024 2048))
+  (boolAnd (isSomeCmd (cmdWithCwd (fsPathOf b"/tmp") litBasic))
+  (boolAnd (isSomeCmd (cmdWithEnv b"KEY" b"a=b=c" litBasic))
+           (isSomeCmd (cmdWithEnv b"EMPTY_VAL" b"" litBasic))))))))
+
+def t_cmdspec_env_clear : Bool :=
+  boolAnd (isSomeCmd envStep4)
+  (boolAnd (isSomeCmd (cmdWithEnv b"Z" b"9" (cmdClearEnv litEnvSorted)))
+  (boolAnd (isSomeCmd (cmdWithEnv b"B" b"x" (cmdClearEnv litEnvSorted)))
+  (boolAnd (isSomeCmd (cmdWithCwd (fsPathOf b"/tmp") (cmdClearEnv litEnvSorted)))
+           (isSomeCmd (cmdWithEnv b"A" b"replaced" litEnvCleared)))))
+
+def t_cmdspec_refuse : Bool :=
+  boolAnd (isNoneCmd (cmdSpec nil (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b"" nil) (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b"a\x00b" nil) (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b"echo" (cons b"x\x00y" nil)) (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b"echo" nil) (durationOf 0) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b"echo" nil) (durationOfNanos 0) 100 100))
+  (boolAnd (isNoneCmd (cmdWithEnv b"" b"val" litBasic))
+  (boolAnd (isNoneCmd (cmdWithEnv b"A=B" b"val" litBasic))
+  (boolAnd (isNoneCmd (cmdWithEnv b"=" b"val" litBasic))
+  (boolAnd (isNoneCmd (cmdWithEnv b"A\x00B" b"val" litBasic))
+           (isNoneCmd (cmdWithEnv b"A" b"v\x00w" litBasic)))))))))))
+
+def spec65536 : CmdSpec :=
+  option litBasic (fun (s : CmdSpec) => s) (cmdSpec (cons b65498 nil) (durationOf 1) 0 0)
+
+def spec65531 : CmdSpec :=
+  option litBasic (fun (s : CmdSpec) => s) (cmdSpec (cons b65493 nil) (durationOf 1) 0 0)
+
+def spec65530 : CmdSpec :=
+  option litBasic (fun (s : CmdSpec) => s) (cmdSpec (cons b65492 nil) (durationOf 1) 0 0)
+
+def spec65527 : CmdSpec :=
+  option litBasic (fun (s : CmdSpec) => s) (cmdSpec (cons b65489 nil) (durationOf 1) 0 0)
+
+def empty70 : List Bytes :=
+  fold (fun (xs : List Bytes) => cons b"x" xs) nil 70
+
+def empty16374 : List Bytes :=
+  fold (fun (xs : List Bytes) => cons b"" xs) nil 16374
+
+def t_cmdspec_size_limits : Bool :=
+  boolAnd (isSomeCmd (cmdSpec (cons b65498 nil) (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b65499 nil) (durationOf 1) 0 0))
+  (boolAnd (isSomeCmd (cmdSpec empty70 (durationOf 1) 0 0))
+  (boolAnd (isSomeCmd (cmdSpec (cons b"ab" empty16374) (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b"abc" empty16374) (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdSpec (cons b"a" (cons b"" empty16374)) (durationOf 1) 0 0))
+  (boolAnd (isNoneCmd (cmdWithCwd (fsPathOf b"/") spec65536))
+  (boolAnd (isNoneCmd (cmdWithEnv b"K" b"" spec65536))
+  (boolAnd (isSomeCmd (cmdWithCwd (fsPathOf b"/") spec65531))
+  (boolAnd (isNoneCmd (cmdWithCwd (fsPathOf b"/a") spec65531))
+  (boolAnd (isSomeCmd (bind (cmdWithCwd (fsPathOf b"/a") spec65530) (fun (s : CmdSpec) => cmdWithCwd (fsPathOf b"/") s)))
+  (boolAnd (isNoneCmd (bind (cmdWithCwd (fsPathOf b"/a") spec65530) (fun (s : CmdSpec) => cmdWithCwd (fsPathOf b"/ab") s)))
+  (boolAnd (isSomeCmd (cmdWithEnv b"K" b"" spec65527))
+  (boolAnd (isNoneCmd (cmdWithEnv b"K" b"v" spec65527))
+  (boolAnd (isSomeCmd (bind (cmdWithEnv b"K" b"" spec65527) (fun (s : CmdSpec) => cmdWithEnv b"K" b"" s)))
+  (boolAnd (isNoneCmd (bind (cmdWithEnv b"K" b"" spec65527) (fun (s : CmdSpec) => cmdWithEnv b"K" b"v" s)))
+           (isNoneCmd (cmdWithCwd (fsPathOf b"/") (cmdClearEnv spec65536))))))))))))))))))
+
+-- S5 U6 Part A2: procResultOf decode (design 6.5). Kinds 0 to 3 have their own arm;
+-- kind 4 and each other kind give procOver.
+def p_proc_exited : Path ProcResult (procResultOf 0 3 b"out" b"err") (procExited 3 b"out" b"err") := refl
+def p_proc_signaled : Path ProcResult (procResultOf 1 9 b"o" b"") (procSignaled 9 b"o" b"") := refl
+def p_proc_spawn_code : Path ProcResult (procResultOf 2 1 b"o" b"e") (procSpawnFailed fsNotFound) := refl
+def p_proc_spawn_limit : Path ProcResult (procResultOf 2 11 b"o" b"e") (procSpawnFailed fsLimit) := refl
+def p_proc_spawn_errno : Path ProcResult (procResultOf 2 1005 b"o" b"e") (procSpawnFailed (fsOther 5)) := refl
+def p_proc_timed_out : Path ProcResult (procResultOf 3 7 b"part" b"e") (procTimedOut b"part" b"e") := refl
+def p_proc_over : Path ProcResult (procResultOf 4 7 b"o" b"e") procOver := refl
+def p_proc_over_default : Path ProcResult (procResultOf 5 0 b"o" b"e") procOver := refl
+
+def fsErrTag : FsErr -> Nat :=
+  fun (e : FsErr) => fold 1 2 3 4 5 6 7 8 9 10 11 (fun (n : Nat) => n) e
+def procKind : ProcResult -> Nat :=
+  fun (r : ProcResult) =>
+    fold
+      (fun (_ : Nat) (_ : Bytes) (_ : Bytes) => 0)
+      (fun (_ : Nat) (_ : Bytes) (_ : Bytes) => 1)
+      (fun (_ : FsErr) => 2)
+      (fun (_ : Bytes) (_ : Bytes) => 3)
+      4
+      r
+def procNum : ProcResult -> Nat :=
+  fun (r : ProcResult) =>
+    fold
+      (fun (c : Nat) (_ : Bytes) (_ : Bytes) => c)
+      (fun (s : Nat) (_ : Bytes) (_ : Bytes) => s)
+      (fun (e : FsErr) => fsErrTag e)
+      (fun (_ : Bytes) (_ : Bytes) => 0)
+      0
+      r
+def procOut : ProcResult -> Bytes :=
+  fun (r : ProcResult) =>
+    fold
+      (fun (_ : Nat) (o : Bytes) (_ : Bytes) => o)
+      (fun (_ : Nat) (o : Bytes) (_ : Bytes) => o)
+      (fun (_ : FsErr) => b"")
+      (fun (o : Bytes) (_ : Bytes) => o)
+      b""
+      r
+def procErr : ProcResult -> Bytes :=
+  fun (r : ProcResult) =>
+    fold
+      (fun (_ : Nat) (_ : Bytes) (e : Bytes) => e)
+      (fun (_ : Nat) (_ : Bytes) (e : Bytes) => e)
+      (fun (_ : FsErr) => b"")
+      (fun (_ : Bytes) (e : Bytes) => e)
+      b""
+      r
+def procIs : Nat -> Nat -> Bytes -> Bytes -> ProcResult -> Bool :=
+  fun (k : Nat) (n : Nat) (o : Bytes) (e : Bytes) (r : ProcResult) =>
+    boolAnd (intEq (natToInt (procKind r)) (natToInt k))
+    (boolAnd (intEq (natToInt (procNum r)) (natToInt n))
+    (boolAnd (bytesEq (procOut r) o) (bytesEq (procErr r) e)))
+
+-- The fsOther arm of fsErrTag gives the errno, so code 1077 has the tag 77.
+def t_proc_result_of : Bool :=
+  boolAnd (procIs 0 3 b"out" b"err" (procResultOf 0 3 b"out" b"err"))
+  (boolAnd (procIs 1 9 b"o" b"" (procResultOf 1 9 b"o" b""))
+  (boolAnd (procIs 2 1 b"" b"" (procResultOf 2 1 b"o" b"e"))
+  (boolAnd (procIs 2 11 b"" b"" (procResultOf 2 11 b"o" b"e"))
+  (boolAnd (procIs 2 77 b"" b"" (procResultOf 2 1077 b"o" b"e"))
+  (boolAnd (procIs 3 0 b"part" b"e" (procResultOf 3 7 b"part" b"e"))
+  (boolAnd (procIs 4 0 b"" b"" (procResultOf 4 7 b"o" b"e"))
+           (procIs 4 0 b"" b"" (procResultOf 5 0 b"o" b"e"))))))))

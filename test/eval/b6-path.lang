@@ -1,0 +1,165 @@
+-- S5 U5 B6 pure path, glob and decode evaluation vectors (guest mode).
+-- Each t_* def has type Bool and must evaluate to 1.
+
+def pathIs : Bytes -> FsPath -> Bool :=
+  fun (want : Bytes) (p : FsPath) => bytesEq (fsPathBytes p) want
+
+def optPathIs : Bytes -> Option FsPath -> Bool :=
+  fun (want : Bytes) (o : Option FsPath) => option false (fun (p : FsPath) => pathIs want p) o
+
+def optPathNone : Option FsPath -> Bool :=
+  fun (o : Option FsPath) => option true (fun (_ : FsPath) => false) o
+
+def repeatByte : Bytes -> Nat -> Bytes :=
+  fun (unitB : Bytes) (n : Nat) =>
+    fold (fun (acc : Bytes) => bytesConcat acc unitB) b"" n
+
+def b511 : Bytes := repeatByte b"a" 511
+def b512 : Bytes := repeatByte b"a" 512
+def b511Slash : Bytes := bytesConcat b511 b"/"
+def b1023 : Bytes := repeatByte b"a" 1023
+def b1024 : Bytes := repeatByte b"a" 1024
+
+def p511 : FsPath := option (fsPathOf b"x") (fun (p : FsPath) => p) (fsPath b511)
+def p512 : FsPath := option (fsPathOf b"x") (fun (p : FsPath) => p) (fsPath b512)
+def p511Slash : FsPath := option (fsPathOf b"x") (fun (p : FsPath) => p) (fsPath b511Slash)
+def p1023 : FsPath := option (fsPathOf b"x") (fun (p : FsPath) => p) (fsPath b1023)
+
+def t_fspath_bounds : Bool :=
+  boolAnd (optPathNone (fsPath b""))
+  (boolAnd (optPathNone (fsPath b"a\x00b"))
+  (boolAnd (optPathNone (fsPath b1024))
+  (boolAnd (optPathIs b1023 (fsPath b1023))
+           (pathIs b"/tmp/a" (fsPathOf b"/tmp/a")))))
+
+def t_fspath_join_basic : Bool :=
+  boolAnd (optPathIs b"a/b" (fsPathJoin (fsPathOf b"a") (fsPathOf b"b")))
+  (boolAnd (optPathIs b"a/b" (fsPathJoin (fsPathOf b"a/") (fsPathOf b"b")))
+  (boolAnd (optPathIs b"/b" (fsPathJoin (fsPathOf b"/") (fsPathOf b"b")))
+  (boolAnd (optPathIs b"/abs" (fsPathJoin (fsPathOf b"a/b") (fsPathOf b"/abs")))
+  (boolAnd (optPathIs b"a/b/../c" (fsPathJoin (fsPathOf b"a/b") (fsPathOf b"../c")))
+           (optPathIs b"///b" (fsPathJoin (fsPathOf b"///") (fsPathOf b"b")))))))
+
+def t_fspath_join_limits : Bool :=
+  boolAnd (optPathIs (bytesConcat b511 (bytesConcat b"/" b511)) (fsPathJoin p511 p511))
+  (boolAnd (optPathIs (bytesConcat b511Slash b511) (fsPathJoin p511Slash p511))
+  (boolAnd (optPathNone (fsPathJoin p512 p511))
+  (boolAnd (optPathNone (fsPathJoin p1023 (fsPathOf b"x")))
+           (optPathIs b"/x" (fsPathJoin p1023 (fsPathOf b"/x"))))))
+
+def t_fspath_parent : Bool :=
+  boolAnd (pathIs b"a" (fsPathParent (fsPathOf b"a/b")))
+  (boolAnd (pathIs b"a" (fsPathParent (fsPathOf b"a/b/")))
+  (boolAnd (pathIs b"a" (fsPathParent (fsPathOf b"a//b//")))
+  (boolAnd (pathIs b"/a" (fsPathParent (fsPathOf b"/a/b")))
+  (boolAnd (pathIs b"/" (fsPathParent (fsPathOf b"/a")))
+  (boolAnd (pathIs b"/" (fsPathParent (fsPathOf b"/a/")))
+  (boolAnd (pathIs b"/" (fsPathParent (fsPathOf b"//a")))
+  (boolAnd (pathIs b"/" (fsPathParent (fsPathOf b"/")))
+  (boolAnd (pathIs b"/" (fsPathParent (fsPathOf b"///")))
+  (boolAnd (pathIs b"." (fsPathParent (fsPathOf b"a")))
+  (boolAnd (pathIs b"." (fsPathParent (fsPathOf b"a/")))
+  (boolAnd (pathIs b"." (fsPathParent (fsPathOf b".")))
+  (boolAnd (pathIs b"." (fsPathParent (fsPathOf b"..")))
+  (boolAnd (pathIs b"." (fsPathParent (fsPathOf b"./a")))
+           (pathIs b".." (fsPathParent (fsPathOf b"../a"))))))))))))))))
+
+def t_fspath_name : Bool :=
+  boolAnd (bytesEq (fsPathName (fsPathOf b"a/b")) b"b")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b"a/b/")) b"b")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b"a/b///")) b"b")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b"/a")) b"a")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b"/")) b"")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b"///")) b"")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b"foo.tar.gz")) b"foo.tar.gz")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b".bashrc")) b".bashrc")
+  (boolAnd (bytesEq (fsPathName (fsPathOf b".")) b".")
+           (bytesEq (fsPathName (fsPathOf b"..")) b"..")))))))))
+
+def t_fspath_ext : Bool :=
+  boolAnd (bytesEq (fsPathExt (fsPathOf b"a.txt")) b".txt")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"a.tar.gz")) b".gz")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b".bashrc")) b"")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b".bashrc.bak")) b".bak")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"foo.")) b".")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b".")) b"")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"..")) b"")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"...")) b"")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"..a")) b"")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"..a.txt")) b".txt")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"a..b")) b".b")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"dir.d/file")) b"")
+  (boolAnd (bytesEq (fsPathExt (fsPathOf b"/a/b.c/")) b".c")
+           (bytesEq (fsPathExt (fsPathOf b"/")) b"")))))))))))))
+
+def t_fsglob_basic : Bool :=
+  boolAnd (fsGlobMatch b"" b"")
+  (boolAnd (boolNot (fsGlobMatch b"" b"a"))
+  (boolAnd (fsGlobMatch b"abc" b"abc")
+  (boolAnd (boolNot (fsGlobMatch b"abc" b"abd"))
+  (boolAnd (fsGlobMatch b"*" b"")
+  (boolAnd (fsGlobMatch b"*" b"hello.txt")
+  (boolAnd (fsGlobMatch b"*.txt" b"hello.txt")
+  (boolAnd (boolNot (fsGlobMatch b"*.txt" b"hello.md"))
+  (boolAnd (fsGlobMatch b"a?c" b"abc")
+  (boolAnd (boolNot (fsGlobMatch b"a?c" b"ac"))
+  (boolAnd (fsGlobMatch b"*a*b*" b"xxayybzz")
+  (boolAnd (fsGlobMatch b"**" b"anything")
+           (boolNot (fsGlobMatch b"*a*a*a*a*b" b"aaaaaaaaaaaac")))))))))))))
+
+def t_fsglob_classes : Bool :=
+  boolAnd (fsGlobMatch b"[abc]" b"b")
+  (boolAnd (boolNot (fsGlobMatch b"[abc]" b"d"))
+  (boolAnd (fsGlobMatch b"[a-z][0-9]" b"m5")
+  (boolAnd (boolNot (fsGlobMatch b"[a-z][0-9]" b"M5"))
+  (boolAnd (fsGlobMatch b"[!a-z]" b"5")
+  (boolAnd (boolNot (fsGlobMatch b"[!a-z]" b"m"))
+  (boolAnd (fsGlobMatch b"[]a]" b"]")
+  (boolAnd (fsGlobMatch b"[]a]" b"a")
+  (boolAnd (boolNot (fsGlobMatch b"[!]a]" b"]"))
+  (boolAnd (fsGlobMatch b"[!]a]" b"b")
+  (boolAnd (fsGlobMatch b"[-a]" b"-")
+  (boolAnd (fsGlobMatch b"[a-]" b"-")
+  (boolAnd (boolNot (fsGlobMatch b"[z-a]" b"m"))
+  (boolAnd (fsGlobMatch b"[^a]" b"^")
+  (boolAnd (fsGlobMatch b"[a" b"[a")
+  (boolAnd (fsGlobMatch b"[]" b"[]")
+  (boolAnd (fsGlobMatch b"{a,b}" b"{a,b}")
+           (boolNot (fsGlobMatch b"{a,b}" b"a"))))))))))))))))))
+
+def t_fsglob_dotfile : Bool :=
+  boolAnd (boolNot (fsGlobMatch b"*" b".hidden"))
+  (boolAnd (boolNot (fsGlobMatch b"?hidden" b".hidden"))
+  (boolAnd (boolNot (fsGlobMatch b"[.]hidden" b".hidden"))
+  (boolAnd (boolNot (fsGlobMatch b"[!a]hidden" b".hidden"))
+  (boolAnd (boolNot (fsGlobMatch b"*." b"."))
+  (boolAnd (fsGlobMatch b".*" b".hidden")
+  (boolAnd (fsGlobMatch b".*" b".")
+  (boolAnd (fsGlobMatch b".hidden" b".hidden")
+  (boolAnd (boolNot (fsGlobMatch b".?*" b"."))
+  (boolAnd (fsGlobMatch b"*" b"a.b")
+           (fsGlobMatch b"a[.]b" b"a.b"))))))))))
+
+def fsKindCodeBack : FsKind -> Int :=
+  fun (k : FsKind) => fold 0 1 2 3 k
+
+def t_fskind_decode : Bool :=
+  boolAnd (intEq (fsKindCodeBack (fsKindOfCode 0)) 0)
+  (boolAnd (intEq (fsKindCodeBack (fsKindOfCode 1)) 1)
+  (boolAnd (intEq (fsKindCodeBack (fsKindOfCode 2)) 2)
+  (boolAnd (intEq (fsKindCodeBack (fsKindOfCode 3)) 3)
+           (intEq (fsKindCodeBack (fsKindOfCode 99)) 3))))
+
+def cappedTag : (A : Type 0) -> Capped FsErr A -> Int :=
+  fun (A : Type 0) (c : Capped FsErr A) =>
+    fold (fun (_ : A) => 0) 1 (fun (_ : FsErr) => 2) c
+
+def t_resp_decoders : Bool :=
+  boolAnd (resultCase FsErr Unit Bool (fun (_ : FsErr) => false) (fun (_ : Unit) => true) (respFsUnit (inr unit)))
+  (boolAnd (resultCase FsErr Unit Bool (fun (_ : FsErr) => true) (fun (_ : Unit) => false) (respFsUnit (inl 1)))
+  (boolAnd (intEq (cappedTag Bytes (respFsBytes (inr b"ok"))) 0)
+  (boolAnd (intEq (cappedTag Bytes (respFsBytes (inl 0))) 1)
+  (boolAnd (intEq (cappedTag Bytes (respFsBytes (inl 2))) 2)
+  (boolAnd (intEq (cappedTag (List Bytes) (respFsNames (inr (cons b"a" nil)))) 0)
+  (boolAnd (intEq (cappedTag (List Bytes) (respFsNames (inl 0))) 1)
+           (intEq (cappedTag (List Bytes) (respFsNames (inl 3))) 2)))))))

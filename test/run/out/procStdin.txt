@@ -1,0 +1,4 @@
+procExited
+code=0
+out=[from-stdin]
+err=[]

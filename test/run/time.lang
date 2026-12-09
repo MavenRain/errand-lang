@@ -1,0 +1,135 @@
+-- S5 U4 B9 time, ISO 8601 and monotonic clock run vectors.
+def timeOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def timeWriteLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def timeCheck : Bool -> Bytes -> Script ExitCode :=
+  fun (ok : Bool) (label : Bytes) =>
+    boolIf ok
+      (scriptBind Unit ExitCode (timeWriteLine label) (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0)))
+      (scriptBind Unit ExitCode (timeWriteLine b"FAIL") (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 1)))
+
+def isoErrName : Iso8601Err -> Bytes :=
+  fun (e : Iso8601Err) =>
+    fold b"iso8601BadSyntax" b"iso8601BadField" b"iso8601OutOfRange" e
+
+def isoIsOkMicros : Nat -> Text -> Bool :=
+  fun (want : Nat) (s : Text) =>
+    resultCase Iso8601Err UtcTime Bool
+      (fun (_ : Iso8601Err) => false)
+      (fun (t : UtcTime) => intEq (natToInt (utcTimeMicros t)) (natToInt want))
+      (parseIso8601 s)
+
+def isoIsSyntaxErr : Text -> Bool :=
+  fun (s : Text) =>
+    resultCase Iso8601Err UtcTime Bool
+      (fun (e : Iso8601Err) => fold true false false e)
+      (fun (_ : UtcTime) => false)
+      (parseIso8601 s)
+
+def isoRoundTripOne : UtcTime -> Bool :=
+  fun (t : UtcTime) =>
+    isoIsOkMicros (utcTimeMicros t) (formatIso8601 t)
+
+def isoRoundTrip : Entry :=
+  entryOf 0 0
+    (timeCheck
+      (boolAnd (isoRoundTripOne (utcTimeOf 0))
+      (boolAnd (textEq (formatIso8601 (utcTimeOf 0)) "0001-01-01T00:00:00Z")
+      (boolAnd (isoRoundTripOne (utcTimeOf 62135596800000000))
+      (boolAnd (textEq (formatIso8601 (utcTimeOf 62135596800000000)) "1970-01-01T00:00:00Z")
+      (boolAnd (isoRoundTripOne (utcTimeOf 315537897599999999))
+      (boolAnd (textEq (formatIso8601 (utcTimeOf 315537897599999999)) "9999-12-31T23:59:59.999999Z")
+      (boolAnd (option true (fun (_ : UtcTime) => false) (utcTimeOfMicros 315537897600000000))
+               (option false (fun (t : UtcTime) => intEq (natToInt (utcTimeMicros t)) 42) (utcTimeOfMicros 42)))))))))
+      b"isoRoundTrip")
+    timeOnInt
+
+def isoFraction : Entry :=
+  entryOf 0 0
+    (timeCheck
+      (boolAnd (isoIsOkMicros 500000 "0001-01-01T00:00:00.5Z")
+      (boolAnd (isoIsOkMicros 123000 "0001-01-01T00:00:00.123Z")
+      (boolAnd (isoIsOkMicros 7 "0001-01-01T00:00:00.000007Z")
+      (boolAnd (textEq (formatIso8601 (utcTimeOf 500000)) "0001-01-01T00:00:00.500000Z")
+      (boolAnd (isoIsSyntaxErr "0001-01-01T00:00:00.Z")
+               (isoIsSyntaxErr "0001-01-01T00:00:00.1234567Z"))))))
+      b"isoFraction")
+    timeOnInt
+
+def isoOffset : Entry :=
+  entryOf 0 0
+    (timeCheck
+      (boolAnd (isoIsOkMicros 0 "0001-01-01T02:30:00+02:30")
+      (boolAnd (isoIsOkMicros 18000000000 "0001-01-01T00:00:00-05:00")
+      (boolAnd (isoIsOkMicros 0 "0001-01-01T00:00:00-00:00")
+      (boolAnd (isoIsSyntaxErr "2026-12-07t00:00:00Z")
+      (boolAnd (isoIsSyntaxErr "2026-12-07T00:00:00z")
+               (isoIsSyntaxErr "2026-12-07T00:00:00"))))))
+      b"isoOffset")
+    timeOnInt
+
+def clockOrder : Entry :=
+  entryOf 0 0
+    (scriptBind UtcTime ExitCode utcNow (fun (u : UtcTime) =>
+      scriptBind Instant ExitCode monotonicNow (fun (t1 : Instant) =>
+        scriptBind Instant ExitCode monotonicNow (fun (t2 : Instant) =>
+          timeCheck
+            (boolAnd (intLt 62135596800000000 (natToInt (utcTimeMicros u)))
+            (boolAnd (isoRoundTripOne u)
+                     (intEq (natToInt (durationNanos (instantSince t1 t2))) 0)))
+            b"clockOrder"))))
+    timeOnInt
+
+def sleepShort : Entry :=
+  entryOf 0 0
+    (scriptBind Instant ExitCode monotonicNow (fun (t1 : Instant) =>
+      scriptBind Unit ExitCode (sleepBounded (durationOfNanos 10000000)) (fun (_ : Unit) =>
+        scriptBind Instant ExitCode monotonicNow (fun (t2 : Instant) =>
+          timeCheck
+            (intLe 10000000 (natToInt (durationNanos (instantSince t2 t1))))
+            b"sleepShort"))))
+    timeOnInt
+
+def isoBadSyntax : Entry :=
+  entryOf 0 0
+    (resultCase Iso8601Err UtcTime (Script ExitCode)
+      (fun (e : Iso8601Err) =>
+        scriptBind Unit ExitCode (timeWriteLine (isoErrName e)) (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0)))
+      (fun (_ : UtcTime) =>
+        scriptBind Unit ExitCode (timeWriteLine b"unexpectedOk") (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 1)))
+      (parseIso8601 "2026-12-07"))
+    timeOnInt
+
+def isoBadField : Entry :=
+  entryOf 0 0
+    (resultCase Iso8601Err UtcTime (Script ExitCode)
+      (fun (e : Iso8601Err) =>
+        scriptBind Unit ExitCode (timeWriteLine (isoErrName e)) (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0)))
+      (fun (_ : UtcTime) =>
+        scriptBind Unit ExitCode (timeWriteLine b"unexpectedOk") (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 1)))
+      (parseIso8601 "2026-13-01T00:00:00Z"))
+    timeOnInt
+
+def isoOutOfRange : Entry :=
+  entryOf 0 0
+    (resultCase Iso8601Err UtcTime (Script ExitCode)
+      (fun (e : Iso8601Err) =>
+        scriptBind Unit ExitCode (timeWriteLine (isoErrName e)) (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0)))
+      (fun (_ : UtcTime) =>
+        scriptBind Unit ExitCode (timeWriteLine b"unexpectedOk") (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 1)))
+      (parseIso8601 "0001-01-01T00:00:00+01:00"))
+    timeOnInt
+
+-- S5 U5: utcNow is the first use of the clock shim, so the rule
+-- clock_gettime@1 gives RUN_CLOCK.
+def runClock : Entry :=
+  entryOf 0 0
+    (scriptBind UtcTime ExitCode utcNow (fun (_ : UtcTime) =>
+      scriptBind Unit ExitCode (timeWriteLine b"unexpectedOk") (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 1))))
+    timeOnInt

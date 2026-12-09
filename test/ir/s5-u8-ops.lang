@@ -1,0 +1,6 @@
+-- S5 U8 L1: check accepts B11 pure ops, but Wasm IR refuses them with REFUSE_LOWER.
+def bad : Nat -> Nat :=
+  fun (n : Nat) =>
+    option 0 (fun (_ : HttpReq) => trustAnchorsCount (trustAnchorsOf b"\x00\x00\x00\x00"))
+      (bind (httpReq b"GET" (flagIf (natEq n 0) b"http://a/" b"http://b/") (durationOf 1000) 64)
+        (fun (r : HttpReq) => httpWithHeader b"X-A" b"1" r))

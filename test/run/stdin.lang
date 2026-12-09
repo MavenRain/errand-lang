@@ -1,0 +1,61 @@
+-- S5 U7 B8 standard input run vectors: capOver arm row and readStdin paths.
+def defaultOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def finish : ExitCode -> Script ExitCode :=
+  fun (c : ExitCode) => scriptPure ExitCode c
+
+def line : Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (next : Script ExitCode) =>
+    scriptBind Unit ExitCode (writeLine b) (fun (_ : Unit) => next)
+
+def say : Bytes -> Script ExitCode :=
+  fun (b : Bytes) => line b (finish (exitCodeOf 0))
+
+def stdioErrName : StdioErr -> Bytes :=
+  fun (e : StdioErr) =>
+    fold b"stdioClosed" (fun (_ : Nat) => b"stdioFailed") e
+
+def stdinShow : Capped StdioErr Bytes -> Bytes :=
+  fun (r : Capped StdioErr Bytes) =>
+    fold
+      (fun (b : Bytes) => boolIf (intEq (natToInt (bytesLen b)) 0) b"empty" b)
+      b"capOver"
+      (fun (e : StdioErr) => stdioErrName e)
+      r
+
+def stdinSay : Nat -> Script ExitCode :=
+  fun (cap : Nat) =>
+    scriptBind (Capped StdioErr Bytes) ExitCode (readStdin cap)
+      (fun (r : Capped StdioErr Bytes) => say (stdinShow r))
+
+def stdinOver : Entry :=
+  entryOf 64 0 (stdinSay 4) defaultOnInt
+
+def stdinOk : Entry :=
+  entryOf 64 0 (stdinSay 64) defaultOnInt
+
+def stdinEmpty : Entry :=
+  entryOf 64 0 (stdinSay 16) defaultOnInt
+
+-- Budget 48 with two cap-32 reads also exercises ledger rule L3 (unused cap returns).
+def stdinTwice : Entry :=
+  entryOf 48 0
+    (scriptBind (Capped StdioErr Bytes) ExitCode (readStdin 32)
+      (fun (r1 : Capped StdioErr Bytes) =>
+        line (stdinShow r1)
+          (scriptBind (Capped StdioErr Bytes) ExitCode (readStdin 32)
+            (fun (r2 : Capped StdioErr Bytes) => say (stdinShow r2)))))
+    defaultOnInt
+
+def stdinClosed : Entry :=
+  entryOf 64 0 (stdinSay 16) defaultOnInt
+
+def stdinIo : Entry :=
+  entryOf 64 0 (stdinSay 16) defaultOnInt

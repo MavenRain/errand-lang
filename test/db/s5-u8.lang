@@ -1,0 +1,38 @@
+-- S5 U8 DB roundtrip fixture: B11 HttpReq, HttpResp, TrustAnchors, pure ops, HttpErr, TrustErr, decoders and B11 commands.
+def b11SampleReq : HttpReq :=
+  httpReqOf b"\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x50\x00\x0b\x00\x00\x00example.com\x01\x00\x00\x00/\x03\x00\x00\x00GET\x00\x00\x00\x00"
+def b11EmptyTrust : TrustAnchors :=
+  trustAnchorsOf b"\x00\x00\x00\x00"
+
+def opHttpReq : Bytes -> Bytes -> Duration -> Nat -> Option HttpReq := fun (m : Bytes) (u : Bytes) (d : Duration) (c : Nat) => httpReq m u d c
+def opHttpWithHeader : Bytes -> Bytes -> HttpReq -> Option HttpReq := fun (n : Bytes) (v : Bytes) (r : HttpReq) => httpWithHeader n v r
+def opHttpRespStatus : HttpResp -> Nat := fun (r : HttpResp) => httpRespStatus r
+def opHttpRespHeader : Bytes -> HttpResp -> Option Bytes := fun (n : Bytes) (r : HttpResp) => httpRespHeader n r
+def opHttpRespBody : HttpResp -> Bytes := fun (r : HttpResp) => httpRespBody r
+def opTrustAnchorsCount : TrustAnchors -> Nat := fun (t : TrustAnchors) => trustAnchorsCount t
+def opTrustAnchorsOfPem : Bytes -> Result TrustErr TrustAnchors := fun (b : Bytes) => trustAnchorsOfPem b
+
+def sumHttpDns : HttpErr := httpDns
+def sumHttpConnect : HttpErr := httpConnect
+def sumHttpTls : HttpErr := httpTls 10
+def sumHttpCert : HttpErr := httpCert 62
+def sumHttpTimedOut : HttpErr := httpTimedOut
+def sumHttpClosed : HttpErr := httpClosed
+def sumHttpBadResponse : HttpErr := httpBadResponse
+def sumHttpIo : HttpErr := httpIo 5
+def sumTrustMissing : TrustErr := trustMissing
+def sumTrustEmpty : TrustErr := trustEmpty
+def sumTrustTooMany : TrustErr := trustTooMany
+def sumTrustIo : TrustErr := trustIo 13
+
+def decHttpErr : Nat -> Nat -> HttpErr := fun (c : Nat) (n : Nat) => httpErrOfCode c n
+def decTrustErr : Nat -> TrustErr := fun (c : Nat) => trustErrOfCode c
+def decRespHttp : Sum (Prod Nat Nat) HttpResp -> Capped HttpErr HttpResp := fun (r : Sum (Prod Nat Nat) HttpResp) => respHttp r
+def decRespTrust : Sum Nat TrustAnchors -> Capped TrustErr TrustAnchors := fun (r : Sum Nat TrustAnchors) => respTrust r
+
+def dbHttpEntry : Entry :=
+  entryOf 4096 16
+    (scriptBind (Capped TrustErr TrustAnchors) ExitCode (systemTrust 65536) (fun (_ : Capped TrustErr TrustAnchors) =>
+      scriptBind (Capped HttpErr HttpResp) ExitCode (httpRequest b11SampleReq b"" b11EmptyTrust) (fun (_ : Capped HttpErr HttpResp) =>
+        scriptPure ExitCode (exitCodeOf 0))))
+    (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))

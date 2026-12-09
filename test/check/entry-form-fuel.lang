@@ -1,0 +1,5 @@
+-- S5 U4: an Entry def whose cleanup fuel is not a Nat numeral is refused with ENTRY_FORM.
+def myFuel : Nat := 8
+
+def badFuel : Entry :=
+  entryOf 0 myFuel (scriptPure ExitCode (exitCodeOf 0)) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))

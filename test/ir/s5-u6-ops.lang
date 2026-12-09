@@ -1,0 +1,8 @@
+-- S5 U6 L1: check accepts B7 pure ops, but Wasm IR refuses them with REFUSE_LOWER.
+def bad : Nat -> Nat :=
+  fun (n : Nat) =>
+    option 0 (fun (_ : CmdSpec) => 1)
+      (bind (cmdSpec (cons (flagIf (natEq n 0) b"a" b"b") nil) (durationOf 1000) 0 0)
+        (fun (s : CmdSpec) =>
+          bind (cmdWithCwd (fsPathOf b"/") (cmdClearEnv s))
+            (fun (t : CmdSpec) => cmdWithEnv b"A" b"1" t)))

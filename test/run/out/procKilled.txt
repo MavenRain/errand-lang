@@ -1,0 +1,4 @@
+procSignaled
+signal=9
+out=[]
+err=[]

@@ -1,0 +1,5 @@
+-- S5 U4: an Entry def whose body is an alias (not entryOf ...) is refused with ENTRY_FORM.
+def okEntry : Entry :=
+  entryOf 0 0 (scriptPure ExitCode (exitCodeOf 0)) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))
+
+def badAlias : Entry := okEntry

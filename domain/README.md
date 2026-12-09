@@ -107,6 +107,39 @@ Slice S4 adds three small domain families and six total guest operations in
 unchanged and `foundStart`, `foundEnd`, and `foundValue` take no explicit
 type argument.
 
+## The S5 Script, Entry, sum and decoder families
+
+Slice S5 adds 11 domain families, 2 monad definitions, 29 command and helper
+definitions, and 17 response decode definitions in `domain/domain.lang`
+(O14 RULED for S5 by Q-S5-3 (a) and Q-S5-9 (a)):
+
+| Family | Constructors | Role and group |
+|---|---|---|
+| `FsErr` | `fsNotFound`, `fsPermission`, `fsNotDir`, `fsIsDir`, `fsExists`, `fsNotEmpty`, `fsNoSpace`, `fsCrossDevice`, `fsNameTooLong`, `fsIo`, `fsLimit`, `fsOther (fsOtherErrno : Nat)` | B6 file system fault sum (12 arms) |
+| `FsKind` | `fsKindFile`, `fsKindDir`, `fsKindLink`, `fsKindOther` | B6 `FsStat` file kind (`fsStatKind`) |
+| `StdioErr` | `stdioClosed`, `stdioFailed (stdioFailedErrno : Nat)` | B8 stdio fault sum (2 arms) |
+| `ProcResult` | `procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver` | B7 subprocess result sum (5 arms) |
+| `HttpErr` | `httpDns`, `httpConnect`, `httpTls`, `httpCert`, `httpTimedOut`, `httpClosed`, `httpBadResponse`, `httpIo` | B11 HTTP/TLS fault sum (8 arms) |
+| `TrustErr` | `trustMissing`, `trustEmpty`, `trustTooMany`, `trustIo` | B11 trust bundle fault sum (4 arms) |
+| `Iso8601Err` | `iso8601BadSyntax`, `iso8601BadField`, `iso8601OutOfRange` | B9 ISO 8601 parse fault sum (3 arms) |
+| `Interrupt` | `sigInt`, `sigTerm` | B8 signal sum (`SIGINT`/`SIGTERM`, C1) |
+| `Capped E A` | `capOk (capOkVal : A)`, `capOver`, `capErr (capErrVal : E)` | Capped world-sized response sum (E-9) |
+| `Script A` | 26 constructors on one line (`scPure`, `scExit`, 6 B8, 3 B9, 11 B6, 2 B7, 2 B11; 5 `Capped` commands) | Free cell monad for scripts (`scriptPure`, `scriptMap`; `scriptBind` is C op `OP_SCRIPT_BIND` per Q-S5-9 (a)) |
+| `Entry` | `entryOf (entryBudget : Nat) (entryCleanupFuel : Nat) (entryBody : Script ExitCode) (entryOnInterrupt : Interrupt -> Script ExitCode)` | Top-level entry contract for `langc run` |
+
+Command and helper definitions: `argv`, `env`, `cwd`, `exit`, `writeStdout`,
+`writeStderr`, `readStdin`, `utcNow`, `monotonicNow`, `sleepBounded`,
+`fsRead`, `fsWrite`, `fsAppend`, `fsReplace`, `fsList`, `fsGlob`, `fsStat`,
+`fsMkdir`, `fsRemove`, `fsCopy`, `fsMove`, `fsTempdir`, `procRun`,
+`procPipe`, `httpRequest`, `systemTrust`, `fsStatKind`, `parseIso8601`, and
+`trustAnchorsOfPem`. Decode definitions: `fsErrOfCode`, `stdioErrOfCode`,
+`iso8601ErrOfCode`, `interruptOfCode`, `fsKindOfCode`, `httpErrOfCode`,
+`trustErrOfCode`, `respFsPath`, `respFsUnit`, `respFsBytes`, `respFsNames`,
+`respFsStat`, `respStdio`, `respStdin`, `procResultOf`, `respHttp`, and
+`respTrust`. The 10 S5 world carriers (`FsPath`, `FsStat`, `CmdSpec`,
+`UtcTime`, `Instant`, `Duration`, `HttpReq`, `HttpResp`, `ExitCode`,
+`TrustAnchors`) live in the C core (`SPEC.md` section 6.1).
+
 ## How to replace the domain
 
 1. Write your families and definitions in `domain/domain.lang`. Keep the

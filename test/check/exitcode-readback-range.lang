@@ -1,0 +1,2 @@
+-- S5 U4: exitCodeOf refuses Nat numeral above 255.
+def bad : ExitCode := exitCodeOf 256

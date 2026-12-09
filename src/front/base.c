@@ -11,7 +11,7 @@ struct ArenaChunk {
   ArenaChunk *next;
   size_t size;
   size_t used;
-  size_t pad;
+  size_t reserved;
   unsigned char data[];
 };
 
@@ -19,13 +19,49 @@ void arena_init(Arena *arena, size_t limit_bytes) {
   arena->head = NULL;
   arena->used_bytes = 0;
   arena->limit_bytes = limit_bytes;
+  arena->reserve = NULL;
+  arena->reserve_left = 0;
+}
+
+void arena_reserve(Arena *arena, void *block, size_t bytes) {
+  unsigned char *start = block;
+  size_t skip = (size_t)(16u - ((uintptr_t)start & 15u)) & 15u;
+  if (skip > bytes) skip = bytes;
+  arena->reserve = start + skip;
+  arena->reserve_left = bytes - skip;
+}
+
+void arena_unreserve(Arena *arena) {
+  ArenaChunk **link = &arena->head;
+  while (*link != NULL) {
+    ArenaChunk *chunk = *link;
+    if (chunk->reserved) {
+      arena->used_bytes -= chunk->size;
+      *link = chunk->next;
+    } else {
+      link = &chunk->next;
+    }
+  }
+  arena->reserve = NULL;
+  arena->reserve_left = 0;
 }
 
 static int arena_grow(Arena *arena, size_t need) {
   size_t size = need > ARENA_CHUNK_BYTES ? need : ARENA_CHUNK_BYTES;
+  ArenaChunk *chunk;
   if (size > arena->limit_bytes - arena->used_bytes) return 0;
-  ArenaChunk *chunk = calloc(1, sizeof(ArenaChunk) + size);
-  if (chunk == NULL) return 0;
+  if (arena->reserve != NULL) {
+    /* The chunk and its 32-byte header come from the reserved slice, which
+       is zeroed. An arena request that does not fit is OOM. */
+    if (arena->reserve_left < sizeof(ArenaChunk) || size > arena->reserve_left - sizeof(ArenaChunk)) return 0;
+    chunk = (ArenaChunk *)(void *)arena->reserve;
+    arena->reserve += sizeof(ArenaChunk) + size;
+    arena->reserve_left -= sizeof(ArenaChunk) + size;
+    chunk->reserved = 1;
+  } else {
+    chunk = calloc(1, sizeof(ArenaChunk) + size);
+    if (chunk == NULL) return 0;
+  }
   chunk->next = arena->head;
   chunk->size = size;
   arena->head = chunk;
@@ -55,7 +91,7 @@ void arena_release(Arena *arena) {
   ArenaChunk *chunk = arena->head;
   while (chunk != NULL) {
     ArenaChunk *next = chunk->next;
-    free(chunk);
+    if (!chunk->reserved) free(chunk);
     chunk = next;
   }
   arena_init(arena, arena->limit_bytes);

@@ -8,8 +8,26 @@ value that the program must handle. The codebase is one SQLite file of
 checked definitions, keyed by hash. Text is only an input format. TinyCC is
 the host. The language comes from lang-template with the tcc-wasm host.
 
-Status: S4 complete (2026-12-07). `docs/PLAN.md` holds the plan, the
+Status: S5 complete (2026-12-08). `docs/PLAN.md` holds the plan, the
 rulings, the slices and the open questions.
+
+## Running scripts
+
+S5 adds the `Script` cell monad, `Entry` contract and evaluator-backed
+runner (B6 files, B7 processes, B8 environment and `SIGINT`/`SIGTERM`
+handler, B9 time, B11 HTTP/HTTPS over BearSSL 0.6):
+
+```sh
+build/langc check PROG
+build/langc run PROG NAME [ARGS...]
+```
+
+- `check`: checks `PROG` and prints `entry NAME budget=N cleanup=N peak=N`
+  for each `Entry` definition before `ok`.
+- `run`: reserves `budget + (RUN_ARENA_BYTES - A0)` bytes before the first
+  effect and runs `NAME` with `ARGS...` passed byte for byte to `argv`. S6
+  replaces the evaluator backend below `langc run` with native C99 compiled
+  in memory by libtcc and adds native `langc build`.
 
 ## Codebase verbs
 
@@ -56,11 +74,12 @@ build/langc [--kit] [--db PATH] query FORM ARG
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
 - `design/DESIGN.md`: the USER request, verbatim. It is the only source of
   the rulings.
-- `SPEC.md`: the specification (updated through S4).
+- `SPEC.md`: the specification (updated through S5).
 - `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and
   text functions (Q-S4-8).
 - `formers/FORMERS.md`, `formers/tcc-wasm.md`: the type formers.
-- `probe/CAPABILITY.md`: the host capability probe and S1 probe results.
+- `probe/CAPABILITY.md`: the host capability probe, S1 probes, BearSSL 0.6
+  probe and S5 runtime measurements.
 - `AGENTS.md`: guidance for coding agents (DRAFT).
 - `docs/host/README.md`: how to build and test the host kit.
 

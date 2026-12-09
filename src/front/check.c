@@ -8,6 +8,7 @@
 #include "front/json.h"
 #include "front/lexer.h"
 #include "front/parser.h"
+#include "front/script.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -135,7 +136,10 @@ typedef enum {
   RULE_PAT_OP,   /* S4 B4: Pattern vocabulary and 10 text functions (U5b) */
   RULE_FOUND,    /* S4 B4 (Q-S4-20): found start end val */
   RULE_FOUND_PART, /* S4 B4 (Q-S4-20): foundStart, foundEnd, foundValue */
-  RULE_PIECE_CTOR  /* S4 B4 (Q-S4-20): pieceGap, pieceHit */
+  RULE_PIECE_CTOR, /* S4 B4 (Q-S4-20): pieceGap, pieceHit */
+  RULE_SCRIPT_BIND, /* S5 U4 (Q-S5-9 (a)): scriptBind A B s f */
+  RULE_CMD_SPEC,    /* S5 U6: cmdSpec argv timeout stdoutCap stderrCap */
+  RULE_HTTP_REQ     /* S5 U8: httpReq method url timeout responseCap */
 } Rule;
 
 typedef struct {
@@ -368,6 +372,63 @@ static const Builtin BUILTINS[] = {
   {"jsonDecode", 1, RULE_TEXT_OP, OP_JSON_DECODE, OP_OPTION, 0, VIS_GUEST},
   {"jsonError", 1, RULE_TEXT_OP, OP_JSON_ERROR, OP_OPTION, 0, VIS_GUEST},
   {"jsonPrint", 1, RULE_TEXT_OP, OP_JSON_PRINT, OP_TEXT, 0, VIS_GUEST},
+  /* S5 U4 (Q-S5-3 (a), Q-S5-9 (a)): Script carriers and pure ops. */
+  {"FsPath", 0, RULE_TYPE0, OP_FS_PATH, OP_NAT, 0, VIS_GUEST},
+  {"fsPathOf", 1, RULE_CANONICAL_LITERAL, OP_FS_PATH_OF, OP_FS_PATH, 0, VIS_GUEST},
+  {"fsPath", 1, RULE_TEXT_OP, OP_FS_PATH_MAKE, OP_OPTION, 0, VIS_GUEST},
+  {"fsPathBytes", 1, RULE_TEXT_OP, OP_FS_PATH_BYTES, OP_BYTES, 0, VIS_GUEST},
+  {"UtcTime", 0, RULE_TYPE0, OP_UTC_TIME, OP_NAT, 0, VIS_GUEST},
+  {"utcTimeOf", 1, RULE_CANONICAL_LITERAL, OP_UTC_TIME_OF, OP_UTC_TIME, 0, VIS_GUEST},
+  {"utcTimeMicros", 1, RULE_TEXT_OP, OP_UTC_TIME_MICROS, OP_NAT, 0, VIS_GUEST},
+  {"utcTimeOfMicros", 1, RULE_TEXT_OP, OP_UTC_TIME_OF_MICROS, OP_OPTION, 0, VIS_GUEST},
+  {"formatIso8601", 1, RULE_TEXT_OP, OP_FORMAT_ISO8601, OP_TEXT, 0, VIS_GUEST},
+  {"iso8601Parse", 1, RULE_TEXT_OP, OP_ISO8601_PARSE, OP_SUM, 0, VIS_INTERNAL},
+  {"Instant", 0, RULE_TYPE0, OP_INSTANT, OP_NAT, 0, VIS_GUEST},
+  {"instantOf", 1, RULE_TEXT_OP, OP_INSTANT_OF, OP_INSTANT, 0, VIS_INTERNAL},
+  {"instantSince", 2, RULE_TEXT_OP, OP_INSTANT_SINCE, OP_DURATION, 0, VIS_GUEST},
+  {"Duration", 0, RULE_TYPE0, OP_DURATION, OP_NAT, 0, VIS_GUEST},
+  {"durationOf", 1, RULE_CANONICAL_LITERAL, OP_DURATION_OF, OP_DURATION, 0, VIS_GUEST},
+  {"durationOfNanos", 1, RULE_TEXT_OP, OP_DURATION_OF_NANOS, OP_DURATION, 0, VIS_GUEST},
+  {"durationNanos", 1, RULE_TEXT_OP, OP_DURATION_NANOS, OP_NAT, 0, VIS_GUEST},
+  {"ExitCode", 0, RULE_TYPE0, OP_EXIT_CODE, OP_NAT, 0, VIS_GUEST},
+  {"exitCodeOf", 1, RULE_CANONICAL_LITERAL, OP_EXIT_CODE_OF, OP_EXIT_CODE, 0, VIS_GUEST},
+  {"exitCodeClamp", 1, RULE_TEXT_OP, OP_EXIT_CODE_CLAMP, OP_EXIT_CODE, 0, VIS_GUEST},
+  {"exitCodeNat", 1, RULE_TEXT_OP, OP_EXIT_CODE_NAT, OP_NAT, 0, VIS_GUEST},
+  {"scriptBind", 4, RULE_SCRIPT_BIND, OP_SCRIPT_BIND, OP_NAT, 0, VIS_GUEST},
+  /* S5 U5: B6 paths, glob and FsStat carrier and pure ops. */
+  {"fsPathJoin", 2, RULE_TEXT_OP, OP_FS_PATH_JOIN, OP_OPTION, 0, VIS_GUEST},
+  {"fsPathParent", 1, RULE_TEXT_OP, OP_FS_PATH_PARENT, OP_FS_PATH, 0, VIS_GUEST},
+  {"fsPathName", 1, RULE_TEXT_OP, OP_FS_PATH_NAME, OP_BYTES, 0, VIS_GUEST},
+  {"fsPathExt", 1, RULE_TEXT_OP, OP_FS_PATH_EXT, OP_BYTES, 0, VIS_GUEST},
+  {"fsGlobMatch", 2, RULE_TEXT_OP, OP_FS_GLOB_MATCH, OP_BOOL, 0, VIS_GUEST},
+  {"FsStat", 0, RULE_TYPE0, OP_FS_STAT, OP_NAT, 0, VIS_GUEST},
+  {"fsStatOf", 1, RULE_TEXT_OP, OP_FS_STAT_OF, OP_FS_STAT, 0, VIS_INTERNAL},
+  {"fsStatKindCode", 1, RULE_TEXT_OP, OP_FS_STAT_KIND_CODE, OP_NAT, 0, VIS_INTERNAL},
+  {"fsStatSize", 1, RULE_TEXT_OP, OP_FS_STAT_SIZE, OP_NAT, 0, VIS_GUEST},
+  {"fsStatModified", 1, RULE_TEXT_OP, OP_FS_STAT_MODIFIED, OP_UTC_TIME, 0, VIS_GUEST},
+  {"fsStatMode", 1, RULE_TEXT_OP, OP_FS_STAT_MODE, OP_NAT, 0, VIS_GUEST},
+  /* S5 U6: B7 CmdSpec carrier and pure ops. */
+  {"CmdSpec", 0, RULE_TYPE0, OP_CMD_SPEC, OP_NAT, 0, VIS_GUEST},
+  {"cmdSpecOf", 1, RULE_CANONICAL_LITERAL, OP_CMD_SPEC_OF, OP_CMD_SPEC, 0, VIS_GUEST},
+  {"cmdSpec", 4, RULE_CMD_SPEC, OP_CMD_SPEC_MAKE, OP_OPTION, 0, VIS_GUEST},
+  {"cmdWithCwd", 2, RULE_TEXT_OP, OP_CMD_WITH_CWD, OP_OPTION, 0, VIS_GUEST},
+  {"cmdWithEnv", 3, RULE_TEXT_OP, OP_CMD_WITH_ENV, OP_OPTION, 0, VIS_GUEST},
+  {"cmdClearEnv", 1, RULE_TEXT_OP, OP_CMD_CLEAR_ENV, OP_CMD_SPEC, 0, VIS_GUEST},
+  /* S5 U8: B11 HttpReq and HttpResp carriers and pure ops. */
+  {"HttpReq", 0, RULE_TYPE0, OP_HTTP_REQ, OP_NAT, 0, VIS_GUEST},
+  {"httpReqOf", 1, RULE_CANONICAL_LITERAL, OP_HTTP_REQ_OF, OP_HTTP_REQ, 0, VIS_GUEST},
+  {"httpReq", 4, RULE_HTTP_REQ, OP_HTTP_REQ_MAKE, OP_OPTION, 0, VIS_GUEST},
+  {"httpWithHeader", 3, RULE_TEXT_OP, OP_HTTP_WITH_HEADER, OP_OPTION, 0, VIS_GUEST},
+  {"HttpResp", 0, RULE_TYPE0, OP_HTTP_RESP, OP_NAT, 0, VIS_GUEST},
+  {"httpRespOf", 1, RULE_TEXT_OP, OP_HTTP_RESP_OF, OP_HTTP_RESP, 0, VIS_INTERNAL},
+  {"httpRespStatus", 1, RULE_TEXT_OP, OP_HTTP_RESP_STATUS, OP_NAT, 0, VIS_GUEST},
+  {"httpRespHeader", 2, RULE_TEXT_OP, OP_HTTP_RESP_HEADER, OP_OPTION, 0, VIS_GUEST},
+  {"httpRespBody", 1, RULE_TEXT_OP, OP_HTTP_RESP_BODY, OP_BYTES, 0, VIS_GUEST},
+  /* S5 U8: B11 TrustAnchors carrier and pure ops. */
+  {"TrustAnchors", 0, RULE_TYPE0, OP_TRUST_ANCHORS, OP_NAT, 0, VIS_GUEST},
+  {"trustAnchorsOf", 1, RULE_CANONICAL_LITERAL, OP_TRUST_ANCHORS_OF, OP_TRUST_ANCHORS, 0, VIS_GUEST},
+  {"trustPemParse", 1, RULE_TEXT_OP, OP_TRUST_PEM_PARSE, OP_SUM, 0, VIS_INTERNAL},
+  {"trustAnchorsCount", 1, RULE_TEXT_OP, OP_TRUST_ANCHORS_COUNT, OP_NAT, 0, VIS_GUEST},
 };
 
 #define BUILTIN_COUNT ((uint32_t)(sizeof BUILTINS / sizeof BUILTINS[0]))
@@ -2925,7 +2986,23 @@ typedef enum {
   SIG_OPT_LIST_JSON,
   SIG_MAP_TEXT_JSON,
   SIG_OPT_MAP_TEXT_JSON,
-  SIG_OPT_NAT_NAT
+  SIG_OPT_NAT_NAT,
+  SIG_FS_PATH,
+  SIG_OPT_FS_PATH,
+  SIG_UTC_TIME,
+  SIG_OPT_UTC_TIME,
+  SIG_SUM_NAT_UTC,
+  SIG_INSTANT,
+  SIG_DURATION,
+  SIG_EXIT_CODE,
+  SIG_FS_STAT,
+  SIG_CMD_SPEC,
+  SIG_OPT_CMD_SPEC,
+  SIG_HTTP_REQ,
+  SIG_OPT_HTTP_REQ,
+  SIG_HTTP_RESP,
+  SIG_TRUST_ANCHORS,
+  SIG_SUM_NAT_TRUST
 } SigTy;
 
 typedef struct {
@@ -2985,7 +3062,39 @@ static const TextSig TEXT_SIGS[] = {
   {OP_JSON_INDEX, 2, {SIG_JSON, SIG_NAT, SIG_NAT}, SIG_OPT_JSON},
   {OP_JSON_DECODE, 1, {SIG_TEXT, SIG_TEXT, SIG_TEXT}, SIG_OPT_JSON},
   {OP_JSON_ERROR, 1, {SIG_TEXT, SIG_TEXT, SIG_TEXT}, SIG_OPT_NAT_NAT},
-  {OP_JSON_PRINT, 1, {SIG_JSON, SIG_JSON, SIG_JSON}, SIG_TEXT}
+  {OP_JSON_PRINT, 1, {SIG_JSON, SIG_JSON, SIG_JSON}, SIG_TEXT},
+  {OP_FS_PATH_MAKE, 1, {SIG_BYTES, SIG_BYTES, SIG_BYTES}, SIG_OPT_FS_PATH},
+  {OP_FS_PATH_BYTES, 1, {SIG_FS_PATH, SIG_FS_PATH, SIG_FS_PATH}, SIG_BYTES},
+  {OP_UTC_TIME_MICROS, 1, {SIG_UTC_TIME, SIG_UTC_TIME, SIG_UTC_TIME}, SIG_NAT},
+  {OP_UTC_TIME_OF_MICROS, 1, {SIG_NAT, SIG_NAT, SIG_NAT}, SIG_OPT_UTC_TIME},
+  {OP_FORMAT_ISO8601, 1, {SIG_UTC_TIME, SIG_UTC_TIME, SIG_UTC_TIME}, SIG_TEXT},
+  {OP_ISO8601_PARSE, 1, {SIG_TEXT, SIG_TEXT, SIG_TEXT}, SIG_SUM_NAT_UTC},
+  {OP_INSTANT_OF, 1, {SIG_NAT, SIG_NAT, SIG_NAT}, SIG_INSTANT},
+  {OP_INSTANT_SINCE, 2, {SIG_INSTANT, SIG_INSTANT, SIG_INSTANT}, SIG_DURATION},
+  {OP_DURATION_OF_NANOS, 1, {SIG_NAT, SIG_NAT, SIG_NAT}, SIG_DURATION},
+  {OP_DURATION_NANOS, 1, {SIG_DURATION, SIG_DURATION, SIG_DURATION}, SIG_NAT},
+  {OP_EXIT_CODE_CLAMP, 1, {SIG_NAT, SIG_NAT, SIG_NAT}, SIG_EXIT_CODE},
+  {OP_EXIT_CODE_NAT, 1, {SIG_EXIT_CODE, SIG_EXIT_CODE, SIG_EXIT_CODE}, SIG_NAT},
+  {OP_FS_PATH_JOIN, 2, {SIG_FS_PATH, SIG_FS_PATH, SIG_FS_PATH}, SIG_OPT_FS_PATH},
+  {OP_FS_PATH_PARENT, 1, {SIG_FS_PATH, SIG_FS_PATH, SIG_FS_PATH}, SIG_FS_PATH},
+  {OP_FS_PATH_NAME, 1, {SIG_FS_PATH, SIG_FS_PATH, SIG_FS_PATH}, SIG_BYTES},
+  {OP_FS_PATH_EXT, 1, {SIG_FS_PATH, SIG_FS_PATH, SIG_FS_PATH}, SIG_BYTES},
+  {OP_FS_GLOB_MATCH, 2, {SIG_BYTES, SIG_BYTES, SIG_BYTES}, SIG_BOOL},
+  {OP_FS_STAT_OF, 1, {SIG_BYTES, SIG_BYTES, SIG_BYTES}, SIG_FS_STAT},
+  {OP_FS_STAT_KIND_CODE, 1, {SIG_FS_STAT, SIG_FS_STAT, SIG_FS_STAT}, SIG_NAT},
+  {OP_FS_STAT_SIZE, 1, {SIG_FS_STAT, SIG_FS_STAT, SIG_FS_STAT}, SIG_NAT},
+  {OP_FS_STAT_MODIFIED, 1, {SIG_FS_STAT, SIG_FS_STAT, SIG_FS_STAT}, SIG_UTC_TIME},
+  {OP_FS_STAT_MODE, 1, {SIG_FS_STAT, SIG_FS_STAT, SIG_FS_STAT}, SIG_NAT},
+  {OP_CMD_WITH_CWD, 2, {SIG_FS_PATH, SIG_CMD_SPEC, SIG_CMD_SPEC}, SIG_OPT_CMD_SPEC},
+  {OP_CMD_WITH_ENV, 3, {SIG_BYTES, SIG_BYTES, SIG_CMD_SPEC}, SIG_OPT_CMD_SPEC},
+  {OP_CMD_CLEAR_ENV, 1, {SIG_CMD_SPEC, SIG_CMD_SPEC, SIG_CMD_SPEC}, SIG_CMD_SPEC},
+  {OP_HTTP_WITH_HEADER, 3, {SIG_BYTES, SIG_BYTES, SIG_HTTP_REQ}, SIG_OPT_HTTP_REQ},
+  {OP_HTTP_RESP_OF, 1, {SIG_BYTES, SIG_BYTES, SIG_BYTES}, SIG_HTTP_RESP},
+  {OP_HTTP_RESP_STATUS, 1, {SIG_HTTP_RESP, SIG_HTTP_RESP, SIG_HTTP_RESP}, SIG_NAT},
+  {OP_HTTP_RESP_HEADER, 2, {SIG_BYTES, SIG_HTTP_RESP, SIG_HTTP_RESP}, SIG_OPT_BYTES},
+  {OP_HTTP_RESP_BODY, 1, {SIG_HTTP_RESP, SIG_HTTP_RESP, SIG_HTTP_RESP}, SIG_BYTES},
+  {OP_TRUST_PEM_PARSE, 1, {SIG_BYTES, SIG_BYTES, SIG_BYTES}, SIG_SUM_NAT_TRUST},
+  {OP_TRUST_ANCHORS_COUNT, 1, {SIG_TRUST_ANCHORS, SIG_TRUST_ANCHORS, SIG_TRUST_ANCHORS}, SIG_NAT}
 };
 
 static const Value *sig_type(Checker *c, SigTy t) {
@@ -3030,6 +3139,38 @@ static const Value *sig_type(Checker *c, SigTy t) {
     return tyop(c, OP_OPTION, 1, tyop(c, OP_GMAP, 2, text_type(c), json_type(c), NULL), NULL, NULL);
   case SIG_OPT_NAT_NAT:
     return tyop(c, OP_OPTION, 1, tyop(c, OP_PROD, 2, nat_type(c), nat_type(c), NULL), NULL, NULL);
+  case SIG_FS_PATH:
+    return tyop(c, OP_FS_PATH, 0, NULL, NULL, NULL);
+  case SIG_OPT_FS_PATH:
+    return tyop(c, OP_OPTION, 1, tyop(c, OP_FS_PATH, 0, NULL, NULL, NULL), NULL, NULL);
+  case SIG_UTC_TIME:
+    return tyop(c, OP_UTC_TIME, 0, NULL, NULL, NULL);
+  case SIG_OPT_UTC_TIME:
+    return tyop(c, OP_OPTION, 1, tyop(c, OP_UTC_TIME, 0, NULL, NULL, NULL), NULL, NULL);
+  case SIG_SUM_NAT_UTC:
+    return tyop(c, OP_SUM, 2, nat_type(c), tyop(c, OP_UTC_TIME, 0, NULL, NULL, NULL), NULL);
+  case SIG_INSTANT:
+    return tyop(c, OP_INSTANT, 0, NULL, NULL, NULL);
+  case SIG_DURATION:
+    return tyop(c, OP_DURATION, 0, NULL, NULL, NULL);
+  case SIG_EXIT_CODE:
+    return tyop(c, OP_EXIT_CODE, 0, NULL, NULL, NULL);
+  case SIG_FS_STAT:
+    return tyop(c, OP_FS_STAT, 0, NULL, NULL, NULL);
+  case SIG_CMD_SPEC:
+    return tyop(c, OP_CMD_SPEC, 0, NULL, NULL, NULL);
+  case SIG_OPT_CMD_SPEC:
+    return tyop(c, OP_OPTION, 1, tyop(c, OP_CMD_SPEC, 0, NULL, NULL, NULL), NULL, NULL);
+  case SIG_HTTP_REQ:
+    return tyop(c, OP_HTTP_REQ, 0, NULL, NULL, NULL);
+  case SIG_OPT_HTTP_REQ:
+    return tyop(c, OP_OPTION, 1, tyop(c, OP_HTTP_REQ, 0, NULL, NULL, NULL), NULL, NULL);
+  case SIG_HTTP_RESP:
+    return tyop(c, OP_HTTP_RESP, 0, NULL, NULL, NULL);
+  case SIG_TRUST_ANCHORS:
+    return tyop(c, OP_TRUST_ANCHORS, 0, NULL, NULL, NULL);
+  case SIG_SUM_NAT_TRUST:
+    return tyop(c, OP_SUM, 2, nat_type(c), tyop(c, OP_TRUST_ANCHORS, 0, NULL, NULL, NULL), NULL);
   }
   return NULL;
 }
@@ -3057,22 +3198,103 @@ static const Core *rule_text_op(Call *k) {
    their canonical payloads back with the same Core ops and definition hashes. */
 static const Core *rule_canonical_literal(Call *k) {
   Checker *c = k->c;
-  int digest = k->b->op == OP_SHA256_OF;
-  const Core *payload = check(c, k->args[0], digest ? bytes_type(c) : text_type(c));
+  Op op = k->b->op;
+  const Value *want = NULL;
+  const Core *payload;
+  if (op == OP_SHA256_OF || op == OP_FS_PATH_OF || op == OP_CMD_SPEC_OF ||
+      op == OP_HTTP_REQ_OF || op == OP_TRUST_ANCHORS_OF)
+    want = bytes_type(c);
+  else if (op == OP_JSON_DEC_OF)
+    want = text_type(c);
+  else
+    want = nat_type(c);
+  payload = check(c, k->args[0], want);
   if (payload == NULL)
     return NULL;
-  if (digest) {
+  if (op == OP_SHA256_OF) {
     if (payload->kind != CORE_BYTES || payload->byte_len != SHA256_LEN)
       return nul(FAIL(c, "CANONICAL_LITERAL", "sha256Of needs a 32-byte Bytes literal"));
-  } else {
+  } else if (op == OP_JSON_DEC_OF) {
     int is_int = 0;
     if (payload->kind != CORE_TEXT || payload->byte_len == 0u ||
         json_number_scan((const char *)payload->bytes, payload->byte_len, &is_int) != payload->byte_len ||
         is_int)
       return nul(FAIL(c, "CANONICAL_LITERAL", "jsonDecimalOf needs a Text literal with a valid JSON fraction or exponent"));
+  } else if (op == OP_FS_PATH_OF) {
+    if (payload->kind != CORE_BYTES || !script_fs_path_valid(payload->bytes, payload->byte_len))
+      return nul(FAIL(c, "CANONICAL_LITERAL", "fsPathOf needs a Bytes literal of 1 to 1023 bytes with no NUL byte"));
+  } else if (op == OP_UTC_TIME_OF) {
+    if (payload->kind != CORE_NAT || payload->nat > UTC_TIME_MAX_MICROS)
+      return nul(FAIL(c, "CANONICAL_LITERAL", "utcTimeOf needs a Nat numeral at most 315537897599999999"));
+  } else if (op == OP_DURATION_OF) {
+    if (payload->kind != CORE_NAT)
+      return nul(FAIL(c, "CANONICAL_LITERAL", "durationOf needs a Nat numeral"));
+  } else if (op == OP_EXIT_CODE_OF) {
+    if (payload->kind != CORE_NAT || payload->nat > 255u)
+      return nul(FAIL(c, "CANONICAL_LITERAL", "exitCodeOf needs a Nat numeral from 0 to 255"));
+  } else if (op == OP_CMD_SPEC_OF) {
+    if (payload->kind != CORE_BYTES || !script_cmd_spec_valid(payload->bytes, payload->byte_len))
+      return nul(FAIL(c, "CANONICAL_LITERAL", "cmdSpecOf needs a canonical CmdSpec Bytes literal"));
+  } else if (op == OP_HTTP_REQ_OF) {
+    if (payload->kind != CORE_BYTES || !script_http_req_valid(payload->bytes, payload->byte_len))
+      return nul(FAIL(c, "CANONICAL_LITERAL", "httpReqOf needs a canonical HttpReq Bytes literal"));
+  } else if (op == OP_TRUST_ANCHORS_OF) {
+    if (payload->kind != CORE_BYTES || !script_trust_valid(payload->bytes, payload->byte_len))
+      return nul(FAIL(c, "CANONICAL_LITERAL", "trustAnchorsOf needs a canonical TrustAnchors Bytes literal"));
+  } else {
+    return nul(FAIL(c, "CANONICAL_LITERAL", "unknown canonical literal form"));
   }
   k->type = tyop(c, k->b->result, 0u, NULL, NULL, NULL);
   return op3(c, k->b->op, 0u, 1u, payload, NULL, NULL);
+}
+
+/* S5 U4 (Q-S5-9 (a)): scriptBind A B s f : Script B. */
+static const Core *rule_script_bind(Call *k) {
+  Checker *c = k->c;
+  uint32_t fam = find_family(c->m, "Script");
+  const Core *args[4];
+  const Value *va;
+  const Value *vb;
+  const Value *sa;
+  const Value *sb;
+  if (fam >= c->m->family_count)
+    return nul(FAIL(c, "TYPE_MISMATCH", "Script family is not declared"));
+  args[0] = check(c, k->args[0], val_univ(c->m, 0));
+  va = here(c, args[0]);
+  args[1] = va == NULL ? NULL : check(c, k->args[1], val_univ(c->m, 0));
+  vb = here(c, args[1]);
+  if (vb == NULL)
+    return NULL;
+  sa = val_op(c->m, VAL_OP, OP_FAMILY, fam, 0, &va, 1);
+  sb = val_op(c->m, VAL_OP, OP_FAMILY, fam, 0, &vb, 1);
+  args[2] = check(c, k->args[2], sa);
+  args[3] = args[2] == NULL ? NULL : check(c, k->args[3], val_arrow(c->m, va, sb));
+  k->type = sb;
+  return args[3] == NULL ? NULL : core_op(c, OP_SCRIPT_BIND, 0, 0, args, 4);
+}
+
+/* S5 U6: cmdSpec argv timeout stdoutCap stderrCap : Option CmdSpec. */
+static const Core *rule_cmd_spec(Call *k) {
+  Checker *c = k->c;
+  const Core *args[4];
+  args[0] = check(c, k->args[0], tyop(c, OP_LIST, 1, bytes_type(c), NULL, NULL));
+  args[1] = args[0] == NULL ? NULL : check(c, k->args[1], tyop(c, OP_DURATION, 0, NULL, NULL, NULL));
+  args[2] = args[1] == NULL ? NULL : check(c, k->args[2], nat_type(c));
+  args[3] = args[2] == NULL ? NULL : check(c, k->args[3], nat_type(c));
+  k->type = sig_type(c, SIG_OPT_CMD_SPEC);
+  return args[3] == NULL ? NULL : core_op(c, OP_CMD_SPEC_MAKE, 0, 0, args, 4);
+}
+
+/* S5 U8: httpReq method url timeout responseCap : Option HttpReq. */
+static const Core *rule_http_req(Call *k) {
+  Checker *c = k->c;
+  const Core *args[4];
+  args[0] = check(c, k->args[0], bytes_type(c));
+  args[1] = args[0] == NULL ? NULL : check(c, k->args[1], bytes_type(c));
+  args[2] = args[1] == NULL ? NULL : check(c, k->args[2], tyop(c, OP_DURATION, 0, NULL, NULL, NULL));
+  args[3] = args[2] == NULL ? NULL : check(c, k->args[3], nat_type(c));
+  k->type = sig_type(c, SIG_OPT_HTTP_REQ);
+  return args[3] == NULL ? NULL : core_op(c, OP_HTTP_REQ_MAKE, 0, 0, args, 4);
 }
 
 /* S4 B4 (U5c): the final types of the Pattern vocabulary and of the 10 text
@@ -3680,6 +3902,12 @@ static const Core *rule(Call *k) {
     return rule_found_part(k);
   case RULE_PIECE_CTOR:
     return rule_piece_ctor(k);
+  case RULE_SCRIPT_BIND:
+    return rule_script_bind(k);
+  case RULE_CMD_SPEC:
+    return rule_cmd_spec(k);
+  case RULE_HTTP_REQ:
+    return rule_http_req(k);
   }
   return NULL;
 }
@@ -5522,6 +5750,17 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
   law = program ? law_uses(m, trunc, syntax_type) || law_uses(m, trunc, tc) || law_uses(m, trunc, body) : d->is_law;
   if (law && guest(c) && !law_type(m, c->level, trunc, tv))
     return FAIL(c, "REFUSE_LAW", "%s uses a law-only name (decrypt, observe, an elim, fold or projection of a sealed family) but its type is not a law (a Path or Trunc1 codomain)", d->name);
+  if (program) {
+    uint32_t efam = find_family(m, "Entry");
+    if (efam != NO_FAMILY && is_family(tv, efam)) {
+      if (body->kind != CORE_OP || body->op != OP_CTOR || body->argc != 4u ||
+          body->inst >= m->ctor_count || m->ctors[body->inst].family != efam ||
+          body->args[0]->kind != CORE_NAT || body->args[1]->kind != CORE_NAT)
+        return FAIL(c, "ENTRY_FORM", "an Entry definition must have the form entryOf BUDGET FUEL BODY HANDLER with Nat numerals");
+      if (body->args[0]->nat > 1073741824ULL)
+        return FAIL(c, "ENTRY_BUDGET", "the entry budget %llu exceeds the limit of 1073741824 bytes", (unsigned long long)body->args[0]->nat);
+    }
+  }
   info->name = d->name;
   info->origin = d->origin;
   info->body = body;
@@ -6293,4 +6532,28 @@ static uint32_t find_family(const Machine *m, const char *name) {
 
 static int is_family(const Value *t, uint32_t family) {
   return t != NULL && val_is(t, OP_FAMILY) && t->inst == family;
+}
+
+int script_entry_info(const Machine *m, uint32_t def_index, uint64_t *budget, uint64_t *cleanup) {
+  uint32_t efam;
+  const DefInfo *d;
+  const Core *b;
+  if (m == NULL || def_index >= m->def_count)
+    return 0;
+  d = &m->defs[def_index];
+  if (d->origin != ORIGIN_PROGRAM || d->type == NULL || d->body == NULL)
+    return 0;
+  efam = find_family(m, "Entry");
+  if (efam == NO_FAMILY || !is_family(d->type, efam))
+    return 0;
+  b = d->body;
+  if (b->kind != CORE_OP || b->op != OP_CTOR || b->argc != 4u ||
+      b->inst >= m->ctor_count || m->ctors[b->inst].family != efam ||
+      b->args[0]->kind != CORE_NAT || b->args[1]->kind != CORE_NAT)
+    return 0;
+  if (budget != NULL)
+    *budget = b->args[0]->nat;
+  if (cleanup != NULL)
+    *cleanup = b->args[1]->nat;
+  return 1;
 }

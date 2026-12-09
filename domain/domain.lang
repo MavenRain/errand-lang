@@ -342,3 +342,227 @@ def jsonParse : Text -> Result JsonErr Json :=
         (jsonError t))
       (fun (j : Json) => resOk JsonErr Json j)
       (jsonDecode t)
+
+-- S5 U4 and U5 (Q-S5-3 (a), Q-S5-9 (a)): Script sums, cell monad, Entry form, commands and decoders.
+family FsErr := fsNotFound | fsPermission | fsNotDir | fsIsDir | fsExists | fsNotEmpty | fsNoSpace | fsCrossDevice | fsNameTooLong | fsIo | fsLimit | fsOther (fsOtherErrno : Nat)
+family FsKind := fsKindFile | fsKindDir | fsKindLink | fsKindOther
+family StdioErr := stdioClosed | stdioFailed (stdioFailedErrno : Nat)
+family ProcResult := procExited (procExitedCode : Nat) (procExitedOut : Bytes) (procExitedErr : Bytes) | procSignaled (procSignaledSig : Nat) (procSignaledOut : Bytes) (procSignaledErr : Bytes) | procSpawnFailed (procSpawnFailedCause : FsErr) | procTimedOut (procTimedOutOut : Bytes) (procTimedOutErr : Bytes) | procOver
+family HttpErr := httpDns | httpConnect | httpTls (httpTlsCode : Nat) | httpCert (httpCertCode : Nat) | httpTimedOut | httpClosed | httpBadResponse | httpIo (httpIoErrno : Nat)
+family TrustErr := trustMissing | trustEmpty | trustTooMany | trustIo (trustIoErrno : Nat)
+family Iso8601Err := iso8601BadSyntax | iso8601BadField | iso8601OutOfRange
+family Interrupt := sigInt | sigTerm
+family Capped (E : Type 0) (A : Type 0) := capOk (capOkVal : A) | capOver | capErr (capErrVal : E)
+
+family Script (A : Type 0) := scPure (scPureVal : A) | scExit (scExitCode : ExitCode) | scArgv (scArgvNext : List Bytes -> Script A) | scEnv (scEnvName : Bytes) (scEnvNext : Option Bytes -> Script A) | scCwd (scCwdNext : Result FsErr FsPath -> Script A) | scWriteStdout (scWriteStdoutBytes : Bytes) (scWriteStdoutNext : Result StdioErr Unit -> Script A) | scWriteStderr (scWriteStderrBytes : Bytes) (scWriteStderrNext : Result StdioErr Unit -> Script A) | scReadStdin (scReadStdinCap : Nat) (scReadStdinNext : Capped StdioErr Bytes -> Script A) | scUtcNow (scUtcNowNext : UtcTime -> Script A) | scMonotonicNow (scMonotonicNowNext : Instant -> Script A) | scSleep (scSleepFor : Duration) (scSleepNext : Unit -> Script A) | scFsRead (scFsReadPath : FsPath) (scFsReadCap : Nat) (scFsReadNext : Capped FsErr Bytes -> Script A) | scFsWrite (scFsWritePath : FsPath) (scFsWriteBytes : Bytes) (scFsWriteNext : Result FsErr Unit -> Script A) | scFsAppend (scFsAppendPath : FsPath) (scFsAppendBytes : Bytes) (scFsAppendNext : Result FsErr Unit -> Script A) | scFsReplace (scFsReplacePath : FsPath) (scFsReplaceBytes : Bytes) (scFsReplaceNext : Result FsErr Unit -> Script A) | scFsList (scFsListPath : FsPath) (scFsListCap : Nat) (scFsListNext : Capped FsErr (List Bytes) -> Script A) | scFsStat (scFsStatPath : FsPath) (scFsStatFollow : Bool) (scFsStatNext : Result FsErr FsStat -> Script A) | scFsMkdir (scFsMkdirPath : FsPath) (scFsMkdirParents : Bool) (scFsMkdirNext : Result FsErr Unit -> Script A) | scFsRemove (scFsRemovePath : FsPath) (scFsRemoveNext : Result FsErr Unit -> Script A) | scFsCopy (scFsCopyFrom : FsPath) (scFsCopyTo : FsPath) (scFsCopyNext : Result FsErr Unit -> Script A) | scFsMove (scFsMoveFrom : FsPath) (scFsMoveTo : FsPath) (scFsMoveNext : Result FsErr Unit -> Script A) | scFsTempdir (scFsTempdirNext : Result FsErr FsPath -> Script A) | scProcRun (scProcRunSpec : CmdSpec) (scProcRunStdin : Bytes) (scProcRunNext : ProcResult -> Script A) | scProcPipe (scProcPipeFirst : CmdSpec) (scProcPipeStdin : Bytes) (scProcPipeSecond : CmdSpec) (scProcPipeNext : Prod ProcResult ProcResult -> Script A) | scHttpRequest (scHttpRequestReq : HttpReq) (scHttpRequestBody : Bytes) (scHttpRequestTrust : TrustAnchors) (scHttpRequestNext : Capped HttpErr HttpResp -> Script A) | scSystemTrust (scSystemTrustCap : Nat) (scSystemTrustNext : Capped TrustErr TrustAnchors -> Script A)
+
+family Entry := entryOf (entryBudget : Nat) (entryCleanupFuel : Nat) (entryBody : Script ExitCode) (entryOnInterrupt : Interrupt -> Script ExitCode)
+
+def scriptPure : (A : Type 0) -> A -> Script A :=
+  fun (A : Type 0) (a : A) => scPure A a
+def scriptMap : (A : Type 0) -> (B : Type 0) -> (A -> B) -> Script A -> Script B :=
+  fun (A : Type 0) (B : Type 0) (f : A -> B) (s : Script A) =>
+    scriptBind A B s (fun (a : A) => scPure B (f a))
+
+-- S5 U4 B8 and B9 command defs.
+def argv : Script (List Bytes) :=
+  scArgv (List Bytes) (fun (r : List Bytes) => scPure (List Bytes) r)
+def env : Bytes -> Script (Option Bytes) :=
+  fun (n : Bytes) =>
+    scEnv (Option Bytes) n (fun (r : Option Bytes) => scPure (Option Bytes) r)
+def cwd : Script (Result FsErr FsPath) :=
+  scCwd (Result FsErr FsPath) (fun (r : Result FsErr FsPath) => scPure (Result FsErr FsPath) r)
+def exit : (A : Type 0) -> ExitCode -> Script A :=
+  fun (A : Type 0) (c : ExitCode) => scExit A c
+def writeStdout : Bytes -> Script (Result StdioErr Unit) :=
+  fun (b : Bytes) =>
+    scWriteStdout (Result StdioErr Unit) b (fun (r : Result StdioErr Unit) => scPure (Result StdioErr Unit) r)
+def writeStderr : Bytes -> Script (Result StdioErr Unit) :=
+  fun (b : Bytes) =>
+    scWriteStderr (Result StdioErr Unit) b (fun (r : Result StdioErr Unit) => scPure (Result StdioErr Unit) r)
+def readStdin : Nat -> Script (Capped StdioErr Bytes) :=
+  fun (cap : Nat) =>
+    scReadStdin (Capped StdioErr Bytes) cap (fun (r : Capped StdioErr Bytes) => scPure (Capped StdioErr Bytes) r)
+def utcNow : Script UtcTime :=
+  scUtcNow UtcTime (fun (r : UtcTime) => scPure UtcTime r)
+def monotonicNow : Script Instant :=
+  scMonotonicNow Instant (fun (r : Instant) => scPure Instant r)
+def sleepBounded : Duration -> Script Unit :=
+  fun (d : Duration) =>
+    scSleep Unit d (fun (r : Unit) => scPure Unit r)
+
+-- S5 U5 B6 file command and domain defs (section 2.2).
+def fsRead : FsPath -> Nat -> Script (Capped FsErr Bytes) :=
+  fun (p : FsPath) (cap : Nat) =>
+    scFsRead (Capped FsErr Bytes) p cap (fun (r : Capped FsErr Bytes) => scPure (Capped FsErr Bytes) r)
+def fsWrite : FsPath -> Bytes -> Script (Result FsErr Unit) :=
+  fun (p : FsPath) (b : Bytes) =>
+    scFsWrite (Result FsErr Unit) p b (fun (r : Result FsErr Unit) => scPure (Result FsErr Unit) r)
+def fsAppend : FsPath -> Bytes -> Script (Result FsErr Unit) :=
+  fun (p : FsPath) (b : Bytes) =>
+    scFsAppend (Result FsErr Unit) p b (fun (r : Result FsErr Unit) => scPure (Result FsErr Unit) r)
+def fsReplace : FsPath -> Bytes -> Script (Result FsErr Unit) :=
+  fun (p : FsPath) (b : Bytes) =>
+    scFsReplace (Result FsErr Unit) p b (fun (r : Result FsErr Unit) => scPure (Result FsErr Unit) r)
+def fsList : FsPath -> Nat -> Script (Capped FsErr (List Bytes)) :=
+  fun (p : FsPath) (cap : Nat) =>
+    scFsList (Capped FsErr (List Bytes)) p cap (fun (r : Capped FsErr (List Bytes)) => scPure (Capped FsErr (List Bytes)) r)
+def fsGlob : FsPath -> Bytes -> Nat -> Script (Capped FsErr (List Bytes)) :=
+  fun (dir : FsPath) (pat : Bytes) (cap : Nat) =>
+    scriptMap (Capped FsErr (List Bytes)) (Capped FsErr (List Bytes))
+      (fun (r : Capped FsErr (List Bytes)) =>
+        fold
+          (fun (xs : List Bytes) =>
+            capOk FsErr (List Bytes)
+              (fold (fun (name : Bytes) (acc : List Bytes) => boolIf (fsGlobMatch pat name) (cons name acc) acc) nil xs))
+          (capOver FsErr (List Bytes))
+          (fun (e : FsErr) => capErr FsErr (List Bytes) e)
+          r)
+      (fsList dir cap)
+def fsStat : FsPath -> Bool -> Script (Result FsErr FsStat) :=
+  fun (p : FsPath) (follow : Bool) =>
+    scFsStat (Result FsErr FsStat) p follow (fun (r : Result FsErr FsStat) => scPure (Result FsErr FsStat) r)
+def fsMkdir : FsPath -> Bool -> Script (Result FsErr Unit) :=
+  fun (p : FsPath) (parents : Bool) =>
+    scFsMkdir (Result FsErr Unit) p parents (fun (r : Result FsErr Unit) => scPure (Result FsErr Unit) r)
+def fsRemove : FsPath -> Script (Result FsErr Unit) :=
+  fun (p : FsPath) =>
+    scFsRemove (Result FsErr Unit) p (fun (r : Result FsErr Unit) => scPure (Result FsErr Unit) r)
+def fsCopy : FsPath -> FsPath -> Script (Result FsErr Unit) :=
+  fun (from : FsPath) (to : FsPath) =>
+    scFsCopy (Result FsErr Unit) from to (fun (r : Result FsErr Unit) => scPure (Result FsErr Unit) r)
+def fsMove : FsPath -> FsPath -> Script (Result FsErr Unit) :=
+  fun (from : FsPath) (to : FsPath) =>
+    scFsMove (Result FsErr Unit) from to (fun (r : Result FsErr Unit) => scPure (Result FsErr Unit) r)
+def fsTempdir : Script (Result FsErr FsPath) :=
+  scFsTempdir (Result FsErr FsPath) (fun (r : Result FsErr FsPath) => scPure (Result FsErr FsPath) r)
+
+-- S5 U6 B7 process command defs (section 2.3).
+def procRun : CmdSpec -> Bytes -> Script ProcResult :=
+  fun (spec : CmdSpec) (input : Bytes) =>
+    scProcRun ProcResult spec input (fun (r : ProcResult) => scPure ProcResult r)
+def procPipe : CmdSpec -> Bytes -> CmdSpec -> Script (Prod ProcResult ProcResult) :=
+  fun (spec1 : CmdSpec) (input : Bytes) (spec2 : CmdSpec) =>
+    scProcPipe (Prod ProcResult ProcResult) spec1 input spec2 (fun (r : Prod ProcResult ProcResult) => scPure (Prod ProcResult ProcResult) r)
+
+-- S5 U8 B11 network command defs (section 2.6).
+def httpRequest : HttpReq -> Bytes -> TrustAnchors -> Script (Capped HttpErr HttpResp) :=
+  fun (req : HttpReq) (body : Bytes) (anchors : TrustAnchors) =>
+    scHttpRequest (Capped HttpErr HttpResp) req body anchors (fun (r : Capped HttpErr HttpResp) => scPure (Capped HttpErr HttpResp) r)
+def systemTrust : Nat -> Script (Capped TrustErr TrustAnchors) :=
+  fun (cap : Nat) =>
+    scSystemTrust (Capped TrustErr TrustAnchors) cap (fun (r : Capped TrustErr TrustAnchors) => scPure (Capped TrustErr TrustAnchors) r)
+
+-- S5 U4 decode defs (sections 1.5, 4.5, 6.4, 6.6).
+def fsErrOfCode : Nat -> FsErr :=
+  fun (n : Nat) =>
+    flagIf (natEq n 1) fsNotFound
+    (flagIf (natEq n 2) fsPermission
+    (flagIf (natEq n 3) fsNotDir
+    (flagIf (natEq n 4) fsIsDir
+    (flagIf (natEq n 5) fsExists
+    (flagIf (natEq n 6) fsNotEmpty
+    (flagIf (natEq n 7) fsNoSpace
+    (flagIf (natEq n 8) fsCrossDevice
+    (flagIf (natEq n 9) fsNameTooLong
+    (flagIf (natEq n 10) fsIo
+    (flagIf (natEq n 11) fsLimit
+            (fsOther (natSub n 1000))))))))))))
+def stdioErrOfCode : Nat -> StdioErr :=
+  fun (n : Nat) =>
+    flagIf (natEq n 1) stdioClosed (stdioFailed (natSub n 1000))
+def iso8601ErrOfCode : Nat -> Iso8601Err :=
+  fun (n : Nat) =>
+    flagIf (natEq n 1) iso8601BadSyntax
+    (flagIf (natEq n 2) iso8601BadField
+            iso8601OutOfRange)
+def interruptOfCode : Nat -> Interrupt :=
+  fun (n : Nat) =>
+    flagIf (natEq n 0) sigInt sigTerm
+def respFsPath : Sum Nat FsPath -> Result FsErr FsPath :=
+  fun (r : Sum Nat FsPath) =>
+    either (fun (c : Nat) => resErr FsErr FsPath (fsErrOfCode c))
+           (fun (p : FsPath) => resOk FsErr FsPath p) r
+def respStdio : Sum Nat Unit -> Result StdioErr Unit :=
+  fun (r : Sum Nat Unit) =>
+    either (fun (c : Nat) => resErr StdioErr Unit (stdioErrOfCode c))
+           (fun (u : Unit) => resOk StdioErr Unit u) r
+def respStdin : Sum Nat Bytes -> Capped StdioErr Bytes :=
+  fun (r : Sum Nat Bytes) =>
+    either (fun (c : Nat) => flagIf (natEq c 0) (capOver StdioErr Bytes) (capErr StdioErr Bytes (stdioErrOfCode c)))
+           (fun (b : Bytes) => capOk StdioErr Bytes b) r
+def parseIso8601 : Text -> Result Iso8601Err UtcTime :=
+  fun (t : Text) =>
+    either (fun (c : Nat) => resErr Iso8601Err UtcTime (iso8601ErrOfCode c))
+           (fun (u : UtcTime) => resOk Iso8601Err UtcTime u) (iso8601Parse t)
+
+-- S5 U5 B6 decode defs (section 1.5).
+def fsKindOfCode : Nat -> FsKind :=
+  fun (n : Nat) =>
+    flagIf (natEq n 0) fsKindFile
+    (flagIf (natEq n 1) fsKindDir
+    (flagIf (natEq n 2) fsKindLink
+            fsKindOther))
+def fsStatKind : FsStat -> FsKind :=
+  fun (s : FsStat) => fsKindOfCode (fsStatKindCode s)
+def respFsUnit : Sum Nat Unit -> Result FsErr Unit :=
+  fun (r : Sum Nat Unit) =>
+    either (fun (c : Nat) => resErr FsErr Unit (fsErrOfCode c))
+           (fun (u : Unit) => resOk FsErr Unit u) r
+def respFsBytes : Sum Nat Bytes -> Capped FsErr Bytes :=
+  fun (r : Sum Nat Bytes) =>
+    either (fun (c : Nat) => flagIf (natEq c 0) (capOver FsErr Bytes) (capErr FsErr Bytes (fsErrOfCode c)))
+           (fun (b : Bytes) => capOk FsErr Bytes b) r
+def respFsNames : Sum Nat (List Bytes) -> Capped FsErr (List Bytes) :=
+  fun (r : Sum Nat (List Bytes)) =>
+    either (fun (c : Nat) => flagIf (natEq c 0) (capOver FsErr (List Bytes)) (capErr FsErr (List Bytes) (fsErrOfCode c)))
+           (fun (xs : List Bytes) => capOk FsErr (List Bytes) xs) r
+def respFsStat : Sum Nat FsStat -> Result FsErr FsStat :=
+  fun (r : Sum Nat FsStat) =>
+    either (fun (c : Nat) => resErr FsErr FsStat (fsErrOfCode c))
+           (fun (s : FsStat) => resOk FsErr FsStat s) r
+
+-- S5 U6 B7 decode def (sections 1.5, 6.5): kind 0 procExited, 1 procSignaled,
+-- 2 procSpawnFailed (num is an FsErr code), 3 procTimedOut, each other kind procOver.
+def procResultOf : Nat -> Nat -> Bytes -> Bytes -> ProcResult :=
+  fun (kind : Nat) (num : Nat) (out : Bytes) (err : Bytes) =>
+    flagIf (natEq kind 0) (procExited num out err)
+    (flagIf (natEq kind 1) (procSignaled num out err)
+    (flagIf (natEq kind 2) (procSpawnFailed (fsErrOfCode num))
+    (flagIf (natEq kind 3) (procTimedOut out err)
+            procOver)))
+
+-- S5 U8 B11 decode defs (sections 1.5, 6.7). httpErrOfCode: 1 httpDns, 2 httpConnect,
+-- 3 httpTls (num is a BearSSL error), 4 httpCert (num is a BearSSL X.509 error),
+-- 5 httpTimedOut, 6 httpClosed, 7 httpBadResponse, each other code httpIo (num is an errno).
+def httpErrOfCode : Nat -> Nat -> HttpErr :=
+  fun (code : Nat) (num : Nat) =>
+    flagIf (natEq code 1) httpDns
+    (flagIf (natEq code 2) httpConnect
+    (flagIf (natEq code 3) (httpTls num)
+    (flagIf (natEq code 4) (httpCert num)
+    (flagIf (natEq code 5) httpTimedOut
+    (flagIf (natEq code 6) httpClosed
+    (flagIf (natEq code 7) httpBadResponse
+            (httpIo num)))))))
+-- trustErrOfCode: 1 trustMissing, 2 trustEmpty, 3 trustTooMany, 1000 + e is trustIo e.
+-- trustPemParse gives only the codes 2 and 3.
+def trustErrOfCode : Nat -> TrustErr :=
+  fun (n : Nat) =>
+    flagIf (natEq n 1) trustMissing
+    (flagIf (natEq n 2) trustEmpty
+    (flagIf (natEq n 3) trustTooMany
+            (trustIo (natSub n 1000))))
+-- respHttp: the fault is a pair (code, num). The code 0 is capOver (the runner sends pair 0 0).
+def respHttp : Sum (Prod Nat Nat) HttpResp -> Capped HttpErr HttpResp :=
+  fun (r : Sum (Prod Nat Nat) HttpResp) =>
+    either (fun (c : Prod Nat Nat) => flagIf (natEq (first c) 0) (capOver HttpErr HttpResp) (capErr HttpErr HttpResp (httpErrOfCode (first c) (second c))))
+           (fun (h : HttpResp) => capOk HttpErr HttpResp h) r
+def respTrust : Sum Nat TrustAnchors -> Capped TrustErr TrustAnchors :=
+  fun (r : Sum Nat TrustAnchors) =>
+    either (fun (c : Nat) => flagIf (natEq c 0) (capOver TrustErr TrustAnchors) (capErr TrustErr TrustAnchors (trustErrOfCode c)))
+           (fun (a : TrustAnchors) => capOk TrustErr TrustAnchors a) r
+def trustAnchorsOfPem : Bytes -> Result TrustErr TrustAnchors :=
+  fun (pem : Bytes) =>
+    either (fun (c : Nat) => resErr TrustErr TrustAnchors (trustErrOfCode c))
+           (fun (a : TrustAnchors) => resOk TrustErr TrustAnchors a) (trustPemParse pem)

@@ -11,6 +11,7 @@
 #include "front/check.h"
 #include "front/front.h"
 #include "front/lower.h"
+#include "run/run.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -25,6 +26,7 @@ typedef enum {
   CMD_EXPORT, /* notary-lang S3 U3 */
   CMD_RENAME, /* notary-lang S3 U4 */
   CMD_QUERY, /* notary-lang S3 U4 */
+  CMD_RUN, /* errand-lang S5 U4 */
 } Command;
 
 typedef struct {
@@ -52,11 +54,13 @@ static const struct {
   {"export", CMD_EXPORT},
   {"rename", CMD_RENAME},
   {"query", CMD_QUERY},
+  {"run", CMD_RUN},
 };
 
 static int usage(FILE *err) {
   fputs("usage: langc [--kit] check PROG\n"
         "       langc [--kit] eval PROG NAME [ARGS...]\n"
+        "       langc run PROG NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
@@ -106,7 +110,8 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       /* abi has one form: the name of each entry, one for each line. */
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_EVAL:
-      if (argc < 4) return diag_fail(diag, "USAGE", NULL, "eval needs a definition name");
+    case CMD_RUN:
+      if (argc < 4) return diag_fail(diag, "USAGE", NULL, "%s needs a definition name", opt->command == CMD_RUN ? "run" : "eval");
       opt->entry = argv[3];
       opt->args = argv + 4;
       opt->arg_count = argc - 4;
@@ -157,6 +162,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_QUERY:
     case CMD_CHECK:
     case CMD_EVAL:
+    case CMD_RUN:
     case CMD_BUILD:
     case CMD_ADD:
     case CMD_EXPORT:
@@ -352,21 +358,38 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
   size_t len = 0;
   /* export, rename and query read no file: the Machine holds the domain only. */
   int no_source = opt->command == CMD_EXPORT || opt->command == CMD_RENAME || opt->command == CMD_QUERY;
-  if (!no_source && !read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  if (!no_source && !read_source(arena, opt->prog_path, &text, &len, diag)) return opt->command == CMD_RUN ? 126 : 2;
   DeclList decls;
   Machine machine;
   /* S3 U3 (ruling Q-S3-4 (a)): a parse or check failure of add also gives
      one JSON fault line on stdout. The diag stays for stderr. */
   if (!front_load(arena, opt->prog_path, no_source ? "" : text, len, &decls, diag) || !check_program(arena, &decls, &machine, diag, opt->mode)) {
     if (opt->command == CMD_ADD) add_fault(stdout, diag, "");
-    return 1;
+    return opt->command == CMD_RUN ? 126 : 1;
   }
   switch (opt->command) {
-    case CMD_CHECK:
+    case CMD_CHECK: {
+      uint32_t i;
+      for (i = 0u; i < machine.def_count; i++) {
+        uint64_t budget = 0u;
+        uint64_t cleanup = 0u;
+        if (script_entry_info(&machine, i, &budget, &cleanup)) {
+          uint64_t cleanup_cap = cleanup > RUN_CLEANUP_FUEL_MAX ? RUN_CLEANUP_FUEL_MAX : cleanup;
+          uint64_t peak = budget + RUN_FIXED_BYTES;
+          printf("entry %s budget=%llu cleanup=%llu peak=%llu\n",
+                 machine.defs[i].name,
+                 (unsigned long long)budget,
+                 (unsigned long long)cleanup_cap,
+                 (unsigned long long)peak);
+        }
+      }
       puts("ok");
       return 0;
+    }
     case CMD_EVAL:
       return eval_command(&machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
+    case CMD_RUN:
+      return run_command(&machine, opt->entry, opt->args, opt->arg_count, stderr);
     case CMD_ADD:
       return add_command(opt, arena, text, len, &machine, diag);
     case CMD_EXPORT:
@@ -389,14 +412,16 @@ int main(int argc, char **argv) {
   Options opt;
   int kit = argc > 1 && strcmp(argv[1], "--kit") == 0;
   int dbarg = argc > kit + 2 && strcmp(argv[kit + 1], "--db") == 0 ? 2 : 0;
+  int is_run = argc > kit + dbarg + 1 && strcmp(argv[kit + dbarg + 1], "run") == 0;
   if (!parse_options(argc - kit - dbarg, argv + kit + dbarg, &opt, &diag)) {
     diag_print(&diag, stderr);
-    return usage(stderr);
+    usage(stderr);
+    return is_run ? 126 : 2;
   }
   opt.mode = kit ? CHECK_KIT : CHECK_GUEST;
   opt.db_path = dbarg != 0 ? argv[kit + 2] : "errand.db";
   Arena arena;
-  arena_init(&arena, ARENA_LIMIT_BYTES);
+  arena_init(&arena, opt.command == CMD_RUN ? (size_t)RUN_ARENA_BYTES : ARENA_LIMIT_BYTES);
   int status = run(&opt, &arena, &diag);
   arena_release(&arena);
   if (status != 0 && diag.set) diag_print(&diag, stderr);

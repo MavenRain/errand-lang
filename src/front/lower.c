@@ -835,6 +835,59 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_JSON_ERROR:
   case OP_JSON_PRINT:
     return refuse(l, "an S4 base operation");
+  case OP_FS_PATH:
+  case OP_FS_PATH_OF:
+  case OP_FS_PATH_MAKE:
+  case OP_FS_PATH_BYTES:
+  case OP_UTC_TIME:
+  case OP_UTC_TIME_OF:
+  case OP_UTC_TIME_MICROS:
+  case OP_UTC_TIME_OF_MICROS:
+  case OP_FORMAT_ISO8601:
+  case OP_ISO8601_PARSE:
+  case OP_INSTANT:
+  case OP_INSTANT_OF:
+  case OP_INSTANT_SINCE:
+  case OP_DURATION:
+  case OP_DURATION_OF:
+  case OP_DURATION_OF_NANOS:
+  case OP_DURATION_NANOS:
+  case OP_EXIT_CODE:
+  case OP_EXIT_CODE_OF:
+  case OP_EXIT_CODE_CLAMP:
+  case OP_EXIT_CODE_NAT:
+  case OP_SCRIPT_BIND:
+  case OP_FS_PATH_JOIN:
+  case OP_FS_PATH_PARENT:
+  case OP_FS_PATH_NAME:
+  case OP_FS_PATH_EXT:
+  case OP_FS_GLOB_MATCH:
+  case OP_FS_STAT:
+  case OP_FS_STAT_OF:
+  case OP_FS_STAT_KIND_CODE:
+  case OP_FS_STAT_SIZE:
+  case OP_FS_STAT_MODIFIED:
+  case OP_FS_STAT_MODE:
+  case OP_CMD_SPEC:
+  case OP_CMD_SPEC_OF:
+  case OP_CMD_SPEC_MAKE:
+  case OP_CMD_WITH_CWD:
+  case OP_CMD_WITH_ENV:
+  case OP_CMD_CLEAR_ENV:
+  case OP_HTTP_REQ:
+  case OP_HTTP_REQ_OF:
+  case OP_HTTP_REQ_MAKE:
+  case OP_HTTP_WITH_HEADER:
+  case OP_HTTP_RESP:
+  case OP_HTTP_RESP_OF:
+  case OP_HTTP_RESP_STATUS:
+  case OP_HTTP_RESP_HEADER:
+  case OP_HTTP_RESP_BODY:
+  case OP_TRUST_ANCHORS:
+  case OP_TRUST_ANCHORS_OF:
+  case OP_TRUST_PEM_PARSE:
+  case OP_TRUST_ANCHORS_COUNT:
+    return refuse(l, "an S5 base operation");
   }
   return internal(l, "an unknown operation");
 }
@@ -1589,6 +1642,59 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_JSON_ERROR:
   case OP_JSON_PRINT:
     return refuse(l, "an S4 base operation");
+  case OP_FS_PATH:
+  case OP_FS_PATH_OF:
+  case OP_FS_PATH_MAKE:
+  case OP_FS_PATH_BYTES:
+  case OP_UTC_TIME:
+  case OP_UTC_TIME_OF:
+  case OP_UTC_TIME_MICROS:
+  case OP_UTC_TIME_OF_MICROS:
+  case OP_FORMAT_ISO8601:
+  case OP_ISO8601_PARSE:
+  case OP_INSTANT:
+  case OP_INSTANT_OF:
+  case OP_INSTANT_SINCE:
+  case OP_DURATION:
+  case OP_DURATION_OF:
+  case OP_DURATION_OF_NANOS:
+  case OP_DURATION_NANOS:
+  case OP_EXIT_CODE:
+  case OP_EXIT_CODE_OF:
+  case OP_EXIT_CODE_CLAMP:
+  case OP_EXIT_CODE_NAT:
+  case OP_SCRIPT_BIND:
+  case OP_FS_PATH_JOIN:
+  case OP_FS_PATH_PARENT:
+  case OP_FS_PATH_NAME:
+  case OP_FS_PATH_EXT:
+  case OP_FS_GLOB_MATCH:
+  case OP_FS_STAT:
+  case OP_FS_STAT_OF:
+  case OP_FS_STAT_KIND_CODE:
+  case OP_FS_STAT_SIZE:
+  case OP_FS_STAT_MODIFIED:
+  case OP_FS_STAT_MODE:
+  case OP_CMD_SPEC:
+  case OP_CMD_SPEC_OF:
+  case OP_CMD_SPEC_MAKE:
+  case OP_CMD_WITH_CWD:
+  case OP_CMD_WITH_ENV:
+  case OP_CMD_CLEAR_ENV:
+  case OP_HTTP_REQ:
+  case OP_HTTP_REQ_OF:
+  case OP_HTTP_REQ_MAKE:
+  case OP_HTTP_WITH_HEADER:
+  case OP_HTTP_RESP:
+  case OP_HTTP_RESP_OF:
+  case OP_HTTP_RESP_STATUS:
+  case OP_HTTP_RESP_HEADER:
+  case OP_HTTP_RESP_BODY:
+  case OP_TRUST_ANCHORS:
+  case OP_TRUST_ANCHORS_OF:
+  case OP_TRUST_PEM_PARSE:
+  case OP_TRUST_ANCHORS_COUNT:
+    return refuse(l, "an S5 base operation");
   }
   return internal(l, "an unknown operation");
 }
@@ -1754,6 +1860,8 @@ int lower_program(Machine *m, IrProgram *prog) {
     return diag_fail(m->diag, "OOM", m->def, "out of memory");
   for (i = 0; i < m->def_count; i++) {
     m->fuel = EVAL_FUEL_STEPS;
+    if (m->defs[i].origin == ORIGIN_PROGRAM && script_entry_info(m, i, NULL, NULL))
+      return diag_fail(m->diag, "REFUSE_RUNTIME_CLOSURE", m->defs[i].name, "a function value must exist at run time (HOST-LIMIT)");
     entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e) && !e.result_option;
     if (entry && !lower_entry(m, i, &e, &funcs[n]))
       return 0;

@@ -1,0 +1,12 @@
+-- S5 U7 peak vector: the reservation refusal RUN_RESERVE (design sections
+-- 5.4 and 5.5). The fault rule mmap@1=errno:ENOMEM stops the run before the
+-- first effect, so stdout stays empty.
+def peakOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def peakReserve : Entry :=
+  entryOf 0 0
+    (scriptBind (Result StdioErr Unit) ExitCode
+      (writeStdout b"reserved\n")
+      (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0)))
+    peakOnInt

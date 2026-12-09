@@ -1,0 +1,10 @@
+procExited
+code=0
+out=[okval]
+err=[]
+procExited
+code=0
+out=[ERRAND_PROC_A=1
+ERRAND_PROC_B=2
+]
+err=[]

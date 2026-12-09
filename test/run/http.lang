@@ -1,0 +1,303 @@
+-- S5 U8 B11 HTTP and TLS run vectors: the 8 HttpErr arms, the capOver row,
+-- and plain, TLS, POST, chunked, HEAD, header lookup, cert name and redirect paths.
+
+def defaultOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def finish : ExitCode -> Script ExitCode :=
+  fun (c : ExitCode) => scriptPure ExitCode c
+
+def line : Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (next : Script ExitCode) =>
+    scriptBind Unit ExitCode (writeLine b) (fun (_ : Unit) => next)
+
+def say : Bytes -> Script ExitCode :=
+  fun (b : Bytes) => line b (finish (exitCodeOf 0))
+
+def failStep : Bytes -> Script ExitCode :=
+  fun (msg : Bytes) => line (bytesConcat b"FAIL:" msg) (finish (exitCodeOf 1))
+
+def natShow : Nat -> Bytes :=
+  fun (n : Nat) => textToBytes (intToText (natToInt n))
+
+def emptyTrust : TrustAnchors :=
+  trustAnchorsOf b"\x00\x00\x00\x00"
+
+def hdrOr : Bytes -> Bytes -> HttpResp -> Bytes :=
+  fun (fallback : Bytes) (name : Bytes) (h : HttpResp) =>
+    option fallback (fun (v : Bytes) => v) (httpRespHeader name h)
+
+def httpErrLines : HttpErr -> Bytes :=
+  fun (e : HttpErr) =>
+    fold
+      b"httpDns"
+      b"httpConnect"
+      (fun (_ : Nat) => b"httpTls")
+      (fun (n : Nat) => bytesConcat b"httpCert\n" (natShow n))
+      b"httpTimedOut"
+      b"httpClosed"
+      b"httpBadResponse"
+      (fun (_ : Nat) => b"httpIo")
+      e
+
+def respBasic : HttpResp -> Bytes :=
+  fun (h : HttpResp) =>
+    bytesConcat (natShow (httpRespStatus h))
+      (bytesConcat b"|"
+        (bytesConcat (hdrOr b"-" b"content-type" h)
+          (bytesConcat b"|[" (bytesConcat (httpRespBody h) b"]"))))
+
+def withPort : (Bytes -> Script ExitCode) -> Script ExitCode :=
+  fun (k : Bytes -> Script ExitCode) =>
+    scriptBind (List Bytes) ExitCode argv
+      (fun (xs : List Bytes) =>
+        fold (fun (p : Bytes) (_ : Script ExitCode) => k p) (failStep b"noPort") xs)
+
+def makeUrl : Bytes -> Bytes -> Bytes -> Bytes :=
+  fun (prefix : Bytes) (port : Bytes) (path : Bytes) =>
+    bytesConcat prefix (bytesConcat port path)
+
+def withAnchors : Bytes -> (TrustAnchors -> Script ExitCode) -> Script ExitCode :=
+  fun (pathBytes : Bytes) (k : TrustAnchors -> Script ExitCode) =>
+    option (failStep b"badPath")
+      (fun (p : FsPath) =>
+        scriptBind (Capped FsErr Bytes) ExitCode (fsRead p 4096)
+          (fun (r : Capped FsErr Bytes) =>
+            fold
+              (fun (pem : Bytes) =>
+                resultCase TrustErr TrustAnchors (Script ExitCode)
+                  (fun (_ : TrustErr) => failStep b"badPem")
+                  k
+                  (trustAnchorsOfPem pem))
+              (failStep b"caOver")
+              (fun (_ : FsErr) => failStep b"caRead")
+              r))
+      (fsPath pathBytes)
+
+def runHttp : Option HttpReq -> Bytes -> TrustAnchors -> (HttpResp -> Bytes) -> Script ExitCode :=
+  fun (oreq : Option HttpReq) (body : Bytes) (trust : TrustAnchors) (showOk : HttpResp -> Bytes) =>
+    option (failStep b"badReq")
+      (fun (req : HttpReq) =>
+        scriptBind (Capped HttpErr HttpResp) ExitCode (httpRequest req body trust)
+          (fun (r : Capped HttpErr HttpResp) =>
+            say (fold showOk b"capOver" httpErrLines r)))
+      oreq
+
+-- Arm rows (9): the 8 HttpErr arms and capOver.
+
+def httpDnsFail : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://errand.invalid/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpConnectRefused : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://127.0.0.1:1/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpTlsToPlain : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      withAnchors b"probe/tls-ca.crt.txt" (fun (a : TrustAnchors) =>
+        runHttp (httpReq b"GET" (makeUrl b"https://localhost:" port b"/ok") (durationOf 2000000000) 4096)
+          b"" a respBasic)))
+    defaultOnInt
+
+def httpCertWrongCa : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      withAnchors b"test/run/in/wrong-ca.crt.txt" (fun (a : TrustAnchors) =>
+        runHttp (httpReq b"GET" (makeUrl b"https://localhost:" port b"/ok") (durationOf 2000000000) 4096)
+          b"" a respBasic)))
+    defaultOnInt
+
+def httpStall : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/stall") (durationOf 200000000) 4096)
+        b"" emptyTrust respBasic))
+    defaultOnInt
+
+def httpEarlyClose : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      withAnchors b"probe/tls-ca.crt.txt" (fun (a : TrustAnchors) =>
+        runHttp (httpReq b"GET" (makeUrl b"https://localhost:" port b"/close") (durationOf 2000000000) 4096)
+          b"" a respBasic)))
+    defaultOnInt
+
+def httpBadHead : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/bad") (durationOf 2000000000) 4096)
+        b"" emptyTrust respBasic))
+    defaultOnInt
+
+def httpSocketFail : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://127.0.0.1:1/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpOver : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/big") (durationOf 2000000000) 1024)
+        b"" emptyTrust respBasic))
+    defaultOnInt
+
+-- Other rows (8): plain, TLS, POST echo, chunked, HEAD, header lookup, cert name and redirect.
+
+def httpGetPlain : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+        b"" emptyTrust respBasic))
+    defaultOnInt
+
+def httpGetTls : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      withAnchors b"probe/tls-ca.crt.txt" (fun (a : TrustAnchors) =>
+        runHttp (httpReq b"GET" (makeUrl b"https://localhost:" port b"/ok") (durationOf 2000000000) 4096)
+          b"" a respBasic)))
+    defaultOnInt
+
+def httpPostEcho : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp
+        (bind (httpReq b"POST" (makeUrl b"http://127.0.0.1:" port b"/echo") (durationOf 2000000000) 4096)
+          (fun (r0 : HttpReq) => httpWithHeader b"X-Test" b"errand-val" r0))
+        b"hello-post"
+        emptyTrust
+        (fun (h : HttpResp) =>
+          bytesConcat (natShow (httpRespStatus h))
+            (bytesConcat b"|"
+              (bytesConcat (hdrOr b"-" b"x-method" h)
+                (bytesConcat b"|"
+                  (bytesConcat (hdrOr b"-" b"x-echo" h)
+                    (bytesConcat b"|[" (bytesConcat (httpRespBody h) b"]")))))))))
+    defaultOnInt
+
+def httpChunked : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/chunked") (durationOf 2000000000) 4096)
+        b"" emptyTrust
+        (fun (h : HttpResp) =>
+          bytesConcat (natShow (httpRespStatus h))
+            (bytesConcat b"|"
+              (bytesConcat (natShow (bytesLen (httpRespBody h)))
+                (bytesConcat b"|[" (bytesConcat (httpRespBody h) b"]")))))))
+    defaultOnInt
+
+def httpHead : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"HEAD" (makeUrl b"http://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+        b"" emptyTrust
+        (fun (h : HttpResp) =>
+          bytesConcat (natShow (httpRespStatus h))
+            (bytesConcat b"|"
+              (bytesConcat (hdrOr b"-" b"content-length" h)
+                (bytesConcat b"|" (natShow (bytesLen (httpRespBody h)))))))))
+    defaultOnInt
+
+def httpHeaderLookup : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+        b"" emptyTrust
+        (fun (h : HttpResp) =>
+          bytesConcat (hdrOr b"none" b"X-Fixture" h)
+            (bytesConcat b"|"
+              (bytesConcat (hdrOr b"none" b"x-fixture" h)
+                (bytesConcat b"|" (hdrOr b"none" b"X-Missing" h)))))))
+    defaultOnInt
+
+def httpCertName : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      withAnchors b"probe/tls-ca.crt.txt" (fun (a : TrustAnchors) =>
+        runHttp (httpReq b"GET" (makeUrl b"https://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+          b"" a respBasic)))
+    defaultOnInt
+
+def httpRedirectNotFollowed : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/redirect") (durationOf 2000000000) 4096)
+        b"" emptyTrust
+        (fun (h : HttpResp) =>
+          bytesConcat (natShow (httpRespStatus h))
+            (bytesConcat b"\n" (hdrOr b"-" b"location" h)))))
+    defaultOnInt
+
+-- S5 U9 errno-map mutation vectors (connect and socket IO errno arms).
+
+def httpConnectNetUnreach : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://127.0.0.1:1/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpConnectHostUnreach : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://127.0.0.1:1/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpConnectAddrNotAvail : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://127.0.0.1:1/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpConnectNetDown : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://127.0.0.1:1/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpConnectHostDown : Entry :=
+  entryOf 65536 0
+    (runHttp (httpReq b"GET" b"http://127.0.0.1:1/ok" (durationOf 2000000000) 4096)
+      b"" emptyTrust respBasic)
+    defaultOnInt
+
+def httpSendTimedOut : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+        b"" emptyTrust respBasic))
+    defaultOnInt
+
+def httpSendConnReset : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+        b"" emptyTrust respBasic))
+    defaultOnInt
+
+def httpSendEpipe : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+        b"" emptyTrust respBasic))
+    defaultOnInt
+
+def httpSendNotConn : Entry :=
+  entryOf 65536 0
+    (withPort (fun (port : Bytes) =>
+      runHttp (httpReq b"GET" (makeUrl b"http://127.0.0.1:" port b"/ok") (durationOf 2000000000) 4096)
+        b"" emptyTrust respBasic))
+    defaultOnInt

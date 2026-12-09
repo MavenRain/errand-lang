@@ -1,0 +1,124 @@
+-- S5 U8 B11 TrustAnchors and systemTrust run vectors: the 4 TrustErr arms,
+-- the capOver row, and PEM parse and count paths.
+
+def defaultOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def finish : ExitCode -> Script ExitCode :=
+  fun (c : ExitCode) => scriptPure ExitCode c
+
+def line : Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (next : Script ExitCode) =>
+    scriptBind Unit ExitCode (writeLine b) (fun (_ : Unit) => next)
+
+def say : Bytes -> Script ExitCode :=
+  fun (b : Bytes) => line b (finish (exitCodeOf 0))
+
+def natShow : Nat -> Bytes :=
+  fun (n : Nat) => textToBytes (intToText (natToInt n))
+
+def dupB : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+def repeat257 : Bytes -> Bytes :=
+  fun (b : Bytes) =>
+    (fun (b2 : Bytes) =>
+      (fun (b4 : Bytes) =>
+        (fun (b8 : Bytes) =>
+          (fun (b16 : Bytes) =>
+            (fun (b32 : Bytes) =>
+              (fun (b64 : Bytes) =>
+                (fun (b128 : Bytes) =>
+                  (fun (b256 : Bytes) => bytesConcat b256 b)
+                  (bytesConcat b128 b128))
+                (bytesConcat b64 b64))
+              (bytesConcat b32 b32))
+            (bytesConcat b16 b16))
+          (bytesConcat b8 b8))
+        (bytesConcat b4 b4))
+      (bytesConcat b2 b2))
+    (bytesConcat b b)
+
+def testCaPem : Bytes :=
+  b"-----BEGIN CERTIFICATE-----\nMIIBdzCCARygAwIBAgIUMrU26j8cERbA4Rj59BhqXQh1hP8wCgYIKoZIzj0EAwIw\nGTEXMBUGA1UEAwwOZXJyYW5kLXRlc3QtY2EwHhcNMjYxMjA4MDU1MjQ0WhcNNDYx\nMjAzMDU1MjQ0WjAZMRcwFQYDVQQDDA5lcnJhbmQtdGVzdC1jYTBZMBMGByqGSM49\nAgEGCCqGSM49AwEHA0IABB6mtbwZkpdjv2jqDiPbJlyI7NQ8rzFtC25hnTTO10he\nB/dqiSrJkQePNfEwSl1rfIgicFoo4sWhVFnqazKxspSjQjBAMA8GA1UdEwEB/wQF\nMAMBAf8wDgYDVR0PAQH/BAQDAgEGMB0GA1UdDgQWBBRpVjNdsX9B/c6WbnOHdbW0\ndqSSxDAKBggqhkjOPQQDAgNJADBGAiEAhRy1umuKr8SrZQTuBg+kQdED9Dejq7Ol\nEzI/+DsVEScCIQD0Hvs9i7Nc83wUhyGQL6FrncoxESAA44CAWmBtoA4SyA==\n-----END CERTIFICATE-----\n"
+
+def emptyTrust : TrustAnchors :=
+  trustAnchorsOf b"\x00\x00\x00\x00"
+
+def trustErrName : TrustErr -> Bytes :=
+  fun (e : TrustErr) =>
+    fold b"trustMissing" b"trustEmpty" b"trustTooMany" (fun (_ : Nat) => b"trustIo") e
+
+def showTrustCap : Capped TrustErr TrustAnchors -> Bytes :=
+  fun (r : Capped TrustErr TrustAnchors) =>
+    fold
+      (fun (a : TrustAnchors) => bytesConcat b"ok:" (natShow (trustAnchorsCount a)))
+      b"capOver"
+      trustErrName
+      r
+
+def showTrustRes : Result TrustErr TrustAnchors -> Bytes :=
+  fun (r : Result TrustErr TrustAnchors) =>
+    resultCase TrustErr TrustAnchors Bytes
+      trustErrName
+      (fun (a : TrustAnchors) => bytesConcat b"ok:" (natShow (trustAnchorsCount a)))
+      r
+
+def runSysTrust : Nat -> Script ExitCode :=
+  fun (cap : Nat) =>
+    scriptBind (Capped TrustErr TrustAnchors) ExitCode (systemTrust cap)
+      (fun (r : Capped TrustErr TrustAnchors) => say (showTrustCap r))
+
+-- Arm rows (5): the 4 TrustErr arms and capOver.
+
+def trustFileMissing : Entry :=
+  entryOf 16384 0 (runSysTrust 16384) defaultOnInt
+
+def trustFileEmpty : Entry :=
+  entryOf 16384 0 (runSysTrust 16384) defaultOnInt
+
+def trustPemTooMany : Entry :=
+  entryOf 0 0
+    (say (showTrustRes (trustAnchorsOfPem (repeat257 testCaPem))))
+    defaultOnInt
+
+def trustReadIo : Entry :=
+  entryOf 16384 0 (runSysTrust 16384) defaultOnInt
+
+def trustOver : Entry :=
+  entryOf 64 0 (runSysTrust 16) defaultOnInt
+
+-- Other rows (4): file load, default list missing, PEM empty and anchor count.
+
+def trustFromFile : Entry :=
+  entryOf 16384 0 (runSysTrust 16384) defaultOnInt
+
+def trustListMissing : Entry :=
+  entryOf 16384 0 (runSysTrust 16384) defaultOnInt
+
+def trustPemEmpty : Entry :=
+  entryOf 0 0
+    (line (showTrustRes (trustAnchorsOfPem b""))
+      (say (showTrustRes (trustAnchorsOfPem b"# no cert\n"))))
+    defaultOnInt
+
+def trustCount : Entry :=
+  entryOf 0 0
+    (line (natShow (trustAnchorsCount emptyTrust))
+      (line (showTrustRes (trustAnchorsOfPem testCaPem))
+        (say (showTrustRes (trustAnchorsOfPem (dupB testCaPem))))))
+    defaultOnInt
+
+-- S5 U9 errno-map mutation vectors (ENOTDIR and open trustIo in systemTrust).
+
+def trustFileNotDir : Entry :=
+  entryOf 16384 0 (runSysTrust 16384) defaultOnInt
+
+def trustOpenDenied : Entry :=
+  entryOf 16384 0 (runSysTrust 16384) defaultOnInt

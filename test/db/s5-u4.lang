@@ -1,0 +1,43 @@
+-- S5 U4 DB roundtrip fixture: U4 carriers, pure ops, sums, commands and Entry def.
+def canonPath : FsPath := fsPathOf b"/tmp/sample"
+def canonUtc : UtcTime := utcTimeOf 62135596800000000
+def canonDur : Duration := durationOf 1000000
+def canonCode : ExitCode := exitCodeOf 7
+
+def opFsPath : Bytes -> Option FsPath := fun (b : Bytes) => fsPath b
+def opFsPathBytes : FsPath -> Bytes := fun (p : FsPath) => fsPathBytes p
+def opUtcMicros : UtcTime -> Nat := fun (t : UtcTime) => utcTimeMicros t
+def opUtcOfMicros : Nat -> Option UtcTime := fun (n : Nat) => utcTimeOfMicros n
+def opFormatIso : UtcTime -> Text := fun (t : UtcTime) => formatIso8601 t
+def opParseIso : Text -> Result Iso8601Err UtcTime := fun (s : Text) => parseIso8601 s
+def opInstantSince : Instant -> Instant -> Duration := fun (a : Instant) (b : Instant) => instantSince a b
+def opDurOfNanos : Nat -> Duration := fun (n : Nat) => durationOfNanos n
+def opDurNanos : Duration -> Nat := fun (d : Duration) => durationNanos d
+def opExitClamp : Nat -> ExitCode := fun (n : Nat) => exitCodeClamp n
+def opExitNat : ExitCode -> Nat := fun (c : ExitCode) => exitCodeNat c
+
+def sumFsErr : FsErr := fsNotFound
+def sumStdioErr : StdioErr := stdioClosed
+def sumIsoErr : Iso8601Err := iso8601BadSyntax
+def sumInterrupt : Interrupt := sigInt
+def sumCapped : Capped FsErr Bytes := capOver FsErr Bytes
+
+def decFsErr : Nat -> FsErr := fun (n : Nat) => fsErrOfCode n
+def decStdioErr : Nat -> StdioErr := fun (n : Nat) => stdioErrOfCode n
+def decIsoErr : Nat -> Iso8601Err := fun (n : Nat) => iso8601ErrOfCode n
+def decInt : Nat -> Interrupt := fun (n : Nat) => interruptOfCode n
+def decRespFsPath : Sum Nat FsPath -> Result FsErr FsPath := fun (r : Sum Nat FsPath) => respFsPath r
+def decRespStdio : Sum Nat Unit -> Result StdioErr Unit := fun (r : Sum Nat Unit) => respStdio r
+
+def dbScriptEntry : Entry :=
+  entryOf 4096 16
+    (scriptBind (List Bytes) ExitCode argv (fun (_ : List Bytes) =>
+      scriptBind (Option Bytes) ExitCode (env b"HOME") (fun (_ : Option Bytes) =>
+        scriptBind (Result FsErr FsPath) ExitCode cwd (fun (_ : Result FsErr FsPath) =>
+          scriptBind (Result StdioErr Unit) ExitCode (writeStdout b"ok") (fun (_ : Result StdioErr Unit) =>
+            scriptBind (Result StdioErr Unit) ExitCode (writeStderr b"err") (fun (_ : Result StdioErr Unit) =>
+              scriptBind UtcTime ExitCode utcNow (fun (_ : UtcTime) =>
+                scriptBind Instant ExitCode monotonicNow (fun (_ : Instant) =>
+                  scriptBind Unit ExitCode (sleepBounded canonDur) (fun (_ : Unit) =>
+                    scriptMap Nat ExitCode exitCodeClamp (scriptPure Nat 0))))))))))
+    (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))

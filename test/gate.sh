@@ -20,7 +20,16 @@ done
 echo "examples: $count checked, $fail failed"
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/langc-gate.XXXXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+fixture_pid=""
+gate_cleanup() {
+  if [ -n "$fixture_pid" ]; then
+    kill "$fixture_pid" 2>/dev/null || true
+    wait "$fixture_pid" 2>/dev/null || true
+    fixture_pid=""
+  fi
+  rm -rf "$tmp"
+}
+trap gate_cleanup EXIT
 awk 'BEGIN { printf "def deep : Nat := " } { } END {
   for (i = 0; i < 1100; i++) printf "("; printf "1"; for (i = 0; i < 1100; i++) printf ")"; print "" }' </dev/null >"$tmp/deep.lang"
 
@@ -226,11 +235,15 @@ echo "ir: $irs lowered"
 # static bound (S3).
 irrefusals=0
 ir_refused() {
+  case "$1" in
+    */*) irp="$1" ;;
+    *) irp="test/ir/$1" ;;
+  esac
   status=0
-  build/langc --kit check "test/ir/$1" > /dev/null 2>&1 || status=$?
+  build/langc --kit check "$irp" > /dev/null 2>&1 || status=$?
   [ "$status" -eq 0 ] || { echo "FAIL $1: check exit $status"; fail=$((fail + 1)); }
   status=0
-  first=$(build/langc --kit ir "test/ir/$1" 2>&1 > /dev/null) || status=$?
+  first=$(build/langc --kit ir "$irp" 2>&1 > /dev/null) || status=$?
   case "$status:$first" in
     "1:langc: $2"*) ;;
     *) echo "FAIL $1: want exit 1 and $2, got exit $status: $first"; fail=$((fail + 1)) ;;
@@ -255,6 +268,36 @@ ir_refused b4-pattern.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S
 ir_refused b5-json.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
 ir_refused b10-crypto.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
 ir_refused b10-base64.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
+ir_refused s5-u4-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused s5-u4-script.lang "REFUSE_RUNTIME_CLOSURE: bad: a fold over the function-field family Script"
+ir_refused test/run/env.lang "REFUSE_RUNTIME_CLOSURE: hello: a function value must exist at run time"
+ir_refused test/run/time.lang "REFUSE_LOWER: isoIsOkMicros: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/run/law.lang "REFUSE_RUNTIME_CLOSURE: lawLeftA: a function value must exist at run time"
+ir_refused test/run/limits.lang "REFUSE_LOWER: burnOn: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/db/s5-u4.lang "REFUSE_RUNTIME_CLOSURE: dbScriptEntry: a function value must exist at run time"
+ir_refused s5-u5-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused test/db/s5-u5.lang "REFUSE_RUNTIME_CLOSURE: dbFsEntry: a function value must exist at run time"
+ir_refused test/eval/b6-path.lang "REFUSE_LOWER: t_fspath_bounds: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/run/fs.lang "REFUSE_LOWER: natSame: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b7-cmdspec.lang "REFUSE_LOWER: t_cmdspec_valid: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/run/proc.lang "REFUSE_RUNTIME_CLOSURE: procExit3: a function value must exist at run time"
+ir_refused s5-u6-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused test/db/s5-u6.lang "REFUSE_RUNTIME_CLOSURE: dbProcEntry: a function value must exist at run time"
+ir_refused test/db/s5-u7.lang "REFUSE_RUNTIME_CLOSURE: dbStdinEntry: a function value must exist at run time"
+ir_refused test/run/stdin.lang "REFUSE_RUNTIME_CLOSURE: stdinOver: a function value must exist at run time"
+ir_refused test/run/signal.lang "REFUSE_RUNTIME_CLOSURE: sigIntHandler: a function value must exist at run time"
+ir_refused test/run/peak/empty.lang "REFUSE_RUNTIME_CLOSURE: peakEmpty: a function value must exist at run time"
+ir_refused test/run/peak/reserve.lang "REFUSE_RUNTIME_CLOSURE: peakReserve: a function value must exist at run time"
+ir_refused test/run/peak/over.lang "REFUSE_RUNTIME_CLOSURE: peakOver: a function value must exist at run time"
+ir_refused test/run/peak/full.lang "REFUSE_RUNTIME_CLOSURE: peakFull: a function value must exist at run time"
+ir_refused test/run/peak/arena.lang "REFUSE_LOWER: burnOn: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b11-http.lang "REFUSE_LOWER: t_httpreq_valid: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b11-trust.lang "REFUSE_LOWER: natEqB: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b11-trust-pem.lang "REFUSE_LOWER: natEqB: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused s5-u8-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused test/db/s5-u8.lang "REFUSE_RUNTIME_CLOSURE: dbHttpEntry: a function value must exist at run time"
+ir_refused test/run/http.lang "REFUSE_RUNTIME_CLOSURE: httpDnsFail: a function value must exist at run time"
+ir_refused test/run/trust.lang "REFUSE_RUNTIME_CLOSURE: trustFileMissing: a function value must exist at run time"
 status=0
 first=$(build/langc --kit build test/ir/wtype-closure.lang -o "$tmp/wtype-closure.wasm" 2>&1) || status=$?
 case "$status:$first" in
@@ -461,6 +504,24 @@ got=$(build/probe/hash-probe 2>&1) || status=$?
 case "$status:$got" in
   "0:PROBE OK poseidon2-bn254 kat3 0bb61d24daca55eebcb1929a82650f328134334da98ea4f847f760054f4a3033 sponge "*) echo "hash: $got" ;;
   *) echo "FAIL hash-probe: exit $status, $got"; fail=$((fail + 1)) ;;
+esac
+
+# S5 U2 TLS probe (Q-S5-1 (a), Q-S5-5 (a), Q-S5-7 (a)): TinyCC builds BearSSL 0.6
+# (portable C subset) and runs in-memory and loopback handshakes plus 2 controls;
+# flipping 1 byte of the test CA must fail with exit 1.
+status=0
+got=$(build/probe/tls-probe probe/tls-ca.crt.txt 2>&1) || status=$?
+case "$status:$got" in
+  "0:PROBE OK tls bearssl-0.6 mem ok loopback ok ctrl-ta 62 ctrl-host 56") echo "tls: $got" ;;
+  *) echo "FAIL tls-probe: exit $status, $got"; fail=$((fail + 1)) ;;
+esac
+awk '{ if (NR == 5) { sub(/ABB6mtbw/, "ABB7mtbw") } print }' probe/tls-ca.crt.txt > "$tmp/bad-ca.crt.txt"
+! cmp -s probe/tls-ca.crt.txt "$tmp/bad-ca.crt.txt" || { echo "FAIL tls-probe neg: ca unchanged"; fail=$((fail + 1)); }
+status=0
+got=$(build/probe/tls-probe "$tmp/bad-ca.crt.txt" 2>&1) || status=$?
+case "$status:$got" in
+  "1:PROBE FAIL "*) ;;
+  *) echo "FAIL tls-probe neg: exit $status, $got"; fail=$((fail + 1)) ;;
 esac
 
 # The codebase database of S3 U2: build/dbtool (test/dbtool.c, src/db/).
@@ -1097,7 +1158,439 @@ mkdir -p "$tmp/s30dir"
   build/langc --db "$tmp/s30b.db" add "$tmp/s30dir/program.lang" >> "$tmp/s30.out" 2>&1 &&
   [ "$(e5list "$tmp/s30a.db")" = "$(e5list "$tmp/s30b.db")" ]; } ||
   { echo "FAIL s4 b5 db roundtrip: $(head -4 "$tmp/s30.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (31): S5 U4 Script carriers, pure ops, sums, commands and Entry DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s31dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s31a.db" add test/db/s5-u4.lang > "$tmp/s31.out" 2>&1 &&
+  build/langc --db "$tmp/s31a.db" export "$tmp/s31dir" >> "$tmp/s31.out" 2>&1 &&
+  build/langc --db "$tmp/s31b.db" add "$tmp/s31dir/program.lang" >> "$tmp/s31.out" 2>&1 &&
+  [ "$(e5list "$tmp/s31a.db")" = "$(e5list "$tmp/s31b.db")" ]; } ||
+  { echo "FAIL s5 u4 db roundtrip: $(head -4 "$tmp/s31.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (32): S5 U5 B6 pure ops, FsStat, FsKind, decoders and B6 commands DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s32dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s32a.db" add test/db/s5-u5.lang > "$tmp/s32.out" 2>&1 &&
+  build/langc --db "$tmp/s32a.db" export "$tmp/s32dir" >> "$tmp/s32.out" 2>&1 &&
+  build/langc --db "$tmp/s32b.db" add "$tmp/s32dir/program.lang" >> "$tmp/s32.out" 2>&1 &&
+  [ "$(e5list "$tmp/s32a.db")" = "$(e5list "$tmp/s32b.db")" ]; } ||
+  { echo "FAIL s5 u5 db roundtrip: $(head -4 "$tmp/s32.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (33): S5 U6 B7 CmdSpec, pure ops, ProcResult, decoder and B7 commands DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s33dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s33a.db" add test/db/s5-u6.lang > "$tmp/s33.out" 2>&1 &&
+  build/langc --db "$tmp/s33a.db" export "$tmp/s33dir" >> "$tmp/s33.out" 2>&1 &&
+  build/langc --db "$tmp/s33b.db" add "$tmp/s33dir/program.lang" >> "$tmp/s33.out" 2>&1 &&
+  [ "$(e5list "$tmp/s33a.db")" = "$(e5list "$tmp/s33b.db")" ]; } ||
+  { echo "FAIL s5 u6 db roundtrip: $(head -4 "$tmp/s33.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (34): S5 U7 readStdin command and respStdin decoder DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s34dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s34a.db" add test/db/s5-u7.lang > "$tmp/s34.out" 2>&1 &&
+  build/langc --db "$tmp/s34a.db" export "$tmp/s34dir" >> "$tmp/s34.out" 2>&1 &&
+  build/langc --db "$tmp/s34b.db" add "$tmp/s34dir/program.lang" >> "$tmp/s34.out" 2>&1 &&
+  [ "$(e5list "$tmp/s34a.db")" = "$(e5list "$tmp/s34b.db")" ]; } ||
+  { echo "FAIL s5 u7 db roundtrip: $(head -4 "$tmp/s34.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+# Row (35): S5 U8 B11 HttpReq, HttpResp, TrustAnchors, pure ops, HttpErr, TrustErr, decoders and B11 commands DB roundtrip.
+dbrows=$((dbrows + 1))
+mkdir -p "$tmp/s35dir"
+{ command -v sqlite3 > /dev/null 2>&1 &&
+  build/langc --db "$tmp/s35a.db" add test/db/s5-u8.lang > "$tmp/s35.out" 2>&1 &&
+  build/langc --db "$tmp/s35a.db" export "$tmp/s35dir" >> "$tmp/s35.out" 2>&1 &&
+  build/langc --db "$tmp/s35b.db" add "$tmp/s35dir/program.lang" >> "$tmp/s35.out" 2>&1 &&
+  [ "$(e5list "$tmp/s35a.db")" = "$(e5list "$tmp/s35b.db")" ]; } ||
+  { echo "FAIL s5 u8 db roundtrip: $(head -4 "$tmp/s35.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
 echo "db rows: $dbrows checked"
+
+# S5 run vectors (design sections 3.2, 3.3, 5.5, 7.1 to 7.4).
+# Check entry lines printed by `langc check` (final peak constants verified in U7).
+run_check_files=0
+for rfile in test/run/*.lang test/run/peak/*.lang; do
+  status=0
+  build/langc check "$rfile" >"$tmp/rcheck.out" 2>"$tmp/rcheck.err" || status=$?
+  run_check_files=$((run_check_files + 1))
+  if [ "$status" -ne 0 ] || [ "$(tail -n 1 "$tmp/rcheck.out")" != "ok" ]; then
+    echo "FAIL run check $rfile: exit $status $(head -n 1 "$tmp/rcheck.err")"
+    fail=$((fail + 1))
+  else
+    r_bad=$(awk '$0 != "ok" && $0 !~ /^entry [A-Za-z0-9_]+ budget=[0-9]+ cleanup=[0-9]+ peak=[0-9]+$/ { print; exit 1 }' "$tmp/rcheck.out" || true)
+    if [ -n "$r_bad" ]; then
+      echo "FAIL run check $rfile: bad entry line: $r_bad"
+      fail=$((fail + 1))
+    fi
+  fi
+done
+# Verify cleanup cap (500 -> 256) and entry line format on test/run/env.lang.
+build/langc check test/run/env.lang >"$tmp/envcheck.out" 2>/dev/null || true
+if ! rg -q '^entry hello budget=0 cleanup=0 peak=572208258$' "$tmp/envcheck.out" ||
+   ! rg -q '^entry stderrClosed budget=0 cleanup=256 peak=572208258$' "$tmp/envcheck.out"; then
+  echo "FAIL run check entry lines on test/run/env.lang"
+  fail=$((fail + 1))
+fi
+
+# Verify langc run start refusals give exit 126 (usage, IO, check refusal).
+status=0
+build/langc run test/run/env.lang >/dev/null 2>&1 || status=$?
+[ "$status" -eq 126 ] || { echo "FAIL run usage exit: want 126, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc run test/run/no-such-file.lang foo >/dev/null 2>&1 || status=$?
+[ "$status" -eq 126 ] || { echo "FAIL run IO exit: want 126, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc run test/check/entry-budget-over.lang tooBig >/dev/null 2>&1 || status=$?
+[ "$status" -eq 126 ] || { echo "FAIL run check refusal exit: want 126, got $status"; fail=$((fail + 1)); }
+
+# Verify every expected stdout file in test/run/out/ has a row in test/run/expect.tsv,
+# and every non-none arm row in test/run/arms.tsv matches test/run/expect.tsv.
+for rout in test/run/out/*.txt; do
+  rbase=$(basename "$rout" .txt)
+  if ! awk -F '\t' -v v="$rbase" '$0 !~ /^#/ && NF >= 1 && $1 == v { found=1 } END { exit !found }' test/run/expect.tsv; then
+    echo "FAIL run expect.tsv: missing row for test/run/out/$rbase.txt"
+    fail=$((fail + 1))
+  fi
+done
+# Arm-table gate row (S5 U9, design section 7.1): reads the 8 sums and Capped
+# count from domain/domain.lang, runner codes from src/run/codes.h, and verifies
+# test/run/arms.tsv against test/run/expect.tsv and test/run/out/.
+awk '
+BEGIN {
+  sums["FsErr"] = 1; sums["StdioErr"] = 1; sums["ProcResult"] = 1
+  sums["HttpErr"] = 1; sums["TrustErr"] = 1; sums["Iso8601Err"] = 1
+  sums["Interrupt"] = 1; sums["Capped"] = 1
+  cap_want = 0; cap_got = 0; seen_script = 0; code_count = 0
+  req_arm_count = 0; arm_rows = 0; errs = 0
+}
+function bad(msg) {
+  print "FAIL arm table: " msg
+  errs++
+}
+FILENAME == ARGV[1] {
+  if ($1 == "family" && ($2 in sums)) {
+    sum = $2
+    seen_sum[sum] = 1
+    if (index($0, ":=") == 0) {
+      bad("family line for " sum " has no :=")
+      next
+    }
+    rhs = $0
+    sub(/^[^=]*:= */, "", rhs)
+    n = split(rhs, parts, / *\| */)
+    for (i = 1; i <= n; i++) {
+      tok = parts[i]
+      sub(/^[ \t]+/, "", tok)
+      sub(/[ \t].*$/, "", tok)
+      if (tok !~ /^[A-Za-z][A-Za-z0-9_]*$/) {
+        bad("bad constructor token [" tok "] in family " sum)
+        continue
+      }
+      valid_arm[sum, tok] = 1
+      if (sum != "Capped") {
+        req_arm[sum, tok] = 1
+        req_arm_count++
+      }
+    }
+  } else if ($1 == "family" && $2 == "Script") {
+    seen_script = 1
+    s = $0
+    while (match(s, /(^|[^A-Za-z0-9_])Capped([^A-Za-z0-9_]|$)/)) {
+      cap_want++
+      s = substr(s, RSTART + RLENGTH - 1)
+    }
+  }
+  next
+}
+FILENAME == ARGV[2] {
+  if ($0 ~ /^RUN_CODE\(/) {
+    c = $0
+    sub(/^RUN_CODE\(/, "", c)
+    sub(/,.*$/, "", c)
+    gsub(/[ \t]/, "", c)
+    if (c !~ /^RUN_[A-Z0-9_]+$/) {
+      bad("bad RUN_CODE name [" c "] in src/run/codes.h")
+    } else {
+      valid_code[c] = 1
+      req_code[c] = 1
+      code_count++
+    }
+  }
+  next
+}
+FILENAME == ARGV[3] {
+  if ($0 == "" || $0 ~ /^#/) next
+  nf = split($0, f, "\t")
+  if (nf != 10) next
+  exp_file[f[1]] = f[2]
+  exp_bin[f[1]] = f[3]
+  exp_fault[f[1]] = f[4]
+  exp_err[f[1]] = f[9]
+  next
+}
+FILENAME == ARGV[4] {
+  if ($0 == "" || $0 ~ /^#/) next
+  nf = split($0, a, "\t")
+  if (nf != 8) {
+    bad("arms.tsv line " FNR " has " nf " columns (want 8)")
+    next
+  }
+  for (i = 1; i <= 8; i++) {
+    if (a[i] == "") {
+      bad("arms.tsv line " FNR " has empty column " i)
+      next
+    }
+  }
+  a_sum = a[1]; a_arm = a[2]; a_cmd = a[3]; a_unit = a[4]
+  a_file = a[5]; a_vec = a[6]; a_fix = a[7]; a_spec = a[8]
+  arm_rows++
+  key = a_sum SUBSEP a_arm SUBSEP a_cmd
+  if (key in seen_key) {
+    bad("duplicate key " a_sum "/" a_arm "/" a_cmd)
+  } else {
+    seen_key[key] = 1
+  }
+  if (a_sum == "RunCode") {
+    if (!(a_arm in valid_code)) {
+      bad("unknown runner code " a_arm)
+    } else {
+      got_code[a_arm]++
+    }
+  } else if (a_sum in sums) {
+    if (!((a_sum SUBSEP a_arm) in valid_arm)) {
+      bad("unknown arm " a_sum "/" a_arm)
+    } else if (a_sum == "Capped") {
+      if (a_arm == "capOver") cap_got++
+    } else {
+      got_arm[a_sum, a_arm]++
+    }
+  } else {
+    bad("unknown sum " a_sum)
+  }
+  if (a_fix == "none") {
+    if (!(a_sum == "RunCode" && a_arm == "RUN_INTERNAL")) {
+      bad("disallowed none fixture for " a_sum "/" a_arm)
+    }
+  } else if (a_fix == "real" || a_fix == "fault" || a_fix == "pure") {
+    if (!(a_vec in exp_file) || exp_file[a_vec] != a_file) {
+      bad("missing expect.tsv row for " a_sum "/" a_arm " (" a_vec " in " a_file ")")
+    } else {
+      if (a_fix == "fault") {
+        if (a_spec == "-" || exp_bin[a_vec] != "langc-fault" || exp_fault[a_vec] != a_spec) {
+          bad("expect.tsv bin/fault mismatch for " a_sum "/" a_arm " (" a_vec "): want langc-fault/" a_spec ", got " exp_bin[a_vec] "/" exp_fault[a_vec])
+        }
+      } else {
+        if (a_spec != "-" || exp_bin[a_vec] != "langc" || exp_fault[a_vec] != "-") {
+          bad("expect.tsv bin/fault mismatch for " a_sum "/" a_arm " (" a_vec "): want langc/-, got " exp_bin[a_vec] "/" exp_fault[a_vec])
+        }
+      }
+      if (a_sum == "RunCode" && exp_err[a_vec] != a_arm) {
+        bad("expect.tsv err mismatch for RunCode/" a_arm " (" a_vec "): got " exp_err[a_vec])
+      }
+    }
+    if (a_sum != "RunCode") {
+      outpath = "test/run/out/" a_vec ".txt"
+      found_line = 0
+      while ((rc = (getline oline < outpath)) > 0) {
+        if (oline == a_arm) found_line = 1
+      }
+      close(outpath)
+      if (rc < 0 || !found_line) {
+        bad(outpath " lacks arm line " a_arm)
+      }
+    }
+  } else {
+    bad("unknown fixture " a_fix " for " a_sum "/" a_arm)
+  }
+}
+END {
+  for (s in sums) {
+    if (!(s in seen_sum)) bad("missing family " s " in domain/domain.lang")
+  }
+  if (!seen_script) bad("missing family Script in domain/domain.lang")
+  if (cap_want <= 0) bad("no Capped commands found in family Script")
+  if (code_count <= 0) bad("no RUN_CODE entries found in src/run/codes.h")
+  for (k in req_arm) {
+    if (!(k in got_arm)) {
+      split(k, p, SUBSEP)
+      bad("missing row for " p[1] "/" p[2])
+    }
+  }
+  if (cap_got != cap_want) {
+    bad("Capped capOver row count: want " cap_want ", got " cap_got)
+  }
+  for (c in req_code) {
+    if (!(c in got_code)) {
+      bad("missing RunCode row for " c)
+    }
+  }
+  print "arm table: " arm_rows " checked (" req_arm_count " arms, " cap_got " capOver, " code_count " codes)"
+  exit (errs > 0 ? 1 : 0)
+}
+' domain/domain.lang src/run/codes.h test/run/expect.tsv test/run/arms.tsv >"$tmp/armtable.out" || true
+cat "$tmp/armtable.out"
+arm_fails=$(rg -c '^FAIL arm table:' "$tmp/armtable.out" || echo 0)
+fail=$((fail + arm_fails))
+if ! rg -q '^arm table:' "$tmp/armtable.out"; then
+  echo "FAIL arm table: checker did not finish"
+  fail=$((fail + 1))
+fi
+
+# Verify monad law pairs have identical expected stdout files.
+for rpair in "lawLeftA:lawLeftB" "lawRightA:lawRightB" "lawAssocA:lawAssocB" "lawMapA:lawMapB"; do
+  ra=${rpair%%:*}
+  rb=${rpair#*:}
+  if ! cmp -s "test/run/out/$ra.txt" "test/run/out/$rb.txt"; then
+    echo "FAIL run law pair: $ra and $rb expected outputs differ"
+    fail=$((fail + 1))
+  fi
+done
+
+fixture_ok=0
+fixture_plain=""
+fixture_tls=""
+if [ -x build/test/http-fixture ]; then
+  build/test/http-fixture >"$tmp/fixture.ports" 2>"$tmp/fixture.err" &
+  fixture_pid=$!
+  fixture_wait=0
+  while [ ! -s "$tmp/fixture.ports" ] && [ "$fixture_wait" -lt 50 ]; do
+    kill -0 "$fixture_pid" 2>/dev/null || break
+    sleep 0.1
+    fixture_wait=$((fixture_wait + 1))
+  done
+  if [ -s "$tmp/fixture.ports" ] && read -r fixture_plain fixture_tls <"$tmp/fixture.ports"; then
+    case "$fixture_plain:$fixture_tls" in
+      *[!0-9:]*|:|*:) ;;
+      *)
+        if [ -n "$fixture_plain" ] && [ -n "$fixture_tls" ]; then
+          fixture_ok=1
+        fi
+        ;;
+    esac
+  fi
+  if [ "$fixture_ok" -ne 1 ]; then
+    echo "FAIL run http-fixture: did not print ports within 5s ($(head -n 1 "$tmp/fixture.err" 2>/dev/null || true))"
+    fail=$((fail + 1))
+  fi
+else
+  echo "FAIL run http-fixture: build/test/http-fixture is missing"
+  fail=$((fail + 1))
+fi
+
+run_vecs=0
+run_peaks=0
+while IFS='	' read -r r_vec r_file r_bin r_fault r_env r_stdio r_args r_exit r_err r_flags; do
+  case "$r_vec" in ''|'#'*) continue ;; esac
+  run_vecs=$((run_vecs + 1))
+  r_want="test/run/out/$r_vec.txt"
+  if [ ! -f "$r_want" ]; then
+    echo "FAIL run $r_vec: missing $r_want"
+    fail=$((fail + 1))
+    continue
+  fi
+  r_is_net=0
+  r_is_peak=0
+  r_time=""
+  case ",$r_flags," in
+    *,net,*) r_is_net=1 ;;
+  esac
+  case ",$r_flags," in
+    *,peak,*) r_is_peak=1; r_time="/usr/bin/time -l" ;;
+  esac
+  if [ "$r_is_net" -eq 1 ] && [ "$fixture_ok" -ne 1 ]; then
+    echo "FAIL run $r_vec: http-fixture did not start"
+    fail=$((fail + 1))
+    continue
+  fi
+  if [ "$r_args" != "-" ]; then
+    while :; do
+      case "$r_args" in
+        *'{PLAIN}'*) r_args=${r_args%%'{PLAIN}'*}${fixture_plain}${r_args#*'{PLAIN}'} ;;
+        *'{TLS}'*) r_args=${r_args%%'{TLS}'*}${fixture_tls}${r_args#*'{TLS}'} ;;
+        *) break ;;
+      esac
+    done
+  fi
+  r_tmp="$PWD/build/run-tmp-$r_vec"
+  rm -rf "$r_tmp"
+  mkdir -p "$r_tmp"
+  r_status=0
+  (
+    export TMPDIR="$r_tmp"
+    if [ "$r_fault" != "-" ]; then
+      export ERRAND_FAULT="$r_fault"
+    else
+      unset ERRAND_FAULT
+    fi
+    if [ "$r_env" != "-" ]; then
+      r_old_ifs="$IFS"
+      IFS=';'
+      for r_ev in $r_env; do
+        case "$r_ev" in
+          !*) unset "${r_ev#!}" ;;
+          *=*) export "$r_ev" ;;
+        esac
+      done
+      IFS="$r_old_ifs"
+    fi
+    set -f
+    if [ "$r_args" = "-" ]; then
+      set --
+    else
+      set -- $r_args
+    fi
+    set +f
+    case "$r_stdio" in
+      -) exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" >"$tmp/run.out" 2>"$tmp/run.err" ;;
+      err=closed) : >"$tmp/run.err"; exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" >"$tmp/run.out" 2>&- ;;
+      out=closed) : >"$tmp/run.out"; exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" 1>&- 2>"$tmp/run.err" ;;
+      in=closed) exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" <&- >"$tmp/run.out" 2>"$tmp/run.err" ;;
+      in=*) exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" <"${r_stdio#in=}" >"$tmp/run.out" 2>"$tmp/run.err" ;;
+      *) echo "FAIL run $r_vec: bad stdio spec $r_stdio" >&2; exit 99 ;;
+    esac
+  ) || r_status=$?
+  if [ "$r_status" -ne "$r_exit" ]; then
+    echo "FAIL run $r_vec: want exit $r_exit, got $r_status ($(head -n 1 "$tmp/run.err"))"
+    fail=$((fail + 1))
+  elif ! cmp -s "$tmp/run.out" "$r_want"; then
+    echo "FAIL run $r_vec: stdout mismatch against $r_want"
+    fail=$((fail + 1))
+  elif [ "$r_err" != "-" ] && ! rg -q "^langc: $r_err:" "$tmp/run.err"; then
+    echo "FAIL run $r_vec: want stderr langc: $r_err:, got $(head -n 1 "$tmp/run.err")"
+    fail=$((fail + 1))
+  fi
+  if [ "$r_is_peak" -eq 1 ]; then
+    run_peaks=$((run_peaks + 1))
+    r_rss=$(awk '/maximum resident set size/ && $1 ~ /^[0-9]+$/ { print $1; exit }' "$tmp/run.err")
+    r_peak=$(build/langc check "$r_file" 2>/dev/null | awk -v v="$r_vec" '$1 == "entry" && $2 == v { for (i = 3; i <= NF; i++) if ($i ~ /^peak=[0-9]+$/) { sub(/^peak=/, "", $i); print $i; exit } }')
+    if [ -z "$r_rss" ] || [ -z "$r_peak" ]; then
+      echo "FAIL run $r_vec: peak check missing rss=[$r_rss] peak=[$r_peak]"
+      fail=$((fail + 1))
+    elif [ "$r_rss" -gt "$r_peak" ]; then
+      echo "FAIL run $r_vec: peak RSS $r_rss exceeds bound $r_peak"
+      fail=$((fail + 1))
+    fi
+  fi
+  case ",$r_flags," in
+    *,leaves,*) ;;
+    *)
+      if [ -n "$(ls -A "$r_tmp")" ]; then
+        echo "FAIL run $r_vec: left files in TMPDIR"
+        fail=$((fail + 1))
+      fi
+      ;;
+  esac
+  rm -rf "$r_tmp"
+done <test/run/expect.tsv
+if [ -n "$fixture_pid" ]; then
+  kill "$fixture_pid" 2>/dev/null || true
+  wait "$fixture_pid" 2>/dev/null || true
+  if kill -0 "$fixture_pid" 2>/dev/null; then
+    echo "FAIL run http-fixture: process $fixture_pid is still running"
+    fail=$((fail + 1))
+  fi
+  fixture_pid=""
+fi
+echo "run vectors: $run_vecs checked ($run_check_files files, $run_peaks peak)"
 
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

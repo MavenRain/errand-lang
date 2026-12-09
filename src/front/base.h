@@ -13,9 +13,18 @@ typedef struct {
   ArenaChunk *head;
   size_t used_bytes;
   size_t limit_bytes;
+  /* Reserved slice (S5 section 5.2). NULL when chunks come from calloc. */
+  unsigned char *reserve;
+  size_t reserve_left;
 } Arena;
 
 void arena_init(Arena *arena, size_t limit_bytes);
+/* Attaches the zeroed block [BLOCK, BLOCK + BYTES). After this call each new
+   chunk comes from the block, and the arena does not call calloc. */
+void arena_reserve(Arena *arena, void *block, size_t bytes);
+/* Removes each chunk of the reserved slice from the arena, so the caller can
+   release the block. Values in those chunks are not valid after this call. */
+void arena_unreserve(Arena *arena);
 /* Returns zeroed memory, or NULL when the limit is reached. */
 void *arena_alloc(Arena *arena, size_t size);
 char *arena_strndup(Arena *arena, const char *text, size_t len);

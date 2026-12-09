@@ -1,0 +1,84 @@
+-- S5 U7 peak vector: the budget part of the bound (design section 5.5).
+-- The budget is 640 MiB (671088640 bytes), which is more than
+-- RUN_FIXED_BYTES. The body writes one generated file of 1 MiB in a tempdir
+-- and reads it 640 times with cap 1 MiB, so ledger_used becomes equal to the
+-- budget (rule L4 keeps each response). bytesEq touches each byte of each
+-- response. The last read with cap 1 is capOver by L1: no byte is free.
+def peakOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def finish : ExitCode -> Script ExitCode :=
+  fun (c : ExitCode) => scriptPure ExitCode c
+
+def line : Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (next : Script ExitCode) =>
+    scriptBind Unit ExitCode (writeLine b) (fun (_ : Unit) => next)
+
+def failStep : Bytes -> Script ExitCode :=
+  fun (msg : Bytes) => line (bytesConcat b"FAIL:" msg) (finish (exitCodeOf 1))
+
+def joinRel : FsPath -> Bytes -> FsPath :=
+  fun (base : FsPath) (rel : Bytes) =>
+    option base
+      (fun (r : FsPath) => option base (fun (j : FsPath) => j) (fsPathJoin base r))
+      (fsPath rel)
+
+def fsErrName : FsErr -> Bytes :=
+  fun (e : FsErr) =>
+    fold b"fsNotFound" b"fsPermission" b"fsNotDir" b"fsIsDir" b"fsExists" b"fsNotEmpty" b"fsNoSpace" b"fsCrossDevice" b"fsNameTooLong" b"fsIo" b"fsLimit" (fun (_ : Nat) => b"fsOther") e
+
+def capName : Capped FsErr Bytes -> Bytes :=
+  fun (r : Capped FsErr Bytes) =>
+    fold (fun (_ : Bytes) => b"capOk") b"capOver" (fun (e : FsErr) => fsErrName e) r
+
+def unitOk : Bytes -> Script (Result FsErr Unit) -> Script ExitCode -> Script ExitCode :=
+  fun (tag : Bytes) (c : Script (Result FsErr Unit)) (next : Script ExitCode) =>
+    scriptBind (Result FsErr Unit) ExitCode c (fun (r : Result FsErr Unit) =>
+      resultCase FsErr Unit (Script ExitCode)
+        (fun (e : FsErr) => failStep (bytesConcat tag (bytesConcat b":" (fsErrName e))))
+        (fun (_ : Unit) => next)
+        r)
+
+def withTemp : (FsPath -> Script ExitCode) -> Script ExitCode :=
+  fun (k : FsPath -> Script ExitCode) =>
+    scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (td : Result FsErr FsPath) =>
+      resultCase FsErr FsPath (Script ExitCode)
+        (fun (e : FsErr) => failStep (bytesConcat b"tempdir:" (fsErrName e)))
+        k
+        td)
+
+def dupBytes : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+def big16 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes b"a")))
+def big256 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big16)))
+def big4k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big256)))
+def big64k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big4k)))
+def big1m : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big64k)))
+
+def sameAsFile : Capped FsErr Bytes -> Bool :=
+  fun (r : Capped FsErr Bytes) =>
+    fold (fun (b : Bytes) => bytesEq b big1m) false (fun (_ : FsErr) => false) r
+
+def readStep : FsPath -> Script ExitCode -> Script ExitCode :=
+  fun (p : FsPath) (next : Script ExitCode) =>
+    scriptBind (Capped FsErr Bytes) ExitCode (fsRead p 1048576) (fun (r : Capped FsErr Bytes) =>
+      boolIf (sameAsFile r) next (failStep (bytesConcat b"read:" (capName r))))
+
+def readLast : FsPath -> Script ExitCode :=
+  fun (p : FsPath) =>
+    scriptBind (Capped FsErr Bytes) ExitCode (fsRead p 1) (fun (r : Capped FsErr Bytes) =>
+      line b"full" (line (capName r) (finish (exitCodeOf 0))))
+
+def peakFull : Entry :=
+  entryOf 671088640 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"f") big1m)
+        (fold (readStep (joinRel root b"f")) (readLast (joinRel root b"f")) 640)))
+    peakOnInt

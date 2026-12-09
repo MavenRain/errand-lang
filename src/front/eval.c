@@ -4,6 +4,7 @@
 #include "front/crypto.h"
 #include "front/json.h"
 #include "front/pattern.h"
+#include "front/script.h"
 
 #include <string.h>
 
@@ -107,7 +108,37 @@ static const char *const OP_NAMES[] = {
   [OP_JSON_AS_OBJECT] = "jsonAsObject",
   [OP_JSON_FIELD] = "jsonField", [OP_JSON_INDEX] = "jsonIndex",
   [OP_JSON_DECODE] = "jsonDecode", [OP_JSON_ERROR] = "jsonError",
-  [OP_JSON_PRINT] = "jsonPrint"
+  [OP_JSON_PRINT] = "jsonPrint",
+  [OP_FS_PATH] = "FsPath", [OP_FS_PATH_OF] = "fsPathOf",
+  [OP_FS_PATH_MAKE] = "fsPath", [OP_FS_PATH_BYTES] = "fsPathBytes",
+  [OP_UTC_TIME] = "UtcTime", [OP_UTC_TIME_OF] = "utcTimeOf",
+  [OP_UTC_TIME_MICROS] = "utcTimeMicros", [OP_UTC_TIME_OF_MICROS] = "utcTimeOfMicros",
+  [OP_FORMAT_ISO8601] = "formatIso8601", [OP_ISO8601_PARSE] = "iso8601Parse",
+  [OP_INSTANT] = "Instant", [OP_INSTANT_OF] = "instantOf",
+  [OP_INSTANT_SINCE] = "instantSince",
+  [OP_DURATION] = "Duration", [OP_DURATION_OF] = "durationOf",
+  [OP_DURATION_OF_NANOS] = "durationOfNanos", [OP_DURATION_NANOS] = "durationNanos",
+  [OP_EXIT_CODE] = "ExitCode", [OP_EXIT_CODE_OF] = "exitCodeOf",
+  [OP_EXIT_CODE_CLAMP] = "exitCodeClamp", [OP_EXIT_CODE_NAT] = "exitCodeNat",
+  [OP_SCRIPT_BIND] = "scriptBind",
+  [OP_FS_PATH_JOIN] = "fsPathJoin", [OP_FS_PATH_PARENT] = "fsPathParent",
+  [OP_FS_PATH_NAME] = "fsPathName", [OP_FS_PATH_EXT] = "fsPathExt",
+  [OP_FS_GLOB_MATCH] = "fsGlobMatch",
+  [OP_FS_STAT] = "FsStat", [OP_FS_STAT_OF] = "fsStatOf",
+  [OP_FS_STAT_KIND_CODE] = "fsStatKindCode", [OP_FS_STAT_SIZE] = "fsStatSize",
+  [OP_FS_STAT_MODIFIED] = "fsStatModified", [OP_FS_STAT_MODE] = "fsStatMode",
+  [OP_CMD_SPEC] = "CmdSpec", [OP_CMD_SPEC_OF] = "cmdSpecOf",
+  [OP_CMD_SPEC_MAKE] = "cmdSpec", [OP_CMD_WITH_CWD] = "cmdWithCwd",
+  [OP_CMD_WITH_ENV] = "cmdWithEnv", [OP_CMD_CLEAR_ENV] = "cmdClearEnv",
+  [OP_HTTP_REQ] = "HttpReq", [OP_HTTP_REQ_OF] = "httpReqOf",
+  [OP_HTTP_REQ_MAKE] = "httpReq", [OP_HTTP_WITH_HEADER] = "httpWithHeader",
+  [OP_HTTP_RESP] = "HttpResp", [OP_HTTP_RESP_OF] = "httpRespOf",
+  [OP_HTTP_RESP_STATUS] = "httpRespStatus",
+  [OP_HTTP_RESP_HEADER] = "httpRespHeader",
+  [OP_HTTP_RESP_BODY] = "httpRespBody",
+  [OP_TRUST_ANCHORS] = "TrustAnchors", [OP_TRUST_ANCHORS_OF] = "trustAnchorsOf",
+  [OP_TRUST_PEM_PARSE] = "trustPemParse",
+  [OP_TRUST_ANCHORS_COUNT] = "trustAnchorsCount"
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -201,7 +232,35 @@ static const unsigned char OP_ARITY[] = {
   [OP_JSON_AS_OBJECT] = 1,
   [OP_JSON_FIELD] = 2, [OP_JSON_INDEX] = 2,
   [OP_JSON_DECODE] = 1, [OP_JSON_ERROR] = 1,
-  [OP_JSON_PRINT] = 1
+  [OP_JSON_PRINT] = 1,
+  [OP_FS_PATH] = 0, [OP_FS_PATH_OF] = 1,
+  [OP_FS_PATH_MAKE] = 1, [OP_FS_PATH_BYTES] = 1,
+  [OP_UTC_TIME] = 0, [OP_UTC_TIME_OF] = 1,
+  [OP_UTC_TIME_MICROS] = 1, [OP_UTC_TIME_OF_MICROS] = 1,
+  [OP_FORMAT_ISO8601] = 1, [OP_ISO8601_PARSE] = 1,
+  [OP_INSTANT] = 0, [OP_INSTANT_OF] = 1,
+  [OP_INSTANT_SINCE] = 2,
+  [OP_DURATION] = 0, [OP_DURATION_OF] = 1,
+  [OP_DURATION_OF_NANOS] = 1, [OP_DURATION_NANOS] = 1,
+  [OP_EXIT_CODE] = 0, [OP_EXIT_CODE_OF] = 1,
+  [OP_EXIT_CODE_CLAMP] = 1, [OP_EXIT_CODE_NAT] = 1,
+  [OP_SCRIPT_BIND] = 4,
+  [OP_FS_PATH_JOIN] = 2, [OP_FS_PATH_PARENT] = 1,
+  [OP_FS_PATH_NAME] = 1, [OP_FS_PATH_EXT] = 1,
+  [OP_FS_GLOB_MATCH] = 2,
+  [OP_FS_STAT] = 0, [OP_FS_STAT_OF] = 1,
+  [OP_FS_STAT_KIND_CODE] = 1, [OP_FS_STAT_SIZE] = 1,
+  [OP_FS_STAT_MODIFIED] = 1, [OP_FS_STAT_MODE] = 1,
+  [OP_CMD_SPEC] = 0, [OP_CMD_SPEC_OF] = 1,
+  [OP_CMD_SPEC_MAKE] = 4, [OP_CMD_WITH_CWD] = 2,
+  [OP_CMD_WITH_ENV] = 3, [OP_CMD_CLEAR_ENV] = 1,
+  [OP_HTTP_REQ] = 0, [OP_HTTP_REQ_OF] = 1,
+  [OP_HTTP_REQ_MAKE] = 4, [OP_HTTP_WITH_HEADER] = 3,
+  [OP_HTTP_RESP] = 0, [OP_HTTP_RESP_OF] = 1,
+  [OP_HTTP_RESP_STATUS] = 1, [OP_HTTP_RESP_HEADER] = 2,
+  [OP_HTTP_RESP_BODY] = 1,
+  [OP_TRUST_ANCHORS] = 0, [OP_TRUST_ANCHORS_OF] = 1,
+  [OP_TRUST_PEM_PARSE] = 1, [OP_TRUST_ANCHORS_COUNT] = 1
 };
 
 typedef enum {
@@ -3828,6 +3887,586 @@ static const Value *reduce_json_print(Machine *m, const Value *const *a, uint32_
   return val_text(m, buf.data, buf.len);
 }
 
+/* S5 U4 (Q-S5-3 (a)): pure ops on FsPath, ExitCode, UtcTime, Instant, Duration. */
+static const Value *reduce_fs_path_make(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_FS_PATH_MAKE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES)
+    return internal(m, "fsPath on a value that is not Bytes");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  if (!script_fs_path_valid(a[0]->bytes, a[0]->byte_len))
+    return constant(m, OP_NONE);
+  return some_val(m, make(m, VAL_OP, OP_FS_PATH_OF, 0, 1, a[0], NULL, NULL));
+}
+
+static const Value *reduce_fs_path_bytes(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_FS_PATH_BYTES, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_FS_PATH_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES)
+    return internal(m, "fsPathBytes on a value that is not an FsPath");
+  if (!spend(m, 1))
+    return NULL;
+  return a[0]->args[0];
+}
+
+static const Value *reduce_utc_time_micros(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_UTC_TIME_MICROS, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_UTC_TIME_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_NAT)
+    return internal(m, "utcTimeMicros on a value that is not a UtcTime");
+  if (!spend(m, 1))
+    return NULL;
+  return a[0]->args[0];
+}
+
+static const Value *reduce_utc_time_of_micros(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_UTC_TIME_OF_MICROS, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_NAT)
+    return internal(m, "utcTimeOfMicros on a value that is not Nat");
+  if (!spend(m, 1))
+    return NULL;
+  if (a[0]->nat > UTC_TIME_MAX_MICROS)
+    return constant(m, OP_NONE);
+  return some_val(m, make(m, VAL_OP, OP_UTC_TIME_OF, 0, 1, a[0], NULL, NULL));
+}
+
+static const Value *reduce_format_iso8601(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  char tmp[ISO8601_FMT_MAX];
+  size_t len;
+  unsigned char *buf;
+  if (text_blocked(m, OP_FORMAT_ISO8601, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_UTC_TIME_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_NAT)
+    return internal(m, "formatIso8601 on a value that is not a UtcTime");
+  if (!spend(m, 1))
+    return NULL;
+  len = script_format_iso8601(a[0]->args[0]->nat, tmp);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  memcpy(buf, tmp, len);
+  return val_text(m, buf, len);
+}
+
+static const Value *reduce_iso8601_parse(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  uint64_t micros = 0u;
+  uint32_t rc;
+  if (text_blocked(m, OP_ISO8601_PARSE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_TEXT)
+    return internal(m, "iso8601Parse on a value that is not Text");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  rc = script_parse_iso8601(a[0]->bytes, a[0]->byte_len, &micros);
+  if (rc != ISO8601_OK)
+    return make(m, VAL_OP, OP_INL, 0, 1, val_nat(m, rc), NULL, NULL);
+  return make(m, VAL_OP, OP_INR, 0, 1,
+              make(m, VAL_OP, OP_UTC_TIME_OF, 0, 1, val_nat(m, micros), NULL, NULL),
+              NULL, NULL);
+}
+
+static const Value *reduce_instant_since(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  uint64_t later;
+  uint64_t earlier;
+  if (text_blocked(m, OP_INSTANT_SINCE, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_INSTANT_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_NAT ||
+      !val_is(a[1], OP_INSTANT_OF) || a[1]->argc != 1u || a[1]->args[0]->kind != VAL_NAT)
+    return internal(m, "instantSince on values that are not Instant");
+  if (!spend(m, 1))
+    return NULL;
+  later = a[0]->args[0]->nat;
+  earlier = a[1]->args[0]->nat;
+  return make(m, VAL_OP, OP_DURATION_OF, 0, 1, val_nat(m, later > earlier ? later - earlier : 0u), NULL, NULL);
+}
+
+static const Value *reduce_duration_of_nanos(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_DURATION_OF_NANOS, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_NAT)
+    return internal(m, "durationOfNanos on a value that is not Nat");
+  if (!spend(m, 1))
+    return NULL;
+  return make(m, VAL_OP, OP_DURATION_OF, 0, 1, a[0], NULL, NULL);
+}
+
+static const Value *reduce_duration_nanos(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_DURATION_NANOS, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_DURATION_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_NAT)
+    return internal(m, "durationNanos on a value that is not Duration");
+  if (!spend(m, 1))
+    return NULL;
+  return a[0]->args[0];
+}
+
+static const Value *reduce_exit_code_clamp(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  uint64_t code;
+  if (text_blocked(m, OP_EXIT_CODE_CLAMP, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_NAT)
+    return internal(m, "exitCodeClamp on a value that is not Nat");
+  if (!spend(m, 1))
+    return NULL;
+  code = a[0]->nat > 255u ? 255u : a[0]->nat;
+  return make(m, VAL_OP, OP_EXIT_CODE_OF, 0, 1, val_nat(m, code), NULL, NULL);
+}
+
+static const Value *reduce_exit_code_nat(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_EXIT_CODE_NAT, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_EXIT_CODE_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_NAT)
+    return internal(m, "exitCodeNat on a value that is not ExitCode");
+  if (!spend(m, 1))
+    return NULL;
+  return a[0]->args[0];
+}
+
+/* S5 U5: pure ops on FsPath (join, parent, name, ext), glob match, and FsStat. */
+static const Value *reduce_fs_path_join(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *p0;
+  const Value *p1;
+  unsigned char tmp[FS_PATH_MAX_BYTES];
+  size_t len = 0u;
+  unsigned char *buf;
+  if (text_blocked(m, OP_FS_PATH_JOIN, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_FS_PATH_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES ||
+      !val_is(a[1], OP_FS_PATH_OF) || a[1]->argc != 1u || a[1]->args[0]->kind != VAL_BYTES)
+    return internal(m, "fsPathJoin on values that are not FsPath");
+  p0 = a[0]->args[0];
+  p1 = a[1]->args[0];
+  if (!spend_bytes(m, p0->byte_len + p1->byte_len))
+    return NULL;
+  if (!script_fs_path_join(p0->bytes, p0->byte_len, p1->bytes, p1->byte_len, tmp, &len))
+    return constant(m, OP_NONE);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  memcpy(buf, tmp, len);
+  return some_val(m, make(m, VAL_OP, OP_FS_PATH_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL));
+}
+
+static const Value *reduce_fs_path_parent(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *p0;
+  unsigned char tmp[FS_PATH_MAX_BYTES];
+  size_t len;
+  unsigned char *buf;
+  if (text_blocked(m, OP_FS_PATH_PARENT, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_FS_PATH_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES)
+    return internal(m, "fsPathParent on a value that is not FsPath");
+  p0 = a[0]->args[0];
+  if (!spend_bytes(m, p0->byte_len))
+    return NULL;
+  len = script_fs_path_parent(p0->bytes, p0->byte_len, tmp);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  memcpy(buf, tmp, len);
+  return make(m, VAL_OP, OP_FS_PATH_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL);
+}
+
+static const Value *reduce_fs_path_name(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *p0;
+  size_t off = 0u;
+  size_t len = 0u;
+  if (text_blocked(m, OP_FS_PATH_NAME, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_FS_PATH_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES)
+    return internal(m, "fsPathName on a value that is not FsPath");
+  p0 = a[0]->args[0];
+  if (!spend_bytes(m, p0->byte_len))
+    return NULL;
+  script_fs_path_name(p0->bytes, p0->byte_len, &off, &len);
+  return val_bytes(m, len == 0u ? NULL : p0->bytes + off, len);
+}
+
+static const Value *reduce_fs_path_ext(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *p0;
+  size_t off = 0u;
+  size_t len = 0u;
+  if (text_blocked(m, OP_FS_PATH_EXT, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_FS_PATH_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES)
+    return internal(m, "fsPathExt on a value that is not FsPath");
+  p0 = a[0]->args[0];
+  if (!spend_bytes(m, p0->byte_len))
+    return NULL;
+  script_fs_path_ext(p0->bytes, p0->byte_len, &off, &len);
+  return val_bytes(m, len == 0u ? NULL : p0->bytes + off, len);
+}
+
+static const Value *reduce_fs_glob_match(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (text_blocked(m, OP_FS_GLOB_MATCH, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES || a[1]->kind != VAL_BYTES)
+    return internal(m, "fsGlobMatch on values that are not Bytes");
+  if (!spend_bytes(m, a[0]->byte_len + a[1]->byte_len))
+    return NULL;
+  return bool_val(m, script_fs_glob_match(a[0]->bytes, a[0]->byte_len, a[1]->bytes, a[1]->byte_len));
+}
+
+static const Value *reduce_fs_stat_field(Machine *m, Op op, unsigned idx, const Value *const *a, uint32_t n) {
+  const Value *out;
+  uint64_t val;
+  if (text_blocked(m, op, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_FS_STAT_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES ||
+      a[0]->args[0]->byte_len != FS_STAT_BYTES)
+    return internal(m, "fsStat accessor on a value that is not FsStat");
+  if (!spend(m, 1))
+    return NULL;
+  val = script_fs_stat_field(a[0]->args[0]->bytes, idx);
+  if (op == OP_FS_STAT_MODIFIED) {
+    if (val > UTC_TIME_MAX_MICROS)
+      val = UTC_TIME_MAX_MICROS;
+    return make(m, VAL_OP, OP_UTC_TIME_OF, 0, 1, val_nat(m, val), NULL, NULL);
+  }
+  if (op == OP_FS_STAT_MODE)
+    val &= 07777ULL;
+  return val_nat(m, val);
+}
+
+/* S5 U6: pure ops on CmdSpec (cmdSpec, cmdWithCwd, cmdWithEnv, cmdClearEnv). */
+static const Value *reduce_cmd_spec_make(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  Spine sp;
+  ScriptBytes small[64];
+  ScriptBytes *items;
+  size_t bytes_cost = 0u;
+  size_t len = 0u;
+  unsigned char *buf;
+  uint32_t i;
+  uint64_t timeout;
+  uint64_t stdout_cap;
+  uint64_t stderr_cap;
+  if (text_blocked(m, OP_CMD_SPEC_MAKE, a, n, &out))
+    return out;
+  if (!list_closed(m, OP_CMD_SPEC_MAKE, a[0], a, n, &sp, &out))
+    return out;
+  for (i = 0u; i < sp.count; i++) {
+    const Value *item = sp.cells[i]->args[0];
+    if (blocked(m, item, OP_CMD_SPEC_MAKE, 0, 0, a, n, &out))
+      return out;
+    if (item->kind != VAL_BYTES)
+      return internal(m, "cmdSpec with an argv item that is not Bytes");
+    if (bytes_cost <= CMD_SPEC_MAX_BYTES) {
+      size_t add = item->byte_len > CMD_SPEC_MAX_BYTES ? CMD_SPEC_MAX_BYTES + 1u : item->byte_len;
+      bytes_cost += add;
+    }
+  }
+  if (!val_is(a[1], OP_DURATION_OF) || a[1]->argc != 1u || a[1]->args[0]->kind != VAL_NAT ||
+      a[2]->kind != VAL_NAT || a[3]->kind != VAL_NAT)
+    return internal(m, "cmdSpec on values of wrong type");
+  if (!spend(m, (uint64_t)sp.count + 1u) ||
+      !spend_bytes(m, bytes_cost > CMD_SPEC_MAX_BYTES ? CMD_SPEC_MAX_BYTES : bytes_cost))
+    return NULL;
+  timeout = a[1]->args[0]->nat;
+  stdout_cap = a[2]->nat;
+  stderr_cap = a[3]->nat;
+  if (sp.count == 0u || timeout == 0ULL || sp.count > (CMD_SPEC_MAX_BYTES - 34u) / 4u)
+    return constant(m, OP_NONE);
+  if (sp.count <= 64u) {
+    items = small;
+  } else {
+    items = arena_alloc(m->arena, (size_t)sp.count * sizeof *items);
+    if (items == NULL)
+      return oom(m);
+  }
+  for (i = 0u; i < sp.count; i++) {
+    const Value *item = sp.cells[i]->args[0];
+    items[i].ptr = item->bytes;
+    items[i].len = item->byte_len;
+  }
+  if (!script_cmd_spec_make(items, sp.count, timeout, stdout_cap, stderr_cap, NULL, 0u, &len))
+    return constant(m, OP_NONE);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  if (!script_cmd_spec_make(items, sp.count, timeout, stdout_cap, stderr_cap, buf, len, &len))
+    return internal(m, "cmdSpec encode failed");
+  return some_val(m, make(m, VAL_OP, OP_CMD_SPEC_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL));
+}
+
+static const Value *reduce_cmd_with_cwd(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *p0;
+  const Value *s0;
+  size_t len = 0u;
+  unsigned char *buf;
+  if (text_blocked(m, OP_CMD_WITH_CWD, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_FS_PATH_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES ||
+      !val_is(a[1], OP_CMD_SPEC_OF) || a[1]->argc != 1u || a[1]->args[0]->kind != VAL_BYTES)
+    return internal(m, "cmdWithCwd on values of wrong type");
+  p0 = a[0]->args[0];
+  s0 = a[1]->args[0];
+  if (!spend_bytes(m, p0->byte_len + s0->byte_len))
+    return NULL;
+  if (!script_cmd_spec_with_cwd(s0->bytes, s0->byte_len, p0->bytes, p0->byte_len, NULL, 0u, &len))
+    return constant(m, OP_NONE);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  if (!script_cmd_spec_with_cwd(s0->bytes, s0->byte_len, p0->bytes, p0->byte_len, buf, len, &len))
+    return internal(m, "cmdWithCwd encode failed");
+  return some_val(m, make(m, VAL_OP, OP_CMD_SPEC_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL));
+}
+
+static const Value *reduce_cmd_with_env(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *nm;
+  const Value *vl;
+  const Value *s0;
+  size_t ncost;
+  size_t vcost;
+  size_t len = 0u;
+  unsigned char *buf;
+  if (text_blocked(m, OP_CMD_WITH_ENV, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES || a[1]->kind != VAL_BYTES ||
+      !val_is(a[2], OP_CMD_SPEC_OF) || a[2]->argc != 1u || a[2]->args[0]->kind != VAL_BYTES)
+    return internal(m, "cmdWithEnv on values of wrong type");
+  nm = a[0];
+  vl = a[1];
+  s0 = a[2]->args[0];
+  ncost = nm->byte_len > CMD_SPEC_MAX_BYTES ? CMD_SPEC_MAX_BYTES : nm->byte_len;
+  vcost = vl->byte_len > CMD_SPEC_MAX_BYTES ? CMD_SPEC_MAX_BYTES : vl->byte_len;
+  if (!spend_bytes(m, s0->byte_len + ncost + vcost))
+    return NULL;
+  if (!script_cmd_spec_with_env(s0->bytes, s0->byte_len, nm->bytes, nm->byte_len,
+                                vl->bytes, vl->byte_len, NULL, 0u, &len))
+    return constant(m, OP_NONE);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  if (!script_cmd_spec_with_env(s0->bytes, s0->byte_len, nm->bytes, nm->byte_len,
+                                vl->bytes, vl->byte_len, buf, len, &len))
+    return internal(m, "cmdWithEnv encode failed");
+  return some_val(m, make(m, VAL_OP, OP_CMD_SPEC_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL));
+}
+
+static const Value *reduce_cmd_clear_env(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *s0;
+  size_t len = 0u;
+  unsigned char *buf;
+  if (text_blocked(m, OP_CMD_CLEAR_ENV, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_CMD_SPEC_OF) || a[0]->argc != 1u || a[0]->args[0]->kind != VAL_BYTES)
+    return internal(m, "cmdClearEnv on a value that is not CmdSpec");
+  s0 = a[0]->args[0];
+  if (!spend_bytes(m, s0->byte_len))
+    return NULL;
+  if (!script_cmd_spec_clear_env(s0->bytes, s0->byte_len, NULL, 0u, &len))
+    return internal(m, "cmdClearEnv on invalid CmdSpec");
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  if (!script_cmd_spec_clear_env(s0->bytes, s0->byte_len, buf, len, &len))
+    return internal(m, "cmdClearEnv encode failed");
+  return make(m, VAL_OP, OP_CMD_SPEC_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL);
+}
+
+/* S5 U8: pure ops on HttpReq and HttpResp (httpReq, httpWithHeader,
+   httpRespStatus, httpRespHeader, httpRespBody). */
+static const Value *reduce_http_req_make(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  size_t mcost;
+  size_t ucost;
+  size_t len = 0u;
+  unsigned char *buf;
+  uint64_t timeout;
+  uint64_t cap;
+  if (text_blocked(m, OP_HTTP_REQ_MAKE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES || a[1]->kind != VAL_BYTES ||
+      !val_is(a[2], OP_DURATION_OF) || a[2]->argc != 1u || a[2]->args[0]->kind != VAL_NAT ||
+      a[3]->kind != VAL_NAT)
+    return internal(m, "httpReq on values of wrong type");
+  mcost = a[0]->byte_len > HTTP_METHOD_MAX_BYTES ? HTTP_METHOD_MAX_BYTES : a[0]->byte_len;
+  ucost = a[1]->byte_len > HTTP_URL_MAX_BYTES ? HTTP_URL_MAX_BYTES : a[1]->byte_len;
+  if (!spend_bytes(m, mcost + ucost))
+    return NULL;
+  timeout = a[2]->args[0]->nat;
+  cap = a[3]->nat;
+  if (!script_http_req_make(a[0]->bytes, a[0]->byte_len, a[1]->bytes, a[1]->byte_len,
+                            timeout, cap, NULL, 0u, &len))
+    return constant(m, OP_NONE);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  if (!script_http_req_make(a[0]->bytes, a[0]->byte_len, a[1]->bytes, a[1]->byte_len,
+                            timeout, cap, buf, len, &len))
+    return internal(m, "httpReq encode failed");
+  return some_val(m, make(m, VAL_OP, OP_HTTP_REQ_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL));
+}
+
+static const Value *reduce_http_with_header(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *r0;
+  size_t ncost;
+  size_t vcost;
+  size_t len = 0u;
+  unsigned char *buf;
+  if (text_blocked(m, OP_HTTP_WITH_HEADER, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES || a[1]->kind != VAL_BYTES ||
+      !val_is(a[2], OP_HTTP_REQ_OF) || a[2]->argc != 1u || a[2]->args[0]->kind != VAL_BYTES)
+    return internal(m, "httpWithHeader on values of wrong type");
+  r0 = a[2]->args[0];
+  ncost = a[0]->byte_len > HTTP_REQ_MAX_BYTES ? HTTP_REQ_MAX_BYTES : a[0]->byte_len;
+  vcost = a[1]->byte_len > HTTP_REQ_MAX_BYTES ? HTTP_REQ_MAX_BYTES : a[1]->byte_len;
+  if (!spend_bytes(m, ncost + vcost + r0->byte_len))
+    return NULL;
+  if (!script_http_req_with_header(r0->bytes, r0->byte_len,
+                                   a[0]->bytes, a[0]->byte_len,
+                                   a[1]->bytes, a[1]->byte_len,
+                                   NULL, 0u, &len))
+    return constant(m, OP_NONE);
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  if (!script_http_req_with_header(r0->bytes, r0->byte_len,
+                                   a[0]->bytes, a[0]->byte_len,
+                                   a[1]->bytes, a[1]->byte_len,
+                                   buf, len, &len))
+    return internal(m, "httpWithHeader encode failed");
+  return some_val(m, make(m, VAL_OP, OP_HTTP_REQ_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL));
+}
+
+static const Value *reduce_http_resp_status(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *r0;
+  ScriptHttpRespView v;
+  if (text_blocked(m, OP_HTTP_RESP_STATUS, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_HTTP_RESP_OF) || a[0]->argc != 1u)
+    return internal(m, "httpRespStatus on a value that is not HttpResp");
+  r0 = a[0]->args[0];
+  if (blocked(m, r0, OP_HTTP_RESP_STATUS, 0, 0, a, n, &out))
+    return out;
+  if (r0->kind != VAL_BYTES)
+    return internal(m, "httpRespStatus on a value that is not HttpResp");
+  if (!script_http_resp_parse(r0->bytes, r0->byte_len, &v))
+    return internal(m, "httpRespStatus on invalid HttpResp bytes");
+  if (!spend_bytes(m, v.head_len))
+    return NULL;
+  return val_nat(m, (uint64_t)v.status);
+}
+
+static const Value *reduce_http_resp_header(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *r0;
+  ScriptHttpRespView v;
+  ScriptBytes hv;
+  if (text_blocked(m, OP_HTTP_RESP_HEADER, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES || !val_is(a[1], OP_HTTP_RESP_OF) || a[1]->argc != 1u)
+    return internal(m, "httpRespHeader on values of wrong type");
+  r0 = a[1]->args[0];
+  if (blocked(m, r0, OP_HTTP_RESP_HEADER, 0, 0, a, n, &out))
+    return out;
+  if (r0->kind != VAL_BYTES)
+    return internal(m, "httpRespHeader on values of wrong type");
+  if (!script_http_resp_parse(r0->bytes, r0->byte_len, &v))
+    return internal(m, "httpRespHeader on invalid HttpResp bytes");
+  if (!spend_bytes(m, v.head_len + a[0]->byte_len))
+    return NULL;
+  if (!script_http_resp_header(r0->bytes, r0->byte_len,
+                               a[0]->bytes, a[0]->byte_len, &hv))
+    return constant(m, OP_NONE);
+  return some_val(m, val_bytes(m, hv.len == 0u ? NULL : hv.ptr, hv.len));
+}
+
+static const Value *reduce_http_resp_body(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *r0;
+  ScriptHttpRespView v;
+  size_t body_len;
+  if (text_blocked(m, OP_HTTP_RESP_BODY, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_HTTP_RESP_OF) || a[0]->argc != 1u)
+    return internal(m, "httpRespBody on a value that is not HttpResp");
+  r0 = a[0]->args[0];
+  if (blocked(m, r0, OP_HTTP_RESP_BODY, 0, 0, a, n, &out))
+    return out;
+  if (r0->kind != VAL_BYTES)
+    return internal(m, "httpRespBody on a value that is not HttpResp");
+  if (!script_http_resp_parse(r0->bytes, r0->byte_len, &v))
+    return internal(m, "httpRespBody on invalid HttpResp bytes");
+  if (!spend_bytes(m, v.head_len))
+    return NULL;
+  body_len = r0->byte_len - v.head_len;
+  return val_bytes(m, body_len == 0u ? NULL : r0->bytes + v.head_len, body_len);
+}
+
+static const Value *reduce_trust_pem_parse(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  size_t len = 0u;
+  unsigned char *buf;
+  int rc;
+  if (text_blocked(m, OP_TRUST_PEM_PARSE, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_BYTES)
+    return internal(m, "trustPemParse on a value that is not Bytes");
+  if (!spend_bytes(m, a[0]->byte_len))
+    return NULL;
+  rc = script_trust_parse_pem(a[0]->bytes, a[0]->byte_len, NULL, 0u, &len);
+  if (rc == TRUST_ERR_EMPTY || rc == TRUST_ERR_TOO_MANY)
+    return make(m, VAL_OP, OP_INL, 0, 1, val_nat(m, (uint64_t)rc), NULL, NULL);
+  if (rc != TRUST_OK)
+    return internal(m, "trustPemParse failed");
+  buf = text_buf(m, len);
+  if (buf == NULL)
+    return NULL;
+  rc = script_trust_parse_pem(a[0]->bytes, a[0]->byte_len, buf, len, &len);
+  if (rc != TRUST_OK)
+    return internal(m, "trustPemParse encode failed");
+  return make(m, VAL_OP, OP_INR, 0, 1,
+              make(m, VAL_OP, OP_TRUST_ANCHORS_OF, 0, 1, val_bytes(m, buf, len), NULL, NULL),
+              NULL, NULL);
+}
+
+static const Value *reduce_trust_anchors_count(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *r0;
+  uint32_t count = 0u;
+  if (text_blocked(m, OP_TRUST_ANCHORS_COUNT, a, n, &out))
+    return out;
+  if (!val_is(a[0], OP_TRUST_ANCHORS_OF) || a[0]->argc != 1u)
+    return internal(m, "trustAnchorsCount on a value that is not TrustAnchors");
+  r0 = a[0]->args[0];
+  if (blocked(m, r0, OP_TRUST_ANCHORS_COUNT, 0, 0, a, n, &out))
+    return out;
+  if (r0->kind != VAL_BYTES)
+    return internal(m, "trustAnchorsCount on a value that is not TrustAnchors");
+  if (!spend(m, 1))
+    return NULL;
+  if (!script_trust_count(r0->bytes, r0->byte_len, &count))
+    return internal(m, "trustAnchorsCount on invalid TrustAnchors bytes");
+  return val_nat(m, (uint64_t)count);
+}
+
 static uint32_t varied_arity(const Machine *m, Op op, uint32_t inst) {
   const CtorInfo *c = inst < m->ctor_count ? &m->ctors[inst] : NULL;
   const FamilyInfo *f = inst < m->family_count ? &m->families[inst] : NULL;
@@ -3932,6 +4571,123 @@ static const Value *glue_restrict(Machine *m, const Value *x, const Value *key);
 static const Value *hcomp_glue(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base);
 static const Value *hcomp_univ(Machine *m, const Value *phi, const Value *sys, const Value *base);
 static const Value *domain_def(Machine *m, const char *name);
+
+/* S5 U4 (Q-S5-9 (a)): flat catenable continuation queue for scriptBind.
+   A leaf frame is OP_SCRIPT_BIND [A, B, f]. A concat node is OP_CONS [q1, q2].
+   Right-rotating the left spine during pop keeps depth O(1) and time amortized O(1). */
+static const Value *script_bind_concat(Machine *m, const Value *q1, const Value *q2) {
+  if (q1 == NULL)
+    return q2;
+  if (q2 == NULL)
+    return q1;
+  return make(m, VAL_OP, OP_CONS, 0, 2, q1, q2, NULL);
+}
+
+static const Value *script_bind_wrap(Machine *m, const Value *k, const Value *q, const Value *b_last) {
+  if (k == NULL || q == NULL)
+    return k;
+  if (k->kind == VAL_LAM && k->tag == CLOS_SCRIPT_BIND && k->argc == 3u) {
+    q = script_bind_concat(m, k->args[1], q);
+    k = k->args[0];
+  }
+  return kan_closure(m, VAL_LAM, CLOS_SCRIPT_BIND, 0, 3, k, q, b_last);
+}
+
+static const Value *script_bind_pop(Machine *m, const Value *q, const Value **out_frame) {
+  while (val_is(q, OP_CONS)) {
+    if (!spend(m, 1))
+      return NULL;
+    if (val_is(q->args[0], OP_CONS)) {
+      const Value *right = make(m, VAL_OP, OP_CONS, 0, 2, q->args[0]->args[1], q->args[1], NULL);
+      q = make(m, VAL_OP, OP_CONS, 0, 2, q->args[0]->args[0], right, NULL);
+      if (q == NULL)
+        return NULL;
+    } else {
+      *out_frame = q->args[0];
+      return q->args[1];
+    }
+  }
+  *out_frame = q;
+  return NULL;
+}
+
+static const Value *script_bind_loop(Machine *m, const Value *v, const Value *q, const Value *b_last) {
+  while (q != NULL) {
+    const Value *frame = NULL;
+    const Value *next_q;
+    if (v == NULL)
+      return NULL;
+    if (!spend(m, 1))
+      return NULL;
+    if (val_is(v, OP_CTOR) && v->inst < m->ctor_count) {
+      const CtorInfo *ctor = &m->ctors[v->inst];
+      const FamilyInfo *fam = &m->families[ctor->family];
+      if (strcmp(fam->name, "Script") == 0 && fam->param_count == 1u) {
+        if (strcmp(ctor->name, "scPure") == 0 && v->argc == 2u) {
+          next_q = script_bind_pop(m, q, &frame);
+          if (frame == NULL)
+            return NULL;
+          v = apply_value(m, frame->args[2], v->args[1]);
+          q = next_q;
+          continue;
+        }
+        if (strcmp(ctor->name, "scExit") == 0 && v->argc == 2u) {
+          const Value *args[2];
+          args[0] = b_last;
+          args[1] = v->args[1];
+          return val_ctor(m, v->inst, args, 2u);
+        }
+        if (ctor->field_count >= 1u && ctor->fields[ctor->field_count - 1u].fun && v->argc >= 2u) {
+          const Value **args = arena_alloc(m->arena, ((size_t)v->argc + 1u) * sizeof *args);
+          uint32_t i;
+          const Value *nk;
+          if (args == NULL)
+            return oom(m);
+          args[0] = b_last;
+          for (i = 1u; i + 1u < v->argc; i++)
+            args[i] = v->args[i];
+          nk = script_bind_wrap(m, v->args[v->argc - 1u], q, b_last);
+          if (nk == NULL)
+            return NULL;
+          args[v->argc - 1u] = nk;
+          return val_ctor(m, v->inst, args, v->argc);
+        }
+      }
+    }
+    next_q = script_bind_pop(m, q, &frame);
+    if (frame == NULL)
+      return NULL;
+    {
+      const Value *st[4];
+      st[0] = frame->args[0];
+      st[1] = frame->args[1];
+      st[2] = v;
+      st[3] = frame->args[2];
+      v = val_op(m, VAL_STUCK, OP_SCRIPT_BIND, 0, 0, st, 4u);
+    }
+    q = next_q;
+  }
+  return v;
+}
+
+static const Value *script_bind_apply(Machine *m, const Value *base_k, const Value *q, const Value *b_last, const Value *resp) {
+  const Value *v = apply_value(m, base_k, resp);
+  return script_bind_loop(m, v, q, b_last);
+}
+
+static const Value *reduce_script_bind(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *frame_args[3];
+  const Value *frame;
+  if (n != 4u)
+    return internal(m, "scriptBind with wrong arity");
+  frame_args[0] = a[0];
+  frame_args[1] = a[1];
+  frame_args[2] = a[3];
+  frame = val_op(m, VAL_OP, OP_SCRIPT_BIND, 0, 0, frame_args, 3u);
+  if (frame == NULL)
+    return NULL;
+  return script_bind_loop(m, a[2], frame, a[1]);
+}
 
 /* The part FIELD (0: witness, 1: payload) of the Sigma value U. */
 static const Value *sigma_part(Machine *m, const Value *u, uint32_t field) {
@@ -4120,6 +4876,8 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
     return glue_restrict(m, closure_apply(m, a[0], r), a[1]);
   case CLOS_EQUIV_LINE:
     return apply_value(m, apply_value(m, domain_def(m, "Equiv"), a[1]), closure_apply(m, a[0], ival_neg(m, r)));
+  case CLOS_SCRIPT_BIND:
+    return script_bind_apply(m, a[0], a[1], a[2], r);
   case CLOS_CORE:
     break;
   }
@@ -4243,6 +5001,16 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_BYTES:
   case OP_SHA256_DIGEST:
   case OP_JSON:
+  case OP_FS_PATH:
+  case OP_UTC_TIME:
+  case OP_INSTANT:
+  case OP_DURATION:
+  case OP_EXIT_CODE:
+  case OP_FS_STAT:
+  case OP_CMD_SPEC:
+  case OP_HTTP_REQ:
+  case OP_HTTP_RESP:
+  case OP_TRUST_ANCHORS:
     return base;
   case OP_FIN:
   case OP_KMAP:
@@ -4494,6 +5262,48 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_JSON_DECODE:
   case OP_JSON_ERROR:
   case OP_JSON_PRINT:
+  case OP_FS_PATH_OF:
+  case OP_FS_PATH_MAKE:
+  case OP_FS_PATH_BYTES:
+  case OP_UTC_TIME_OF:
+  case OP_UTC_TIME_MICROS:
+  case OP_UTC_TIME_OF_MICROS:
+  case OP_FORMAT_ISO8601:
+  case OP_ISO8601_PARSE:
+  case OP_INSTANT_OF:
+  case OP_INSTANT_SINCE:
+  case OP_DURATION_OF:
+  case OP_DURATION_OF_NANOS:
+  case OP_DURATION_NANOS:
+  case OP_EXIT_CODE_OF:
+  case OP_EXIT_CODE_CLAMP:
+  case OP_EXIT_CODE_NAT:
+  case OP_SCRIPT_BIND:
+  case OP_FS_PATH_JOIN:
+  case OP_FS_PATH_PARENT:
+  case OP_FS_PATH_NAME:
+  case OP_FS_PATH_EXT:
+  case OP_FS_GLOB_MATCH:
+  case OP_FS_STAT_OF:
+  case OP_FS_STAT_KIND_CODE:
+  case OP_FS_STAT_SIZE:
+  case OP_FS_STAT_MODIFIED:
+  case OP_FS_STAT_MODE:
+  case OP_CMD_SPEC_OF:
+  case OP_CMD_SPEC_MAKE:
+  case OP_CMD_WITH_CWD:
+  case OP_CMD_WITH_ENV:
+  case OP_CMD_CLEAR_ENV:
+  case OP_HTTP_REQ_OF:
+  case OP_HTTP_REQ_MAKE:
+  case OP_HTTP_WITH_HEADER:
+  case OP_HTTP_RESP_OF:
+  case OP_HTTP_RESP_STATUS:
+  case OP_HTTP_RESP_HEADER:
+  case OP_HTTP_RESP_BODY:
+  case OP_TRUST_ANCHORS_OF:
+  case OP_TRUST_PEM_PARSE:
+  case OP_TRUST_ANCHORS_COUNT:
     return internal(m, "a transport along a line that is not a type");
   }
   return transp_stuck(m, line, phi, base);
@@ -5456,6 +6266,26 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_JSON_TEXT:
   case OP_JSON_ARRAY:
   case OP_JSON_OBJECT:
+  case OP_FS_PATH:
+  case OP_FS_PATH_OF:
+  case OP_UTC_TIME:
+  case OP_UTC_TIME_OF:
+  case OP_INSTANT:
+  case OP_INSTANT_OF:
+  case OP_DURATION:
+  case OP_DURATION_OF:
+  case OP_EXIT_CODE:
+  case OP_EXIT_CODE_OF:
+  case OP_FS_STAT:
+  case OP_FS_STAT_OF:
+  case OP_CMD_SPEC:
+  case OP_CMD_SPEC_OF:
+  case OP_HTTP_REQ:
+  case OP_HTTP_REQ_OF:
+  case OP_HTTP_RESP:
+  case OP_HTTP_RESP_OF:
+  case OP_TRUST_ANCHORS:
+  case OP_TRUST_ANCHORS_OF:
     return val_op(m, VAL_OP, op, inst, field, a, n);
   case OP_CTOR:
     return reduce_ctor(m, inst, field, a, n);
@@ -5667,6 +6497,70 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return reduce_json_error(m, a, n);
   case OP_JSON_PRINT:
     return reduce_json_print(m, a, n);
+  case OP_FS_PATH_MAKE:
+    return reduce_fs_path_make(m, a, n);
+  case OP_FS_PATH_BYTES:
+    return reduce_fs_path_bytes(m, a, n);
+  case OP_UTC_TIME_MICROS:
+    return reduce_utc_time_micros(m, a, n);
+  case OP_UTC_TIME_OF_MICROS:
+    return reduce_utc_time_of_micros(m, a, n);
+  case OP_FORMAT_ISO8601:
+    return reduce_format_iso8601(m, a, n);
+  case OP_ISO8601_PARSE:
+    return reduce_iso8601_parse(m, a, n);
+  case OP_INSTANT_SINCE:
+    return reduce_instant_since(m, a, n);
+  case OP_DURATION_OF_NANOS:
+    return reduce_duration_of_nanos(m, a, n);
+  case OP_DURATION_NANOS:
+    return reduce_duration_nanos(m, a, n);
+  case OP_EXIT_CODE_CLAMP:
+    return reduce_exit_code_clamp(m, a, n);
+  case OP_EXIT_CODE_NAT:
+    return reduce_exit_code_nat(m, a, n);
+  case OP_SCRIPT_BIND:
+    return reduce_script_bind(m, a, n);
+  case OP_FS_PATH_JOIN:
+    return reduce_fs_path_join(m, a, n);
+  case OP_FS_PATH_PARENT:
+    return reduce_fs_path_parent(m, a, n);
+  case OP_FS_PATH_NAME:
+    return reduce_fs_path_name(m, a, n);
+  case OP_FS_PATH_EXT:
+    return reduce_fs_path_ext(m, a, n);
+  case OP_FS_GLOB_MATCH:
+    return reduce_fs_glob_match(m, a, n);
+  case OP_FS_STAT_KIND_CODE:
+    return reduce_fs_stat_field(m, op, 0u, a, n);
+  case OP_FS_STAT_SIZE:
+    return reduce_fs_stat_field(m, op, 1u, a, n);
+  case OP_FS_STAT_MODIFIED:
+    return reduce_fs_stat_field(m, op, 2u, a, n);
+  case OP_FS_STAT_MODE:
+    return reduce_fs_stat_field(m, op, 3u, a, n);
+  case OP_CMD_SPEC_MAKE:
+    return reduce_cmd_spec_make(m, a, n);
+  case OP_CMD_WITH_CWD:
+    return reduce_cmd_with_cwd(m, a, n);
+  case OP_CMD_WITH_ENV:
+    return reduce_cmd_with_env(m, a, n);
+  case OP_CMD_CLEAR_ENV:
+    return reduce_cmd_clear_env(m, a, n);
+  case OP_HTTP_REQ_MAKE:
+    return reduce_http_req_make(m, a, n);
+  case OP_HTTP_WITH_HEADER:
+    return reduce_http_with_header(m, a, n);
+  case OP_HTTP_RESP_STATUS:
+    return reduce_http_resp_status(m, a, n);
+  case OP_HTTP_RESP_HEADER:
+    return reduce_http_resp_header(m, a, n);
+  case OP_HTTP_RESP_BODY:
+    return reduce_http_resp_body(m, a, n);
+  case OP_TRUST_PEM_PARSE:
+    return reduce_trust_pem_parse(m, a, n);
+  case OP_TRUST_ANCHORS_COUNT:
+    return reduce_trust_anchors_count(m, a, n);
   }
   return internal(m, "an unknown operation");
 }

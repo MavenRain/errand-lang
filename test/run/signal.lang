@@ -1,0 +1,104 @@
+-- S5 U7 signal, cleanup bound, S2 interrupt point, and sweep vectors (design sections 4.5, 4.7, 7.2 to 7.4).
+def defaultOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def finish : ExitCode -> Script ExitCode :=
+  fun (c : ExitCode) => scriptPure ExitCode c
+
+def line : Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (next : Script ExitCode) =>
+    scriptBind Unit ExitCode (writeLine b) (fun (_ : Unit) => next)
+
+def intName : Interrupt -> Bytes :=
+  fun (i : Interrupt) => fold b"sigInt" b"sigTerm" i
+
+def onIntExit : ExitCode -> Interrupt -> Script ExitCode :=
+  fun (code : ExitCode) (i : Interrupt) =>
+    line (intName i) (line b"handled" (finish code))
+
+def sigBody : Script ExitCode :=
+  line b"body1" (line b"body2" (line b"body3" (finish (exitCodeOf 0))))
+
+def joinRel : FsPath -> Bytes -> FsPath :=
+  fun (base : FsPath) (rel : Bytes) =>
+    option base
+      (fun (r : FsPath) => option base (fun (j : FsPath) => j) (fsPathJoin base r))
+      (fsPath rel)
+
+-- Interrupt arm rows (design section 7.2).
+def sigIntHandler : Entry :=
+  entryOf 64 4 sigBody (onIntExit (exitCodeOf 7))
+
+def sigTermHandler : Entry :=
+  entryOf 64 4 sigBody (onIntExit (exitCodeOf 9))
+
+-- RunCode arm rows (design section 7.3): RUN_BOUND and RUN_SWEEP.
+def sigSecond : Entry :=
+  entryOf 64 4 sigBody (onIntExit (exitCodeOf 7))
+
+def sweepFail : Entry :=
+  entryOf 64 0
+    (scriptBind (Result FsErr FsPath) ExitCode fsTempdir
+      (fun (_ : Result FsErr FsPath) => line b"sweepFail" (finish (exitCodeOf 0))))
+    defaultOnInt
+
+-- Non-arm signal vectors (design section 7.4).
+def sigCleanupFuel : Entry :=
+  entryOf 64 1 sigBody (onIntExit (exitCodeOf 7))
+
+def onIntWall : Interrupt -> Script ExitCode :=
+  fun (i : Interrupt) =>
+    line (intName i)
+      (scriptBind Unit ExitCode (sleepBounded (durationOf 60000000000))
+        (fun (_ : Unit) => line b"handled" (finish (exitCodeOf 7))))
+
+def sigWall : Entry :=
+  entryOf 64 4 sigBody onIntWall
+
+def sigThird : Entry :=
+  entryOf 64 4
+    (scriptBind (Result FsErr FsPath) ExitCode fsTempdir
+      (fun (_ : Result FsErr FsPath) => finish (exitCodeOf 0)))
+    defaultOnInt
+
+def sigSleep : Entry :=
+  entryOf 64 4
+    (line b"beforeSleep"
+      (scriptBind Unit ExitCode (sleepBounded (durationOf 5000000000))
+        (fun (_ : Unit) => line b"afterSleep" (finish (exitCodeOf 0)))))
+    (onIntExit (exitCodeOf 7))
+
+def sigProc : Entry :=
+  entryOf 256 4
+    (line b"beforeProc"
+      (option (line b"badSpec" (finish (exitCodeOf 1)))
+        (fun (sp : CmdSpec) =>
+          scriptBind ProcResult ExitCode (procRun sp b"")
+            (fun (_ : ProcResult) => line b"afterProc" (finish (exitCodeOf 0))))
+        (cmdSpec (cons b"/bin/sleep" (cons b"5" nil)) (durationOf 5000000000) 64 64)))
+    (onIntExit (exitCodeOf 9))
+
+def onIntSweep : Interrupt -> Script ExitCode :=
+  fun (i : Interrupt) =>
+    scriptBind (Result FsErr FsPath) ExitCode fsTempdir
+      (fun (_ : Result FsErr FsPath) =>
+        line (intName i) (line b"handled" (finish (exitCodeOf 7))))
+
+def sigTempdirSweep : Entry :=
+  entryOf 64 4
+    (scriptBind (Result FsErr FsPath) ExitCode fsTempdir
+      (fun (r : Result FsErr FsPath) =>
+        resultCase FsErr FsPath (Script ExitCode)
+          (fun (_ : FsErr) => line b"tempdirErr" (finish (exitCodeOf 1)))
+          (fun (dir : FsPath) =>
+            scriptBind (Result FsErr Unit) ExitCode (fsWrite (joinRel dir b"f.txt") b"x")
+              (fun (_ : Result FsErr Unit) =>
+                line b"made" (line b"never" (finish (exitCodeOf 0)))))
+          r))
+    onIntSweep

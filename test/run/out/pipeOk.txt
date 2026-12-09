@@ -1,0 +1,8 @@
+procExited
+code=0
+out=[]
+err=[]
+procExited
+code=0
+out=[HELLO PIPE]
+err=[]

@@ -78,7 +78,7 @@ The S1 rulings (USER 2026-12-06; the labels are verbatim in
 - Q-S1-7. "(b) Each script declares a handler for SIGINT and SIGTERM as a
   typed arm". (b): `SIGINT` and `SIGTERM` are inside the script contract as
   typed handler arms. Q-S5-2 fixes the arm signature and bounded cleanup
-  budget in S5.
+  fuel in S5.
 - Q-S1-8. "(Recommended) (a) The notary-lang S2 kernel and checker and the
   S3 database at notary-lang HEAD". (a): S2 ports the notary-lang Cubical
   TT kernel and R1 checker, and S3 ports the notary-lang codebase database,
@@ -213,6 +213,78 @@ The S4 rulings (USER 2026-12-07; verbatim labels in
   negation), and Q-S4-23 (a) (`json.c` returns `jsonBadSurrogate` at the
   high surrogate offset when input ends inside the second `\u` escape).
 
+The S5 rulings (USER 2026-12-07 and 2026-12-08; verbatim labels in
+`errand-lang-work/USER-ASK.md`):
+
+- Q-S5-0 (S5 base). RULED (a): base S5 on USER S4 commit `bf41526` (tree
+  `6c25231`).
+- Q-S5-1 (O20; TLS library, pin and tcc build probe). RULED (a): BearSSL
+  0.6 portable C subset vendored in `vendor/bearssl/` with SHA3-256 and
+  SHA-256 pins in `PIN`, 0 source patches, compiled by TinyCC and `cc` with
+  0 warnings; zero `malloc` (`RUN_TLS_BYTES = 40066`); TLS 1.2 max (no
+  TLS 1.3). Runtime object set `build/bearssl-run/libbearssl.a` compiles
+  with `-DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0` and makes 0 direct OS
+  calls (verified via `nm`).
+- Q-S5-2 (O21; `SIGINT`/`SIGTERM` handler arm and cleanup bound). RULED
+  (a): one static handler `entryOnInterrupt : Interrupt -> Script ExitCode`
+  in `Entry` (`Interrupt := sigInt | sigTerm`, replacing `Signal` per C1),
+  bounded by cleanup fuel `min(entryCleanupFuel, RUN_CLEANUP_FUEL_MAX)`
+  (`RUN_CLEANUP_FUEL_MAX = 256`, C2), wall deadline `RUN_CLEANUP_WALL_MS =
+  5000` ms, and handler evaluator grant `RUN_CLEANUP_EVAL_STEPS = 2000000`;
+  bound end or second signal exits `128 + sig` with `RUN_BOUND`, third
+  signal calls `_exit(128 + sig)`, and tempdirs are swept at exit.
+- Q-S5-3 (O14 host form for S5). RULED (a): 10 opaque C-core carriers
+  (`FsPath`, `FsStat`, `CmdSpec`, `UtcTime`, `Instant`, `Duration`,
+  `HttpReq`, `HttpResp`, `ExitCode`, `TrustAnchors`) with total C ops
+  hashed by name, plus 11 domain families in `domain/domain.lang` (`FsErr`,
+  `FsKind`, `StdioErr`, `ProcResult`, `HttpErr`, `TrustErr`, `Iso8601Err`,
+  `Interrupt`, `Capped`, 26-constructor `Script A`, `Entry`) and 17 response
+  decoders. `Script` uses its own monad names (`scriptPure`, `scriptMap`,
+  `scriptBind`), not the `pure`/`map`/`bind` builtins (C5).
+- Q-S5-4 (O6 peak bound and reservation in S5). RULED (a): each `Entry`
+  declares a literal world-byte budget (`<= RUN_BUDGET_MAX = 1073741824`);
+  `langc check` prints `peak = budget + RUN_FIXED_BYTES` (`RUN_FIXED_BYTES =
+  572208258`); the runner reserves `budget + (RUN_ARENA_BYTES - A0)` via
+  one `sh_mmap` before the first effect (`RUN_RESERVE`, exit 126 on
+  failure) and debits world caps from the ledger before each world-sized
+  call.
+- Q-S5-5 (fault-arm test harness and `langc run`). RULED (a): `langc run
+  FILE NAME [ARGS]` runs on the evaluator through a 34-call OS shim table
+  (`src/run/shim.{h,c}`); `build/langc-fault` (`-DERRAND_FAULT_SHIM=1`)
+  injects errno/short/signal faults for arms the test host cannot make
+  directly; real fixtures and `build/test/http-fixture` cover the rest; the
+  gate checks `test/run/arms.tsv` against `domain/domain.lang` and
+  `src/run/codes.h`.
+- Q-S5-6 (stdin in S5; C3, C4). RULED (a): one capped read `readStdin :
+  Nat -> Script (Capped StdioErr Bytes)` in S5; `StdinStream` / `stdinLines`
+  cocell stays in S7.
+- Q-S5-7 (B11 trust anchors). RULED (a): `systemTrust` reads `SSL_CERT_FILE`
+  if set or the fixed machine bundle path list; `trustAnchorsOfPem` parses
+  explicit PEM bytes.
+- Q-S5-8 (C6; B7 guest names). RULED (a): guest names are `procRun` and
+  `procPipe` (avoiding collision with `run` entry names and `langc run`).
+- Q-S5-9 (`scriptBind` depth on left-nested chains). RULED (a): `scriptBind`
+  is C op `OP_SCRIPT_BIND` with flat continuation queue `CLOS_SCRIPT_BIND`,
+  giving O(1) depth and amortized O(1) fuel on 1000+ command chains.
+- Q-S5-10 (`fsCopy` self-copy). RULED (a): `sh_stat` guard before `O_TRUNC`
+  returns `resOk FsErr Unit unit` without truncating when `st_dev` and
+  `st_ino` match.
+- Q-S5-11 (`fs_tempdirs` and `fs_sweep_stack` peak constants). RULED (a):
+  keep `RUN_TEMPDIRS_MAX = 64` and `FS_PATH_MAX_BYTES = 1023`; reconcile
+  `RUN_TEMPDIR_TABLE_BYTES` (66560) and `RUN_SWEEP_STACK_BYTES` (17408)
+  into `RUN_STATIC_BYTES` (734338) and `RUN_FIXED_BYTES` (572208258).
+- Recorded U8 design choices R-U8-1 to R-U8-15 (built as (a) in U8;
+  details in `errand-lang-work/USER-ASK.md`): host charset and lower-case
+  normalization (R-U8-1), target printable non-`#` byte check (R-U8-2),
+  lower-case header name check (R-U8-3), keeping non-CA and empty-DN X.509
+  certificates like BearSSL `brssl` (R-U8-4, R-U8-5), `respHttp` and
+  `httpErrOfCode` fallback decode arms (R-U8-6, R-U8-7), chunked streaming
+  PEM read and `systemTrust` `capOver` / empty `SSL_CERT_FILE` / shape-only
+  `is_trust_anchors_val` rules (R-U8-8 to R-U8-11), RFC 9112 body framing
+  for `HEAD`/`204`/`304`, ambiguous framing refusal, and `close_notify` on
+  EOF-framed HTTPS only (R-U8-12 to R-U8-14), and fixture route `/redirect`
+  in `test/http-fixture.c` (R-U8-15, awaiting USER confirmation).
+
 ## 2. The reading of R1 for a scripting language
 
 A script touches the world, and the world fails. R1 does not forbid that.
@@ -228,10 +300,10 @@ refuses a program that does not handle each arm (ruled in S1):
 | E-4 | Index out of range, key not found, head of an empty list | Each lookup is total and gives `Option`. There is no partial `head`, `tail` or index |
 | E-5 | Decode failure (UTF-8, JSON, number text) | Each decode gives a sum. For B4 text patterns, a `Pattern A` is a total value, thus there is no pattern text to refuse (Q-S4-8) |
 | E-6 | File system faults (missing, permission, not a directory, disk full, a race with another process) | Each file command gives a sum with one arm for each fault. The checker refuses a match that does not handle each arm |
-| E-7 | Process faults (spawn failure, nonzero exit, signal, time-out, output too large) | `run` takes an argument vector (no shell text, so no quoting errors and no injection), a time-out and output caps. It gives a sum: `Exited`, `Signaled`, `SpawnFailed`, `TimedOut`, `Over` |
+| E-7 | Process faults (spawn failure, nonzero exit, signal, time-out, output too large) | `procRun` and `procPipe` (Q-S5-8 (a)) take a `CmdSpec` argument vector (no shell text, so no quoting errors and no injection), a time-out and output caps, with guest `Bytes` stdin. They give `ProcResult`: `procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver` |
 | E-8 | Divergence | Recursion is structural only. Each loop is a fold over finite data or over a `Nat` fuel. A poll loop has a fuel and a deadline. The B4 text pattern engine is linear in time (no backtracking, Q-S4-8), so each match ends. A server is a cocell (section 3): each step ends |
-| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read, process output, stdin, a request body) has a byte cap in the call and an `Over` arm. The checker computes a peak bound for each entry, and the runner reserves it before the first effect (Q-S1-6 (a)). Folds compile to loops, so the stack depth is static |
-| E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each script declares a handler for `SIGINT` and `SIGTERM` as a typed arm (Q-S1-7 (b)); the runner installs signal handlers and dispatches those signals to that arm (Q-S5-2). `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives the `Closed` arm |
+| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read or list, process output, `readStdin` per Q-S5-6 (a), HTTP response, system trust bundle; HTTP server request body stays S10 per C3) has a byte cap in the call and an `Over` arm (`capOver` or `procOver`). B11 client request body and `procRun`/`procPipe` stdin are guest `Bytes`. The checker prints `peak = budget + RUN_FIXED_BYTES` (`572208258`), and the runner reserves it before the first effect (Q-S1-6 (a), Q-S5-4 (a); Darwin `mmap` reserves address space and faults pages on write). Folds compile to loops in S6, so the stack depth is static |
+| E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each `Entry` declares `entryOnInterrupt : Interrupt -> Script ExitCode` (`sigInt`, `sigTerm`, C1) and `entryCleanupFuel` (C2, Q-S1-7 (b), Q-S5-2 (a)); the runner dispatches `SIGINT` and `SIGTERM` to that arm under `RUN_CLEANUP_FUEL_MAX = 256` and `RUN_CLEANUP_WALL_MS = 5000` ms. `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives `stdioClosed` |
 | E-11 | Database faults (busy, full, corrupt) | Each database call gives a sum (`Ok`, `Busy`, `Full`, `Corrupt`), as notary-lang E-3 |
 | E-12 | Missing environment variable, text that is not UTF-8 in arguments or the environment | `env` gives `Option`. Arguments and environment values are `Bytes`, with a decode sum to `Text` |
 
@@ -340,7 +412,12 @@ Changes from notary-lang (built and verified in S3):
   `TREE_TAG_BYTES` (0x15) in `src/db/tree.c`, plain-name export for all S4
   operations in `src/db/export.c`, and 6 S4 export/add roundtrip gate rows
   (`s4-literals`, `s4-b2`, `s4-b3`, `s4-b4`, `s4-b10`, `s4-b5`; 32 DB rows
-  total, keeping the 26 S3 rows and `base.lang` pin unchanged).
+  total, keeping the 26 S3 rows and `base.lang` pin unchanged). S5 adds
+  plain-name export and canonical literal readback forms (`fsPathOf`,
+  `cmdSpecOf`, `utcTimeOf`, `durationOf`, `httpReqOf`, `exitCodeOf`,
+  `trustAnchorsOf`) for all S5 carriers and operations in `src/db/export.c`
+  and 5 S5 export/add roundtrip gate rows (`s5-u4`, `s5-u5`, `s5-u6`,
+  `s5-u7`, `s5-u8`; 37 DB rows total, keeping all S3 and S4 rows intact).
 
 ## 5. The base signature
 
@@ -369,22 +446,25 @@ Confirmed groups (`docs/CORPUS.md` section 4):
 | B3 text | IN (S4) | length (code points and bytes), total slice, split, join, trim, replace, find, prefix and suffix tests, lines, ASCII case, `"a{e}b"` interpolation (Q-S4-3 (a)), `Int` to and from text | Py: text ops in 5,262 files (76,928 calls), f-strings 2,057 (18,629), slice 4,218; Sh: text pipelines 70,372 |
 | B4 text patterns | IN (S4) | `Pattern A`, `Found A`, `Piece A` (C-core, Q-S4-20 (a)), 42 combinators and 10 text functions by denotation, no regex syntax, linear-time matching, find, scan, replace, split (Q-S4-8 to Q-S4-19; `docs/PATTERNS.md`) | Py: `re` in 1,674 files (9,632 calls); Sh: `rg` 23,058 (4,907 files), `sed`/`sd` 1,997 |
 | B5 JSON | IN (S4) | C-core `Json` and domain `JsonErr` (9 arms), strict RFC 8259 parse (depth 512, duplicate keys refused), canonical print, typed field/index access (`Option`, Q-S4-7 (a)) | Py: `json` in 1,687 files (4,419 calls); Sh: `jq` 77 (25 files) |
-| B6 paths and files | IN | pure path join, parent, name and extension; read (with a cap), write, append, atomic replace, list, glob, stat, make directories, remove, copy, move, temporary directory | Py: `pathlib` 2,431, `os` 2,363, `shutil` 1,364, `tempfile` 645, 50,621 FS calls in 5,318 files; Sh: 19,683 FS cmds, 5,363 file tests |
-| B7 processes | IN | `run` with argument vector, directory, environment, stdin, time-out and caps; a pipe of two commands is one command | Py: `subprocess` in 2,497 files (4,350 calls); Sh: 197,336 external cmds, 48,469 pipes, 73,990 `$(...)` |
-| B8 environment | IN | arguments, `env`, current directory, exit code, stdout, stderr, stdin lines (a cocell), `SIGINT`/`SIGTERM` handler arm (Q-S1-7 (b)) | Py: `sys` 4,599 files, `os.environ` 696, `argparse` 557, `signal` 279; Sh: 101,003 redirects, 101,662 echo/printf/print, 7,394 exit |
-| B9 time | IN | UTC now, monotonic clock, bounded sleep, ISO 8601 text | Py: `time` 732 files, `datetime` 149 (2,722 calls); Sh: `date` 1,828, `sleep` 238 |
+| B6 paths and files | IN (S5) | C-core `FsPath`, `FsStat`; domain `FsKind`, `FsErr` (12 arms), `Capped`; pure path join, parent, name, ext and glob match; commands `fsRead` (cap), `fsWrite`, `fsAppend`, `fsReplace`, `fsList` (cap), `fsGlob` (cap), `fsStat`, `fsMkdir`, `fsRemove`, `fsCopy` (self-copy no-op, Q-S5-10 (a)), `fsMove`, `fsTempdir` (swept at exit) | Py: `pathlib` 2,431, `os` 2,363, `shutil` 1,364, `tempfile` 645, 50,621 FS calls in 5,318 files; Sh: 19,683 FS cmds, 5,363 file tests |
+| B7 processes | IN (S5) | C-core `CmdSpec` (`cmdSpec`, `cmdWithCwd`, `cmdWithEnv`, `cmdClearEnv`), domain `ProcResult` (5 arms); `procRun` and `procPipe` (Q-S5-8 (a)) with argument vector, directory, environment, guest `Bytes` stdin, time-out and output caps | Py: `subprocess` in 2,497 files (4,350 calls); Sh: 197,336 external cmds, 48,469 pipes, 73,990 `$(...)` |
+| B8 environment | IN (S5, S7) | C-core `ExitCode`, domain `StdioErr`, `Interrupt` (`sigInt`, `sigTerm`, C1), `Entry`; `argv`, `env`, `cwd`, `exit`, `writeStdout`, `writeStderr`, `readStdin` (one capped read in S5, Q-S5-6 (a), C4), `entryOnInterrupt` with cleanup fuel (C2, Q-S5-2 (a)); `StdinStream` / `stdinLines` cocell stays S7 | Py: `sys` 4,599 files, `os.environ` 696, `argparse` 557, `signal` 279; Sh: 101,003 redirects, 101,662 echo/printf/print, 7,394 exit |
+| B9 time | IN (S5) | C-core `UtcTime`, `Instant`, `Duration`, domain `Iso8601Err` (3 arms); `utcNow`, `monotonicNow`, `sleepBounded` (`RUN_SLEEP_MAX_MS = 3600000`), `formatIso8601`, `parseIso8601` | Py: `time` 732 files, `datetime` 149 (2,722 calls); Sh: `date` 1,828, `sleep` 238 |
 | B10 hashing and encoding | IN (S4) | C-core `Sha256Digest`, FIPS 180-4 SHA-256 (distinct from Poseidon2 DB def hashes per Q-S1-4 (c)), hex, RFC 4648 base64 | Py: `hashlib` 1,840 files (`sha256` 2,353), `base64` 24; Sh: `shasum` 5,643 (1,571 files) |
-| B11 network | CHANGED (IN) | Native HTTP/HTTPS client via a TLS library built by TinyCC (Q-S1-13 (b); library pin open in Q-S5-1). The HTTP server of the x402 endpoint is S10 | Py: `urllib` 15, `http` 3, `socket` 6 (38 calls in 22 files); Sh: `curl` 40 (19 files), `gh` 11 (5 files) |
+| B11 network | IN (S5) | C-core `HttpReq`, `HttpResp`, `TrustAnchors`, domain `HttpErr` (8 arms), `TrustErr` (4 arms); native HTTP/1.1 + HTTPS (TLS 1.2) client via vendored BearSSL 0.6 built by TinyCC with 0 OS calls in runtime objects (`httpReq`, `httpWithHeader`, `httpRequest`, `httpResp*`, `systemTrust`, `trustAnchorsOfPem`, `trustAnchorsCount`; Q-S1-13 (b), Q-S5-1 (a), Q-S5-7 (a)). The HTTP server of the x402 endpoint is S10 | Py: `urllib` 15, `http` 3, `socket` 6 (38 calls in 22 files); Sh: `curl` 40 (19 files), `gh` 11 (5 files) |
 
 ## 6. Run targets and the runner
 
-Ruled (Q-S1-9 (a)):
+Ruled (Q-S1-9 (a), Q-S5-5 (a)):
 
-- `langc run FILE|NAME [ARGS]` checks the text (or loads the definition by
-  name or hash), lowers Core to C, compiles the C in memory with libtcc,
-  and runs the entry under the script runner of section 3. S6 measures the
-  start time.
-- `langc build NAME -o FILE` writes one executable file through tcc.
+- S5 adds `langc run FILE NAME [ARGS]` on the evaluator with the `Script`
+  runner (`src/run/`, 34-call OS shim table, `sh_mmap` peak reservation,
+  world ledger, `SIGINT`/`SIGTERM` handler dispatch, tempdir sweep) and
+  `build/langc-fault` (`-DERRAND_FAULT_SHIM=1`).
+- In S6, `langc run FILE|NAME [ARGS]` replaces the evaluator engine below
+  the same verb with Core lowered to C99 compiled and relocated in memory
+  with libtcc, and measures the start time.
+- `langc build NAME -o FILE` writes one executable file through tcc in S6.
 - The kit evaluator (`src/front/eval.c`) is the oracle. The gate runs each
   grid case on the evaluator and on the native code: 0 mismatches.
 - The kit Wasm writer stays until S6, and S6 removes it (Q-S1-9 (a)).
@@ -438,22 +518,32 @@ R2 is met only when agents use the language. The plan (S9):
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
-Status 2026-12-07: S0, S1, S2, S3 and S4 are complete. S4 gate:
-`make check` exit 0 with 0 failures (check-clang 8 targets, 34 examples,
-32 parse refusals, 214 check refusals, 8 kit-only refusals, 1 time hint,
-110 evals, 14 B-group files / 264 vectors / 12 ABI checks, 34 IR lowerings,
-18 IR refusals, 4 no-trap modules with 9 bad rows, 37 valid Wasm modules,
-2114 differential cases with 0 mismatches, 3 S1 probes `PROBE OK`,
-`db rows: 32 checked`, 0 dash hits), and 41 S4 mutants (41 KILLED, 0
-survived, 0 equivalent, 0 `src/` defects). Mutants `p02` and `p04`, killed
-by `test/eval/b4-laws.lang t_derived_laws`, cover the greedy order and
-lower count bound of `REP_CS`. OPEN item from S4 U7 (waits on a USER
-decision; do not start without USER instruction): the separate `REP_CS`
-multi-entry check (1 start with many entry positions into the same
-`REP_CS`, from the U5b note in `errand-lang-work/S4-PROGRESS.md`) is NOT
-done because the U7 read-only verifier agent was stopped by model
-safeguards. Open S4 working answers Q-S4-21 (a), Q-S4-22 (a) and
-Q-S4-23 (a) stay in force until ruled. The next slice is S5.
+Status 2026-12-08: S0, S1, S2, S3, S4 and S5 are DONE (S5 staged, pending
+commit). S5 gate (`make check` outside the sandbox): exit 0 with 0 failures
+and 0 warnings on `tcc` and strict `cc` (regular and `-DERRAND_FAULT_SHIM=1`;
+check-clang 11 targets, 34 examples, 32 parse refusals, 240 check refusals,
+14 kit-only refusals, 1 time hint, 110 evals, 19 B-group files / 290 vectors
+/ 12 ABI checks, 34 IR lowerings, 48 IR refusals, 4 no-trap modules with 9
+bad rows, 37 valid Wasm modules, 2114 differential cases with 0 mismatches,
+4 probes `PROBE OK` including BearSSL 0.6 built by TinyCC with 0 OS calls in
+`build/bearssl-run/libbearssl.a` verified via `nm`, `db rows: 37 checked`,
+`arm table: 54 checked (36 arms, 5 capOver, 13 codes)`, `run vectors: 141
+checked (15 files, 4 peak)`, 3 regression suites passed, 0 dash hits, peak
+RSS below 4 GB). S5 verification also passed 7 of 7 arm-table red controls,
+37 of 37 S5 mutants killed (0 survivors, 0 buildfail, 0 miss), and the U10
+scratch red control. S4 gate history: 41 of 41 S4 mutants killed; mutants
+`p02` and `p04`, killed by `test/eval/b4-laws.lang t_derived_laws`, cover
+the greedy order and lower count bound of `REP_CS`. Remaining OPEN items
+(wait on a USER decision; do not start without USER instruction):
+- `REP_CS` multi-entry check (S4 U5b/U7 note: 1 start with many entry
+  positions into the same `REP_CS`): OPEN, NOT done (the U7 verifier agent
+  was stopped by model safeguards).
+- Open S4 working answers Q-S4-21 (a), Q-S4-22 (a) and Q-S4-23 (a) stay in
+  force until ruled (pinned by guest vectors).
+- S5 U8 recorded choices R-U8-1 to R-U8-14 are built as (a), and R-U8-15
+  (fixture route `/redirect` in `test/http-fixture.c`, built as (a)) awaits
+  USER confirmation.
+The next slice is S6.
 
 ## 10. Open questions for S1
 
@@ -534,10 +624,39 @@ guest vectors):
 - `REP_CS` multi-entry check (S4 U5b/U7 note): OPEN, NOT done (U7 verifier
   agent stopped by model safeguards); waits on a USER decision.
 
-Open questions for later slices:
+All 12 S5 design questions Q-S5-0 to Q-S5-11 are RULED (a) (2026-12-07 and
+2026-12-08, USER; details in section 1 and verbatim labels in
+`errand-lang-work/USER-ASK.md`), closing O14 for B6 to B9 and B11, O20
+(BearSSL 0.6), and O21 (`Interrupt` handler arm and bounded cleanup fuel):
 
-- Q-S5-1 (B11, Q-S1-13 (b)). Choice and pin of the TLS library that TinyCC
-  compiles for the native HTTP/HTTPS client (for example BearSSL or
-  mbedTLS) and its tcc build probe.
-- Q-S5-2 (E-10, Q-S1-7 (b)). Signature of the `SIGINT` and `SIGTERM`
-  handler arm and its bounded cleanup fuel.
+- Q-S5-0: base S5 on USER S4 commit `bf41526`.
+- Q-S5-1 (B11, O20, Q-S1-13 (b)): BearSSL 0.6 vendored portable C subset
+  built by TinyCC with 0 warnings and 0 OS calls in runtime objects.
+- Q-S5-2 (E-10, O21, Q-S1-7 (b)): static `entryOnInterrupt : Interrupt ->
+  Script ExitCode` (`Interrupt` replaces `Signal`, C1) and bounded cleanup
+  fuel (`RUN_CLEANUP_FUEL_MAX = 256`, `RUN_CLEANUP_WALL_MS = 5000`, C2).
+- Q-S5-3 (O14 for S5): opaque C-core carriers plus domain sums, 26-ctor
+  `Script A`, and `Entry`.
+- Q-S5-4 (O6): declared world-byte budget, static `peak = budget +
+  RUN_FIXED_BYTES` (`572208258`), `sh_mmap` reservation and world ledger.
+- Q-S5-5: `langc run` evaluator runner + 34-call OS shim + `build/langc-fault`
+  + arm-table gate row.
+- Q-S5-6 (C3, C4): one capped `readStdin` in S5; `StdinStream` cocell stays
+  in S7.
+- Q-S5-7: `systemTrust` (`SSL_CERT_FILE` or fixed path list) plus explicit
+  `trustAnchorsOfPem`.
+- Q-S5-8 (C6): B7 guest names `procRun` and `procPipe`.
+- Q-S5-9: `scriptBind` as C op `OP_SCRIPT_BIND` with flat continuation queue.
+- Q-S5-10: `fsCopy` self-copy `sh_stat` guard returns `resOk FsErr Unit unit`.
+- Q-S5-11: keep `RUN_TEMPDIRS_MAX = 64` and reconcile `RUN_TEMPDIR_TABLE_BYTES`
+  (66560) and `RUN_SWEEP_STACK_BYTES` (17408) in `RUN_STATIC_BYTES` (734338).
+
+Open S5 item awaiting USER confirmation:
+
+- R-U8-15 (U8 fixture): `test/http-fixture.c` adds route `/redirect` (302,
+  `Location: /ok`, no body) for `httpRedirectNotFollowed`; built as (a).
+  Choices R-U8-1 to R-U8-14 are recorded as built as (a) in
+  `errand-lang-work/USER-ASK.md`.
+
+Open questions for later slices: none new; S6 carries forward O17 (`$(CC)`
+linking `build/langc` with `libtcc.a` and `sqlite3-cc.o`).

@@ -1,0 +1,386 @@
+-- S5 U5 B6 file system run vectors: the 12 FsErr arms, the 2 capOver rows
+-- of fsRead and fsList, and each B6 operation on its success path.
+def defaultOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def finish : ExitCode -> Script ExitCode :=
+  fun (c : ExitCode) => scriptPure ExitCode c
+
+def line : Bytes -> Script ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (next : Script ExitCode) =>
+    scriptBind Unit ExitCode (writeLine b) (fun (_ : Unit) => next)
+
+def say : Bytes -> Script ExitCode :=
+  fun (b : Bytes) => line b (finish (exitCodeOf 0))
+
+def failStep : Bytes -> Script ExitCode :=
+  fun (msg : Bytes) => line (bytesConcat b"FAIL:" msg) (finish (exitCodeOf 1))
+
+def joinRel : FsPath -> Bytes -> FsPath :=
+  fun (base : FsPath) (rel : Bytes) =>
+    option base
+      (fun (r : FsPath) => option base (fun (j : FsPath) => j) (fsPathJoin base r))
+      (fsPath rel)
+
+def fsErrName : FsErr -> Bytes :=
+  fun (e : FsErr) =>
+    fold b"fsNotFound" b"fsPermission" b"fsNotDir" b"fsIsDir" b"fsExists" b"fsNotEmpty" b"fsNoSpace" b"fsCrossDevice" b"fsNameTooLong" b"fsIo" b"fsLimit" (fun (_ : Nat) => b"fsOther") e
+
+def kindName : FsKind -> Bytes :=
+  fun (k : FsKind) => fold b"fsKindFile" b"fsKindDir" b"fsKindLink" b"fsKindOther" k
+
+def cappedName : (A : Type 0) -> (A -> Bytes) -> Capped FsErr A -> Bytes :=
+  fun (A : Type 0) (f : A -> Bytes) (r : Capped FsErr A) =>
+    fold (fun (a : A) => f a) b"capOver" (fun (e : FsErr) => fsErrName e) r
+
+def resName : (A : Type 0) -> (A -> Bytes) -> Result FsErr A -> Bytes :=
+  fun (A : Type 0) (f : A -> Bytes) (r : Result FsErr A) =>
+    resultCase FsErr A Bytes fsErrName f r
+
+def unitShow : Unit -> Bytes :=
+  fun (_ : Unit) => b"ok"
+
+def bytesShow : Bytes -> Bytes :=
+  fun (b : Bytes) => b
+
+def statShow : FsStat -> Bytes :=
+  fun (_ : FsStat) => b"unexpectedOk"
+
+def pathShow : FsPath -> Bytes :=
+  fun (_ : FsPath) => b"unexpectedOk"
+
+def natShow : Nat -> Bytes :=
+  fun (n : Nat) => textToBytes (intToText (natToInt n))
+
+def natSame : Nat -> Nat -> Bool :=
+  fun (a : Nat) (b : Nat) => intEq (natToInt a) (natToInt b)
+
+def joinComma : List Bytes -> Bytes :=
+  fun (xs : List Bytes) =>
+    fold
+      (fun (x : Bytes) (acc : Bytes) =>
+        boolIf (intEq (natToInt (bytesLen acc)) 0) x (bytesConcat (bytesConcat x b",") acc))
+      b""
+      xs
+
+def readSay : FsPath -> Nat -> Script ExitCode :=
+  fun (p : FsPath) (cap : Nat) =>
+    scriptBind (Capped FsErr Bytes) ExitCode (fsRead p cap)
+      (fun (r : Capped FsErr Bytes) => say (cappedName Bytes bytesShow r))
+
+def listSay : Script (Capped FsErr (List Bytes)) -> Script ExitCode :=
+  fun (c : Script (Capped FsErr (List Bytes))) =>
+    scriptBind (Capped FsErr (List Bytes)) ExitCode c
+      (fun (r : Capped FsErr (List Bytes)) => say (cappedName (List Bytes) joinComma r))
+
+def unitSay : Script (Result FsErr Unit) -> Script ExitCode :=
+  fun (c : Script (Result FsErr Unit)) =>
+    scriptBind (Result FsErr Unit) ExitCode c
+      (fun (r : Result FsErr Unit) => say (resName Unit unitShow r))
+
+def statSay : Script (Result FsErr FsStat) -> Script ExitCode :=
+  fun (c : Script (Result FsErr FsStat)) =>
+    scriptBind (Result FsErr FsStat) ExitCode c
+      (fun (r : Result FsErr FsStat) => say (resName FsStat statShow r))
+
+def unitOk : Bytes -> Script (Result FsErr Unit) -> Script ExitCode -> Script ExitCode :=
+  fun (tag : Bytes) (c : Script (Result FsErr Unit)) (next : Script ExitCode) =>
+    scriptBind (Result FsErr Unit) ExitCode c (fun (r : Result FsErr Unit) =>
+      resultCase FsErr Unit (Script ExitCode)
+        (fun (e : FsErr) => failStep (bytesConcat tag (bytesConcat b":" (fsErrName e))))
+        (fun (_ : Unit) => next)
+        r)
+
+def statThen : Bytes -> FsPath -> Bool -> (FsStat -> Script ExitCode) -> Script ExitCode :=
+  fun (tag : Bytes) (p : FsPath) (follow : Bool) (k : FsStat -> Script ExitCode) =>
+    scriptBind (Result FsErr FsStat) ExitCode (fsStat p follow) (fun (r : Result FsErr FsStat) =>
+      resultCase FsErr FsStat (Script ExitCode)
+        (fun (e : FsErr) => failStep (bytesConcat tag (bytesConcat b":" (fsErrName e))))
+        k
+        r)
+
+def withTemp : (FsPath -> Script ExitCode) -> Script ExitCode :=
+  fun (k : FsPath -> Script ExitCode) =>
+    scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (td : Result FsErr FsPath) =>
+      resultCase FsErr FsPath (Script ExitCode)
+        (fun (e : FsErr) => failStep (bytesConcat b"tempdir:" (fsErrName e)))
+        k
+        td)
+
+def fourFiles : FsPath -> Script ExitCode -> Script ExitCode :=
+  fun (root : FsPath) (next : Script ExitCode) =>
+    unitOk b"z" (fsWrite (joinRel root b"z") b"")
+    (unitOk b"aa" (fsWrite (joinRel root b"aa") b"")
+    (unitOk b"ab" (fsWrite (joinRel root b"ab") b"")
+    (unitOk b"a" (fsWrite (joinRel root b"a") b"") next)))
+
+def mkTempdirs : Nat -> Script (Result FsErr Unit) :=
+  fun (n : Nat) =>
+    fold
+      (fun (rest : Script (Result FsErr Unit)) =>
+        scriptBind (Result FsErr FsPath) (Result FsErr Unit) fsTempdir (fun (r : Result FsErr FsPath) =>
+          resultCase FsErr FsPath (Script (Result FsErr Unit))
+            (fun (e : FsErr) => scriptPure (Result FsErr Unit) (resErr FsErr Unit e))
+            (fun (_ : FsPath) => rest)
+            r))
+      (scriptPure (Result FsErr Unit) (resOk FsErr Unit unit))
+      n
+
+def dup : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+-- One path component of 300 bytes (160 + 80 + 40 + 20).
+def name300 : Bytes :=
+  bytesConcat (dup (dup (dup (dup b"aaaaaaaaaa"))))
+    (bytesConcat (dup (dup (dup b"aaaaaaaaaa")))
+      (bytesConcat (dup (dup b"aaaaaaaaaa")) (dup b"aaaaaaaaaa")))
+
+-- The 12 FsErr arms. A fault vector makes the faulted command its first use
+-- of the shim of its rule.
+
+def fsReadNotFound : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      readSay (joinRel root b"missing") 16))
+    defaultOnInt
+
+def fsReadPermission : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      readSay (joinRel root b"missing") 16))
+    defaultOnInt
+
+def fsReadNotDir : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"f") b"x")
+        (readSay (joinRel root b"f/x") 16)))
+    defaultOnInt
+
+def fsReadIsDir : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      readSay root 16))
+    defaultOnInt
+
+def fsMkdirExists : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitSay (fsMkdir root false)))
+    defaultOnInt
+
+def fsRemoveNotEmpty : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"mk" (fsMkdir (joinRel root b"d") false)
+        (unitOk b"w" (fsWrite (joinRel root b"d/f") b"x")
+        (unitSay (fsRemove (joinRel root b"d"))))))
+    defaultOnInt
+
+def fsWriteNoSpace : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitSay (fsWrite (joinRel root b"f") b"x")))
+    defaultOnInt
+
+def fsMoveCrossDevice : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"a") b"x")
+        (unitSay (fsMove (joinRel root b"a") (joinRel root b"b")))))
+    defaultOnInt
+
+def fsStatNameTooLong : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      statSay (fsStat (joinRel root name300) true)))
+    defaultOnInt
+
+def fsReadIo : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"f") b"x")
+        (readSay (joinRel root b"f") 16)))
+    defaultOnInt
+
+def fsTempdirLimit : Entry :=
+  entryOf 0 0
+    (scriptBind (Result FsErr Unit) ExitCode (mkTempdirs 64) (fun (r64 : Result FsErr Unit) =>
+      line (resName Unit unitShow r64)
+      (scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r65 : Result FsErr FsPath) =>
+        say (resName FsPath pathShow r65)))))
+    defaultOnInt
+
+def fsReadOther : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      readSay (joinRel root b"missing") 16))
+    defaultOnInt
+
+-- The 2 capOver rows.
+
+def fsReadOver : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"f") b"hello world")
+        (readSay (joinRel root b"f") 5)))
+    defaultOnInt
+
+def fsListOver : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      fourFiles root (listSay (fsList root 16))))
+    defaultOnInt
+
+-- Each B6 operation on its success path.
+
+def fsRoundTrip : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"f") b"round trip")
+        (readSay (joinRel root b"f") 64)))
+    defaultOnInt
+
+def fsAppendTwo : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"a1" (fsAppend (joinRel root b"f") b"one,")
+        (unitOk b"a2" (fsAppend (joinRel root b"f") b"two")
+        (readSay (joinRel root b"f") 64))))
+    defaultOnInt
+
+-- test/gate.sh has an execute bit, so its mode is not the mode of a new file.
+def fsReplaceKeepsMode : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      option (failStep b"path") (fun (src : FsPath) =>
+        unitOk b"copy" (fsCopy src (joinRel root b"t"))
+        (statThen b"s1" (joinRel root b"t") true (fun (s1 : FsStat) =>
+        unitOk b"replace" (fsReplace (joinRel root b"t") b"new")
+        (statThen b"s2" (joinRel root b"t") true (fun (s2 : FsStat) =>
+          line (boolIf (natSame (fsStatMode s1) (fsStatMode s2)) b"modeKept" b"modeLost")
+          (readSay (joinRel root b"t") 64))))))
+        (fsPath b"test/gate.sh")))
+    defaultOnInt
+
+def fsListSorted : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      fourFiles root (listSay (fsList root 512))))
+    defaultOnInt
+
+def fsGlobStar : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      fourFiles root (listSay (fsGlob root b"a*" 512))))
+    defaultOnInt
+
+def fsStatKinds : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      option (failStep b"path") (fun (dn : FsPath) =>
+        unitOk b"w" (fsWrite (joinRel root b"f") b"12345")
+        (statThen b"file" (joinRel root b"f") false (fun (s1 : FsStat) =>
+        statThen b"dir" root true (fun (s2 : FsStat) =>
+        statThen b"dev" dn true (fun (s3 : FsStat) =>
+          line (kindName (fsStatKind s1))
+          (line (natShow (fsStatSize s1))
+          (line (kindName (fsStatKind s2))
+          (say (kindName (fsStatKind s3))))))))))
+        (fsPath b"/dev/null")))
+    defaultOnInt
+
+def fsMkdirParents : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"mk1" (fsMkdir (joinRel root b"a/b/c") true)
+        (unitOk b"mk2" (fsMkdir (joinRel root b"a/b/c") true)
+        (statThen b"st" (joinRel root b"a/b/c") true (fun (s : FsStat) =>
+          line (kindName (fsStatKind s))
+          (unitSay (fsMkdir (joinRel root b"x/y") false)))))))
+    defaultOnInt
+
+def fsCopyMode : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      option (failStep b"path") (fun (src : FsPath) =>
+        unitOk b"copy" (fsCopy src (joinRel root b"c"))
+        (unitOk b"copySame" (fsCopy (joinRel root b"c") (joinRel root b"c"))
+        (unitOk b"fresh" (fsWrite (joinRel root b"p") b"x")
+        (statThen b"s1" src true (fun (s1 : FsStat) =>
+        statThen b"s2" (joinRel root b"c") true (fun (s2 : FsStat) =>
+        statThen b"s3" (joinRel root b"p") true (fun (s3 : FsStat) =>
+          line (boolIf (natSame (fsStatMode s1) (fsStatMode s2)) b"modeSame" b"modeDiff")
+          (line (boolIf (natSame (fsStatSize s1) (fsStatSize s2)) b"sizeSame" b"sizeDiff")
+          (say (boolIf (natSame (fsStatMode s1) (fsStatMode s3)) b"modeIsDefault" b"modeNotDefault"))))))))))
+        (fsPath b"test/gate.sh")))
+    defaultOnInt
+
+def fsMoveOk : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"a") b"moved")
+        (unitOk b"mv" (fsMove (joinRel root b"a") (joinRel root b"b"))
+        (scriptBind (Result FsErr FsStat) ExitCode (fsStat (joinRel root b"a") true) (fun (r : Result FsErr FsStat) =>
+          line (resName FsStat statShow r)
+          (readSay (joinRel root b"b") 64))))))
+    defaultOnInt
+
+def fsPathOps : Entry :=
+  entryOf 0 0
+    (option (failStep b"path") (fun (p : FsPath) =>
+      (fun (q : FsPath) =>
+        line (fsPathBytes q)
+        (line (fsPathBytes (fsPathParent q))
+        (line (fsPathName q)
+        (line (fsPathExt q)
+        (line (fsPathBytes (joinRel p b"/x"))
+        (say (boolIf (boolAnd (fsGlobMatch b"*.txt" (fsPathName q)) (boolIf (fsGlobMatch b"*" b".hid") false true)) b"globOk" b"globBad")))))))
+      (joinRel p b"c.txt"))
+      (fsPath b"a/b"))
+    defaultOnInt
+
+def fsReadShort : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitOk b"w" (fsWrite (joinRel root b"f") b"hello")
+        (readSay (joinRel root b"f") 64)))
+    defaultOnInt
+
+-- S5 U9 errno-map mutation vectors (EPERM, EROFS, EISDIR on write, EDQUOT, EFBIG).
+
+def fsReadEperm : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      readSay (joinRel root b"missing") 16))
+    defaultOnInt
+
+def fsReadErofs : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      readSay (joinRel root b"missing") 16))
+    defaultOnInt
+
+def fsWriteIsDir : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitSay (fsWrite root b"x")))
+    defaultOnInt
+
+def fsWriteEdquot : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitSay (fsWrite (joinRel root b"f") b"x")))
+    defaultOnInt
+
+def fsWriteEfbig : Entry :=
+  entryOf 4096 0
+    (withTemp (fun (root : FsPath) =>
+      unitSay (fsWrite (joinRel root b"f") b"x")))
+    defaultOnInt

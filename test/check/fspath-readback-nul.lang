@@ -1,0 +1,2 @@
+-- S5 U4: fsPathOf refuses Bytes literal containing NUL.
+def bad : FsPath := fsPathOf b"a\x00b"

@@ -1,0 +1,42 @@
+-- S5 U5 DB roundtrip fixture: B6 pure ops, FsStat, FsKind, decoders and B6 commands.
+def b6SamplePath : FsPath := fsPathOf b"/tmp/sample.tar.gz"
+def b6OtherPath : FsPath := fsPathOf b"child.txt"
+
+def opFsPathJoin : FsPath -> FsPath -> Option FsPath := fun (a : FsPath) (b : FsPath) => fsPathJoin a b
+def opFsPathParent : FsPath -> FsPath := fun (p : FsPath) => fsPathParent p
+def opFsPathName : FsPath -> Bytes := fun (p : FsPath) => fsPathName p
+def opFsPathExt : FsPath -> Bytes := fun (p : FsPath) => fsPathExt p
+def opFsGlobMatch : Bytes -> Bytes -> Bool := fun (pat : Bytes) (name : Bytes) => fsGlobMatch pat name
+
+def opFsStatKind : FsStat -> FsKind := fun (s : FsStat) => fsStatKind s
+def opFsStatSize : FsStat -> Nat := fun (s : FsStat) => fsStatSize s
+def opFsStatModified : FsStat -> UtcTime := fun (s : FsStat) => fsStatModified s
+def opFsStatMode : FsStat -> Nat := fun (s : FsStat) => fsStatMode s
+
+def sumFsKindFile : FsKind := fsKindFile
+def sumFsKindDir : FsKind := fsKindDir
+def sumFsKindLink : FsKind := fsKindLink
+def sumFsKindOther : FsKind := fsKindOther
+
+def decFsKind : Nat -> FsKind := fun (n : Nat) => fsKindOfCode n
+def decRespFsUnit : Sum Nat Unit -> Result FsErr Unit := fun (r : Sum Nat Unit) => respFsUnit r
+def decRespFsBytes : Sum Nat Bytes -> Capped FsErr Bytes := fun (r : Sum Nat Bytes) => respFsBytes r
+def decRespFsNames : Sum Nat (List Bytes) -> Capped FsErr (List Bytes) := fun (r : Sum Nat (List Bytes)) => respFsNames r
+def decRespFsStat : Sum Nat FsStat -> Result FsErr FsStat := fun (r : Sum Nat FsStat) => respFsStat r
+
+def dbFsEntry : Entry :=
+  entryOf 4096 16
+    (scriptBind (Capped FsErr Bytes) ExitCode (fsRead b6SamplePath 1024) (fun (_ : Capped FsErr Bytes) =>
+      scriptBind (Result FsErr Unit) ExitCode (fsWrite b6SamplePath b"hi") (fun (_ : Result FsErr Unit) =>
+        scriptBind (Result FsErr Unit) ExitCode (fsAppend b6SamplePath b"!") (fun (_ : Result FsErr Unit) =>
+          scriptBind (Result FsErr Unit) ExitCode (fsReplace b6SamplePath b"ok") (fun (_ : Result FsErr Unit) =>
+            scriptBind (Capped FsErr (List Bytes)) ExitCode (fsList b6SamplePath 1024) (fun (_ : Capped FsErr (List Bytes)) =>
+              scriptBind (Capped FsErr (List Bytes)) ExitCode (fsGlob b6SamplePath b"*.txt" 1024) (fun (_ : Capped FsErr (List Bytes)) =>
+                scriptBind (Result FsErr FsStat) ExitCode (fsStat b6SamplePath true) (fun (_ : Result FsErr FsStat) =>
+                  scriptBind (Result FsErr Unit) ExitCode (fsMkdir b6SamplePath true) (fun (_ : Result FsErr Unit) =>
+                    scriptBind (Result FsErr Unit) ExitCode (fsRemove b6SamplePath) (fun (_ : Result FsErr Unit) =>
+                      scriptBind (Result FsErr Unit) ExitCode (fsCopy b6SamplePath b6OtherPath) (fun (_ : Result FsErr Unit) =>
+                        scriptBind (Result FsErr Unit) ExitCode (fsMove b6SamplePath b6OtherPath) (fun (_ : Result FsErr Unit) =>
+                          scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (_ : Result FsErr FsPath) =>
+                            scriptPure ExitCode (exitCodeOf 0))))))))))))))
+    (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))

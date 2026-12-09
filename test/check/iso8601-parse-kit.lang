@@ -1,0 +1,2 @@
+-- S5 U4: iso8601Parse is internal (VIS_INTERNAL); guest mode refuses with REFUSE_KIT.
+def bad : Sum Nat UtcTime := iso8601Parse "2026-12-07T00:00:00Z"

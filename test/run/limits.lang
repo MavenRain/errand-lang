@@ -1,0 +1,88 @@
+-- S5 U4 runner fault vectors: RUN_FUEL, RUN_DEPTH, RUN_STUCK.
+def limOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def dupBytes : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+-- 1 MiB bytes: spend_bytes charges ~16384 steps per bytesEq, so 1500 calls exceed 20,000,000 steps.
+def big16 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes b"a")))
+def big256 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big16)))
+def big4k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big256)))
+def big64k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big4k)))
+def big1m : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big64k)))
+
+def burnOn : Nat -> Bool :=
+  fun (n : Nat) => fold (fun (acc : Bool) => boolAnd acc (bytesEq big1m big1m)) true n
+
+def runFuel : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv (fun (xs : List Bytes) =>
+      boolIf (burnOn (boolIf (intEq (natToInt (listLen xs)) 0) 1500 0))
+        (scriptPure ExitCode (exitCodeOf 0))
+        (scriptPure ExitCode (exitCodeOf 1))))
+    limOnInt
+
+-- Nested lambda applications exceed EVAL_DEPTH_LIMIT (2000) at run time.
+def deepOn : Nat -> Unit -> Unit :=
+  fun (n : Nat) =>
+    fold (fun (f : Unit -> Unit) => fun (u : Unit) => f u) (fun (u : Unit) => u) n
+
+def runDepth : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv (fun (xs : List Bytes) =>
+      option (scriptPure ExitCode (exitCodeOf 1))
+        (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0))
+        (some (deepOn (boolIf (intEq (natToInt (listLen xs)) 0) 2500 0) unit))))
+    limOnInt
+
+-- Closed guest term of type Script ExitCode that reduces to VAL_STUCK (OP_HCOMP).
+def runStuck : Entry :=
+  entryOf 0 0
+    (hcomp (Script ExitCode) i0 (fun (i : I) => [ ]) (scPure ExitCode (exitCodeOf 0)))
+    limOnInt
+
+-- S5 U7 runner fault vectors: RUN_COMMANDS and RUN_OOM.
+def exitTy : Type 0 := ExitCode
+def zeroDur : Duration := durationOf 0
+def doneExit : Script ExitCode := scPure ExitCode (exitCodeOf 0)
+
+def sleepThen : Script ExitCode -> Script ExitCode :=
+  fun (next : Script ExitCode) => scSleep exitTy zeroDur (fun (_ : Unit) => next)
+
+def sleepBlock1000 : Script ExitCode -> Script ExitCode :=
+  fun (next : Script ExitCode) => fold sleepThen next 1000
+
+def sleepBlocks : Nat -> Script ExitCode :=
+  fun (n : Nat) =>
+    fold
+      (fun (next : Script ExitCode) => scSleep exitTy zeroDur (fun (_ : Unit) => sleepBlock1000 next))
+      doneExit
+      n
+
+-- 1001 blocks of 1001 zero-duration sleeps exceed RUN_COMMANDS_MAX (1,000,000).
+def runCommands : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv (fun (xs : List Bytes) =>
+      sleepBlocks (boolIf (intEq (natToInt (listLen xs)) 0) 1001 0)))
+    limOnInt
+
+def growChunk : Nat -> Bytes -> Bytes :=
+  fun (n : Nat) (b : Bytes) => fold dupBytes b n
+
+-- Each step allocates 126 MiB in ~8.2M steps (< EVAL_FUEL_STEPS = 20M);
+-- 10 steps fill RUN_ARENA_BYTES and hit RUN_OOM before EVAL_FUEL.
+def oomSteps : Nat -> Script ExitCode :=
+  fun (n : Nat) =>
+    fold
+      (fun (next : Script ExitCode) =>
+        scSleep exitTy zeroDur (fun (_ : Unit) =>
+          boolIf (intEq (natToInt (bytesLen (growChunk 6 big1m))) 0) doneExit next))
+      doneExit
+      n
+
+def runOom : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv (fun (xs : List Bytes) =>
+      oomSteps (boolIf (intEq (natToInt (listLen xs)) 0) 10 0)))
+    limOnInt
