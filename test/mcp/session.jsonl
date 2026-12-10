@@ -1,0 +1,35 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"gate","version":"1.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"gate","version":"1.0"}}}
+{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{},"clientInfo":{"name":"gate","version":"1.0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}
+{"jsonrpc":"2.0","id":4,"method":"ping"}
+{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"name","arguments":{"name":"swap"}}}
+{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"name","arguments":{"name":"nope"}}}
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"hash","arguments":{"hash":"0b6d7d73b23018e6af960c849d25346685612ecfde335d5c757a2a39d62b7bad"}}}
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"hash","arguments":{"hash":"zz"}}}
+{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"refs","arguments":{"hash":"0b6d7d73b23018e6af960c849d25346685612ecfde335d5c757a2a39d62b7bad"}}}
+{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"refs","arguments":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"}}}
+{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"dependents","arguments":{"hash":"0b6d7d73b23018e6af960c849d25346685612ecfde335d5c757a2a39d62b7bad"}}}
+{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"dependents","arguments":{"hash":"18637422f2d687634466844d476ca6dc0e9717cfd192d4fc21a75628a7f1c253"}}}
+{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"dependents","arguments":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"}}}
+{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"history","arguments":{"name":"pick"}}}
+{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"history","arguments":{"name":"nope"}}}
+{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"callers","arguments":{"target":"swap"}}}
+{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"callers","arguments":{"target":"nope"}}}
+{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"type","arguments":{"target":"swap"}}}
+{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"type","arguments":{"target":"nope"}}}
+{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"find_by_signature","arguments":{"signature":"Bit -> Bit"}}}
+{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"find_by_signature","arguments":{"signature":"Bit ->"}}}
+{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"check","arguments":{"source":"def e1 : Entry := entryOf 128 0 (scriptPure ExitCode (exitCodeOf 0)) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))\ndef s1 : Serve := serveOf 4096 8 (frameLines 1024) 512 (pack Nat (pair 0 (pair (fun (s : Nat) (_ : StdinFrame) => scPure (Sum ExitCode Nat) (inr s)) (fun (_ : Nat) (_ : StdinEnd) => scPure ExitCode (exitCodeOf 0))))) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))\n"}}}
+{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"check","arguments":{"source":"def x : Nat := \n"}}}
+{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"check","arguments":{"source":"def x : Nat := unit\n"}}}
+{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"name","arguments":{"name":"a\u0000b"}}}
+{bad
+[{"jsonrpc":"2.0","id":1,"method":"ping"}]
+{"jsonrpc":"1.0","id":31,"method":"ping"}
+{"jsonrpc":"2.0","id":32,"method":"resources/list"}
+{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"bogus","arguments":{}}}
+{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"name","arguments":{"name":"swap","extra":"x"}}}
+{"jsonrpc":"2.0","id":"done","method":"ping"}

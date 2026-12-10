@@ -97,6 +97,65 @@ void arena_release(Arena *arena) {
   arena_init(arena, arena->limit_bytes);
 }
 
+ArenaMark arena_mark(const Arena *arena) {
+  ArenaMark mark;
+  mark.head = arena->head;
+  mark.head_used = arena->head != NULL ? arena->head->used : 0u;
+  mark.used_bytes = arena->used_bytes;
+  mark.reserve = arena->reserve;
+  mark.reserve_left = arena->reserve_left;
+  return mark;
+}
+
+void arena_rewind(Arena *arena, ArenaMark mark) {
+  /* Each chunk after the mark comes before mark.head in the list. A chunk
+     from the reserved slice goes back to the slice as zero bytes (header and
+     used data; the rest of the chunk is still zero). */
+  while (arena->head != NULL && arena->head != mark.head) {
+    ArenaChunk *chunk = arena->head;
+    size_t dirty = sizeof(ArenaChunk) + chunk->used;
+    arena->head = chunk->next;
+    if (chunk->reserved) {
+      memset(chunk, 0, dirty);
+    } else {
+      free(chunk);
+    }
+  }
+  if (arena->head != NULL && arena->head->used > mark.head_used) {
+    memset(arena->head->data + mark.head_used, 0, arena->head->used - mark.head_used);
+    arena->head->used = mark.head_used;
+  }
+  arena->used_bytes = mark.used_bytes;
+  arena->reserve = mark.reserve;
+  arena->reserve_left = mark.reserve_left;
+}
+
+int arena_after_mark(const Arena *arena, const ArenaMark *mark, const void *ptr) {
+  uintptr_t p;
+  if (arena == NULL || mark == NULL || ptr == NULL) return 0;
+  p = (uintptr_t)ptr;
+  if (mark->head != NULL) {
+    uintptr_t lo = (uintptr_t)(mark->head->data + mark->head_used);
+    uintptr_t hi = (uintptr_t)(mark->head->data + mark->head->size);
+    if (p >= lo && p < hi) return 1;
+  }
+  if (mark->reserve != NULL) {
+    uintptr_t lo = (uintptr_t)mark->reserve;
+    uintptr_t hi = (uintptr_t)(mark->reserve + mark->reserve_left);
+    if (p >= lo && p < hi) return 1;
+    return 0;
+  }
+  {
+    const ArenaChunk *chunk;
+    for (chunk = arena->head; chunk != NULL && chunk != mark->head; chunk = chunk->next) {
+      uintptr_t lo = (uintptr_t)chunk->data;
+      uintptr_t hi = (uintptr_t)(chunk->data + chunk->size);
+      if (p >= lo && p < hi) return 1;
+    }
+  }
+  return 0;
+}
+
 void diag_init(Diag *diag) {
   memset(diag, 0, sizeof *diag);
 }

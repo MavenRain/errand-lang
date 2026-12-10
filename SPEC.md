@@ -1,6 +1,6 @@
 # errand-lang specification
 
-Status: S6 complete (2026-12-10, staged, before milestone S7). `errand-lang` is a
+Status: S7 complete (2026-12-10, staged, before milestone S8). `errand-lang` is a
 working name.
 
 ## 1. Purpose
@@ -185,7 +185,7 @@ value.
   the guard form `d == 0u ? 0u : x / d`, an integer literal without a `u`
   suffix, a pointer cast, `union`, `goto`, `malloc` and `setjmp` (gate
   rows `ub bad rows`: 22; `ub modules`: 41; `native ub`: 375 modules, 0
-  violations; `build c99 ub`: 139/139). The UBSan rows (`native ubsan`,
+  violations; `build c99 ub`: 151/151). The UBSan rows (`native ubsan`,
   `ubsan`, `run ubsan`) give 0 reports.
 - `EVAL_FUEL` (20000000 steps) and `EVAL_DEPTH` (2000) are host tool limits
   of `langc eval` (RULED Q-S2-2). PLAN R1 applies to the checked program
@@ -240,8 +240,9 @@ N-1 to N-5 are domain rows of `test/fronttool.c`.
 - **Filterable**: `filter` on `Option` and `List`. `filter` on `Sum`
   refuses with `TYPE_MISMATCH` (`test/check/filter-sum.lang`).
 
-Carriers that the host does not give yet: the cofree cocell duals for stdin
-line streams (`StdinStream`), `langc mcp` and `langc serve` (S7, S10).
+S7 gives the stdin duals (the `Frame`, `StdinFrame`, `StdinEnd` and `Serve`
+domain families, section 6.1) and `langc mcp`. Carrier that the host does
+not give yet: `langc serve` (S10).
 
 ## 5. Core types
 
@@ -260,11 +261,11 @@ usage; Q-S1-13 (b) places B11 IN. O14 is RULED for all base groups B1 to B11
 | B5 JSON | `Json`, `JsonErr` | Strict RFC 8259 JSON interchange (`json` in 1,687 Py files; `jq` 77 shell calls) | `Json` is an opaque C-core carrier (integers as `Int`, fraction/exponent numbers as validated text, depth cap 512, duplicate keys refused, canonical print, Q-S4-7 (a)); `JsonErr` is a 9-arm domain family (`domain/domain.lang`). Done in S4. |
 | B6 paths and files | `FsPath`, `FsStat`, `FsKind`, `FsErr`, `Capped E A` | Pure paths and total file system results (`pathlib` 2,431, 50,621 Py FS calls, 19,683 shell FS cmds) | `FsPath` (`fsPathOf` guest) and `FsStat` (`fsStatOf` internal) are opaque C-core carriers; `FsKind`, `FsErr` (12 arms) and `Capped E A` (`capOk`, `capOver`, `capErr`) are domain families (Q-S5-3 (a)). Every read and list takes a byte cap with `capOver` (E-6, E-9, Q-S1-6 (a), Q-S5-4 (a)). Done in S5. |
 | B7 processes | `CmdSpec`, `ProcResult` | Subprocess invocation and two-command pipes (`subprocess` 2,497 Py files; 197,336 shell cmds, 48,469 pipes) | `CmdSpec` (`cmdSpecOf` guest) is an opaque C-core carrier; `ProcResult` is a 5-arm domain family (`procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver`). Argument vector only (no shell text), timeout and output caps (E-7, E-9, Q-S5-3 (a), Q-S5-8 (a)). Done in S5. |
-| B8 environment | `ExitCode`, `StdioErr`, `Interrupt`, `Entry`; `StdinStream` (S7) | CLI arguments, env, cwd, stdio and interrupt handler arm (`sys` 4,599, `os.environ` 696, `signal` 279; 101,003 redirects) | `ExitCode` (`exitCodeOf` guest, 0 to 255) is an opaque C-core carrier; `StdioErr` (`stdioClosed`, `stdioFailed`), `Interrupt` (`sigInt`, `sigTerm`; replaces `Signal` per C1) and `Entry` are domain families. Raw args and env are `Bytes` with UTF-8 decode sum (E-12). S5 provides capped `readStdin` (Q-S5-6 (a), C3, C4); `StdinStream` cocell stays S7. `SIGINT` and `SIGTERM` dispatch to `entryOnInterrupt` under cleanup fuel (Q-S5-2 (a), O21, C2). Done in S5 (S7 adds `StdinStream`). |
+| B8 environment | `ExitCode`, `StdioErr`, `Interrupt`, `Entry`; `Frame`, `StdinFrame`, `StdinEnd`, `Serve` (S7) | CLI arguments, env, cwd, stdio and interrupt handler arm (`sys` 4,599, `os.environ` 696, `signal` 279; 101,003 redirects) | `ExitCode` (`exitCodeOf` guest, 0 to 255) is an opaque C-core carrier; `StdioErr` (`stdioClosed`, `stdioFailed`), `Interrupt` (`sigInt`, `sigTerm`; replaces `Signal` per C1) and `Entry` are domain families. Raw args and env are `Bytes` with UTF-8 decode sum (E-12). S5 provides capped `readStdin` (Q-S5-6 (a), C3, C4); the S7 stdin duals are the domain families `Frame`, `StdinFrame`, `StdinEnd` and `Serve` (Q-S7-0 to Q-S7-3 (a)). `SIGINT` and `SIGTERM` dispatch to `entryOnInterrupt` under cleanup fuel (Q-S5-2 (a), O21, C2). Done in S5; the stdin duals are done in S7. |
 | B9 time | `UtcTime`, `Instant`, `Duration`, `Iso8601Err` | Wall UTC clock, monotonic clock, bounded sleep, ISO 8601 (`time` 732, `datetime` 149; `date` 1,828, `sleep` 238) | `UtcTime` (`utcTimeOf` guest), `Instant` (`instantOf` internal) and `Duration` (`durationOf` guest) are opaque C-core carriers; `Iso8601Err` (3 arms) is a domain family (Q-S5-3 (a)). Bounded sleep only (`RUN_SLEEP_MAX_MS = 3600000`, E-8). Done in S5. |
 | B10 hashing and encoding | `Sha256Digest` | Script SHA-256, hex and base64 (`hashlib` 1,840 Py files; `shasum` 5,643 shell calls) | Opaque 32-byte C-core carrier (Q-S4-1 (a)), distinct from codebase definition hashing (Poseidon2 over BN254 Fr, Q-S1-4 (c)). Done in S4. |
 | B11 network | `HttpReq`, `HttpResp`, `HttpErr`, `TrustAnchors`, `TrustErr` | Native HTTP/HTTPS client (`curl` 40, `gh` 11, `urllib` 15, `http` 3, `socket` 6) | `HttpReq` (`httpReqOf` guest), `HttpResp` (`httpRespOf` internal) and `TrustAnchors` (`trustAnchorsOf` guest) are opaque C-core carriers; `HttpErr` (8 arms) and `TrustErr` (4 arms) are domain families. Backed by vendored BearSSL 0.6 built by TinyCC with 0 OS calls in runtime objects (Q-S1-13 (b), Q-S5-1 (a), Q-S5-7 (a), O20); response and trust bundle loads take byte caps (`Capped`, E-9, C3). Done in S5. |
-| Effects and duals (R4) | `Script A`, `Entry`, `Server Req Resp` | Free cell monad for scripts; entry contract; final coalgebra (Mealy machine) for servers | `Script A` is an unsealed 26-constructor domain family (`scriptPure` and `scriptMap` domain defs, `scriptBind` C op `OP_SCRIPT_BIND` per Q-S5-3 (a), Q-S5-9 (a)); `Entry` declares budget, cleanup fuel, body and `Interrupt` handler (Q-S5-2 (a), Q-S5-4 (a)). `Script` and `Entry` done in S5; duals in S7 and S10. |
+| Effects and duals (R4) | `Script A`, `Entry`, `Server Req Resp` | Free cell monad for scripts; entry contract; final coalgebra (Mealy machine) for servers | `Script A` is an unsealed 26-constructor domain family (`scriptPure` and `scriptMap` domain defs, `scriptBind` C op `OP_SCRIPT_BIND` per Q-S5-3 (a), Q-S5-9 (a)); `Entry` declares budget, cleanup fuel, body and `Interrupt` handler (Q-S5-2 (a), Q-S5-4 (a)). `Script` and `Entry` done in S5. The S7 dual is the closed domain family `Serve`, which the runner drives one step for each stdin frame (Q-S7-0 (a), section 6.1); `langc serve` stays in S10. |
 
 ## 6. Core operations
 
@@ -290,7 +291,7 @@ plain names in the database, but `foldNat` and `foldList` export as `fold`
 | B10 hashing and encoding | `sha256` (`Bytes -> Sha256Digest`), `sha256ToBytes`, `hexEncode` (lower case), `hexDecode` (`Option Bytes`), `base64Encode`, `base64Decode` (`Option Bytes`, RFC 4648 standard alphabet) | Total decode sums (E-5); FIPS 180-4 SHA-256 distinct from Poseidon2 DB hashing (Q-S1-4 (c)) | S4 |
 | B6 paths and files | Pure: `fsPath`, `fsPathBytes`, `fsPathJoin`, `fsPathParent`, `fsPathName`, `fsPathExt`, `fsGlobMatch`, `fsStatKind`, `fsStatSize`, `fsStatModified`, `fsStatMode`; commands: `fsRead`, `fsWrite`, `fsAppend`, `fsReplace`, `fsList`, `fsGlob`, `fsStat`, `fsMkdir`, `fsRemove`, `fsCopy`, `fsMove`, `fsTempdir` | Every world fault is an explicit `FsErr` arm; `fsRead`, `fsList` and `fsGlob` enforce byte caps with `capOver` (E-6, E-9, Q-S5-10 (a)) | S5 |
 | B7 processes | Pure: `cmdSpec`, `cmdWithCwd`, `cmdWithEnv`, `cmdClearEnv`; commands: `procRun`, `procPipe` (renamed from `run` per Q-S5-8 (a)) | No shell string parsing; stdin is guest `Bytes` (C3); typed `ProcResult` sum (`procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver`) (E-7, E-9) | S5 |
-| B8 environment | Pure: `exitCodeClamp`, `exitCodeNat`; commands: `argv`, `env` (`Option Bytes`), `cwd`, `exit`, `writeStdout`, `writeStderr`, `readStdin` (S5, Q-S5-6 (a)); `entryOnInterrupt : Interrupt -> Script ExitCode`; `stdinLines` cocell (S7, C4) | `SIGPIPE` masked (`stdioClosed` arm); `SIGINT` and `SIGTERM` dispatch to `entryOnInterrupt` under cleanup fuel (E-10, E-12, Q-S5-2 (a), C1, C2, C3, C4) | S5, S7 |
+| B8 environment | Pure: `exitCodeClamp`, `exitCodeNat`; commands: `argv`, `env` (`Option Bytes`), `cwd`, `exit`, `writeStdout`, `writeStderr`, `readStdin` (S5, Q-S5-6 (a)); `entryOnInterrupt : Interrupt -> Script ExitCode`; a `Serve` definition reads `Frame` (`StdinFrame` / `StdinEnd`) frames directly (S7, C4, Q-S7-0 to Q-S7-3 (a), Q-S7-12 (a)) | `SIGPIPE` masked (`stdioClosed` arm); `SIGINT` and `SIGTERM` dispatch to `entryOnInterrupt` under cleanup fuel (E-10, E-12, Q-S5-2 (a), C1, C2, C3, C4) | S5, S7 |
 | B9 time | Pure: `utcTimeMicros`, `utcTimeOfMicros`, `formatIso8601`, `parseIso8601` (`Result Iso8601Err UtcTime`), `instantSince`, `durationOfNanos`, `durationNanos`; commands: `utcNow`, `monotonicNow`, `sleepBounded` | Bounded wait only (`RUN_SLEEP_MAX_MS = 3600000`, E-8); strict ISO 8601 decode sum (E-5) | S5 |
 | B11 network | Pure: `httpReq`, `httpWithHeader`, `httpRespStatus`, `httpRespHeader`, `httpRespBody`, `trustAnchorsOfPem`, `trustAnchorsCount`; commands: `httpRequest`, `systemTrust` | Native BearSSL 0.6 TLS client built by TinyCC with 0 OS calls in runtime objects; client request body is guest `Bytes` (C3); response and trust bundle loads return `Capped` with `HttpErr`/`TrustErr` and `capOver` (Q-S1-13 (b), Q-S5-1 (a), Q-S5-7 (a), O20) | S5 |
 | Database (R6, R8) | `langc add`, `export`, `rename`, `query` (`name`, `hash`, `refs`, `callers`, `type`, `dependents`, `find-by-signature`, `history`) | Atomic SQLite transactions with `PRAGMA foreign_keys = ON`, Poseidon2 hashes and JSON fault lines (E-11, Q-S1-4 (c), Q-S1-8 (a)) | S3 |
@@ -409,8 +410,8 @@ B8 environment:
   `exit : (A : Type 0) -> ExitCode -> Script A`,
   `writeStdout : Bytes -> Script (Result StdioErr Unit)`,
   `writeStderr : Bytes -> Script (Result StdioErr Unit)`,
-  `readStdin : Nat -> Script (Capped StdioErr Bytes)` (Q-S5-6 (a); `StdinStream`
-  and `stdinLines` stay in S7).
+  `readStdin : Nat -> Script (Capped StdioErr Bytes)` (Q-S5-6 (a); S7 adds
+  the stdin frames `Frame`, `StdinFrame` and `StdinEnd` under `Serve`).
 
 B9 time:
 
@@ -451,6 +452,48 @@ Response decode definitions (`domain/domain.lang`, 17 defs):
   `procResultOf : Nat -> Nat -> Bytes -> Bytes -> ProcResult`,
   `respHttp : Sum (Prod Nat Nat) HttpResp -> Capped HttpErr HttpResp`,
   `respTrust : Sum Nat TrustAnchors -> Capped TrustErr TrustAnchors`.
+
+S7 cocell and stdin stream domain families (`domain/domain.lang`, Q-S7-0 to
+Q-S7-3 (a), Q-S7-6 (a); field names keep a constructor prefix under rule R4):
+
+```
+family Frame := frameLines (frameLinesCap : Nat) | frameChunks (frameChunksCap : Nat)
+family StdinFrame := stdinLine (stdinLineBytes : Bytes) | stdinOver
+family StdinEnd := stdinEof | stdinClosed | stdinFailed (stdinFailedErrno : Nat)
+family Serve := serveOf (serveBudget : Nat) (serveCleanupFuel : Nat) (serveFrame : Frame) (serveStateCap : Nat) (serveSeed : Sigma (S : Type 0) (Prod S (Prod (S -> StdinFrame -> Script (Sum ExitCode S)) (S -> StdinEnd -> Script ExitCode)))) (serveOnInterrupt : Interrupt -> Script ExitCode)
+```
+
+`Serve` is a closed domain family on the `Entry` pattern. The runner drives
+the loop over stdin frames, so guardedness holds by construction: each step
+returns a finite `Script` W-tree, and `onEnd` returns `Script ExitCode` so
+EOF stops the server. No new kernel former, syntactic guardedness checker or
+lazy `Value` tag is added (Q-S7-0 (a)). Because `serveSeed` quantifies over
+`S : Type 0`, `Serve` rises to `Type 1`. U3 kept `Sigma`: no downstream
+refusal was found, so the fallback to fixed first-order state `S = Json`
+was not used (Q-S7-2 (a)).
+
+Unpacking `serveSeed` gives three parts (Q-S7-1 (a)):
+
+- Initial state: `init : S`.
+- Step arm: `step : S -> StdinFrame -> Script (Sum ExitCode S)`. Returning
+  `inl code` stops the server with `exitCodeNat code` (0 to 255). Returning
+  `inr nextState` continues to the next frame with `nextState`. Steps write
+  output with `writeStdout`.
+- End arm: `onEnd : S -> StdinEnd -> Script ExitCode`. Runs once when stdin
+  ends (`stdinEof` at clean EOF, `stdinClosed` when stdin is closed, or
+  `stdinFailed errno` on an OS read error) and stops the server with the
+  returned `ExitCode`.
+
+Framing contract (`Frame` and `StdinFrame`, Q-S7-3 (a)):
+
+- `frameLines cap`: splits stdin at `LF` (`0x0A`), removes the `LF`, keeps
+  `CR` (`0x0D`), and delivers a final non-empty line without `LF` before
+  `stdinEof`. A line longer than `cap` bytes delivers `stdinOver`, and the
+  runner drops remaining bytes up to and including the next `LF` (read in
+  bounded pieces).
+- `frameChunks cap`: delivers chunks of exact length `cap`
+  (`stdinLine bytes`), except the last non-empty chunk before EOF can be
+  shorter than `cap`.
 
 ### 6.2 S5 runner, peak bound, Darwin `mmap` limit and cleanup bound
 
@@ -508,16 +551,63 @@ to `entryOnInterrupt` under cleanup fuel `min(entryCleanupFuel, RUN_CLEANUP_FUEL
 `RUN_BOUND` and exits `128 + sig`; a third signal calls `_exit(128 + sig)`.
 The runner sweeps all temporary directories made by `fsTempdir` at exit
 (emitting `RUN_SWEEP` without changing the exit code if removal fails).
-Runner codes (`src/run/codes.h`, 13 codes): `RUN_ENTRY`, `RUN_FAULT_SPEC`,
-`RUN_RESERVE`, `RUN_START` (exit 126); `RUN_STUCK`, `RUN_COMMANDS`,
-`RUN_FUEL`, `RUN_DEPTH`, `RUN_OOM`, `RUN_CLOCK`, `RUN_INTERNAL` (exit 125);
-`RUN_BOUND` (exit `128 + sig`); `RUN_SWEEP` (warning, exit unchanged).
+Runner codes (`src/run/codes.h`, 13 codes in S5, 14 codes in S7):
+`RUN_ENTRY`, `RUN_FAULT_SPEC`, `RUN_RESERVE`, `RUN_START` (exit 126);
+`RUN_STUCK`, `RUN_COMMANDS`, `RUN_FUEL`, `RUN_DEPTH`, `RUN_OOM`,
+`RUN_CLOCK`, `RUN_STATE`, `RUN_INTERNAL` (exit 125); `RUN_BOUND`
+(exit `128 + sig`); `RUN_SWEEP` (warning, exit unchanged).
 Guest exits via `scPure` or `scExit` return `exitCodeNat c` (0 to 255).
 
-E-9 byte caps scope (C3, C4): stdin cap is provided by `readStdin` in S5
-(Q-S5-6 (a)) while `StdinStream` / `stdinLines` cocell stays in S7; HTTP
-server request body caps stay in S10; B11 client request body and
-`procRun`/`procPipe` stdin are guest `Bytes` values with no ledger debit.
+S7 `Serve` entries, world budget, per-step reclaim and `RUN_STATE` (Q-S7-3
+to Q-S7-6 (a), Q-S7-11 (a)):
+
+- A `Serve` definition has the syntactic form
+  `def NAME : Serve := serveOf BUDGET FUEL FRAME STATECAP SEED HANDLER`,
+  where `BUDGET`, `FUEL` and `STATECAP` are `Nat` numerals and `FRAME` is
+  `frameLines CAP` or `frameChunks CAP` with `CAP` a `Nat` numeral. Other
+  shapes refuse with `SERVE_FORM`.
+- Budget and cap rules (`SERVE_BUDGET`): `CAP >= 1`,
+  `BUDGET <= RUN_BUDGET_MAX` (1073741824), and
+  `2 * CAP + STATECAP <= BUDGET` (checked without unsigned overflow). Any
+  violation refuses with `SERVE_BUDGET`.
+- `langc check FILE` prints
+  `serve NAME budget=N cleanup=N statecap=N peak=N` for each `Serve`
+  definition in source order (interleaved with `entry` lines) before `ok`,
+  with `cleanup = min(FUEL, RUN_CLEANUP_FUEL_MAX)` and
+  `peak = budget + RUN_FIXED_BYTES` (`budget + 572208258`).
+- Frame and state buffers in the world budget: the runner allocates the
+  frame buffer (`CAP` bytes), the carry-over buffer (`CAP` bytes) and the
+  state copy region (`STATECAP` bytes) inside the declared world `budget`
+  within the single `sh_mmap` reservation. Commands inside a step debit
+  against the remaining world ledger (`budget - 2 * CAP - STATECAP`).
+  `RUN_FIXED_BYTES` (`572208258`) and every existing `Entry` `peak=` line do
+  not change.
+- Per-step memory reclaim and `RUN_STATE`: before the first step, the runner
+  marks the arena and the world ledger one time. After a step returns
+  `inr nextState`, the runner deep-copies `nextState` (preserving sharing
+  through a forwarding table, copying closures as `[id, env]`, with Core
+  terms below the mark; any `Value` referencing Core terms above the mark
+  stops the run with `RUN_INTERNAL`, exit 125) into the `STATECAP`-byte
+  state region, clears the memoized definition values above the mark, then
+  rewinds both the arena and the world ledger to that mark. If the copied
+  state exceeds `STATECAP` bytes, the runner stops with `RUN_STATE` (exit
+  125).
+- Per-step execution bounds (Q-S7-5 (a)): each step receives fresh per-run
+  bounds (`RUN_COMMANDS_MAX = 1000000`, per-command evaluator fuel grant
+  `20000000` and `EVAL_DEPTH`). A step that hits any bound stops the server
+  with that runner code class (exit 125).
+- Signals (Q-S7-6 (a)): same E-10 contract as `Entry`. `SIGINT` or `SIGTERM`
+  at a safe point (between commands or inside the blocking `poll` frame read
+  through the wake pipe) drops any partial frame and dispatches `sigInt` or
+  `sigTerm` to `serveOnInterrupt` under `min(serveCleanupFuel,
+  RUN_CLEANUP_FUEL_MAX)`, `RUN_CLEANUP_WALL_MS = 5000` ms and
+  `RUN_CLEANUP_EVAL_STEPS = 2000000`.
+
+E-9 byte caps scope (C3, C4): stdin single-read cap is provided by
+`readStdin` in S5 (Q-S5-6 (a)), and stdin framed streaming is provided by
+`Serve` and `Frame` in S7 (Q-S7-3 (a)); HTTP server request body caps stay
+in S10; B11 client request body and `procRun`/`procPipe` stdin are guest
+`Bytes` values with no ledger debit.
 
 ## 7. Target and instance encoding
 
@@ -532,18 +622,20 @@ C99 lowering (E-2; writer `src/c99.c`, Value-model writer
 | Wasm (seed, removed) | Kit Wasm writer; trap-free in S2, removed in S6 (Q-S1-9 (a)) | S0 to S5 |
 | Evaluator runner (`langc --engine eval run`) | S5 `Script` runner (`src/run/`) on the evaluator with BearSSL 0.6 and OS shim table (`build/langc-fault` with `-DERRAND_FAULT_SHIM=1`) | S5 |
 | Native in memory (`langc run`, default engine) | Core lowered to C99 (unsigned fixed-width words, static memory reservation per Q-S1-6 (a), UB scan in gate), compiled and relocated in process by libtcc (`TCC_OUTPUT_MEMORY`) | S6 |
-| Native executable (`langc build`) | Same C99 lowering, linked with the runtime archive `build/rt/librt.a` (or `build/rt/librt-fault.a`, with the fault shims) into one executable; `src/run/rt_main.c` checks `RT_ABI_VERSION 3u` | S6 |
+| Native executable (`langc build`) | Same C99 lowering, linked with the runtime archive `build/rt/librt.a` (or `build/rt/librt-fault.a`, with the fault shims) into one executable; `src/run/rt_main.c` checks `RT_ABI_VERSION 4u` (`3u` in S6, `4u` since S7) | S6 |
 | Evaluator (`src/front/eval.c`) | Reference oracle for the differential gate (0 mismatches against native) | S0 to S11 |
 
-The CLI forms of the S6 targets (`src/main.c` usage text):
+The CLI forms of the S6 and S7 targets (`src/main.c` usage text):
 
 | Form | Effect | Exit on a fault |
 |---|---|---|
-| `langc run PROG NAME [ARGS...]` | Runs entry NAME of PROG on the native engine | 126 (a start fault has no fallback to the evaluator) |
-| `langc --db PATH run NAME [ARGS...]` | Exports NAME from the database, then runs it as in file mode | 126, also for a database name fault |
+| `langc [--kit] check PROG` | Parses and checks PROG; prints `entry NAME budget=N cleanup=N peak=N` and `serve NAME budget=N cleanup=N statecap=N peak=N` in source order before `ok` (Q-S7-11 (a)) | 1 (parse or check refusal) or 2 (usage, file I/O) |
+| `langc run PROG NAME [ARGS...]` | Runs program `Entry` or `Serve` definition NAME of PROG on the native engine (Q-S7-11 (a)) | 126 (start fault, no fallback to evaluator) or 125 (run bound or `RUN_STATE`) |
+| `langc --db PATH run NAME [ARGS...]` | Exports `Entry` or `Serve` definition NAME from the database, then runs it as in file mode | 126 (also for a database name fault) or 125 (run bound or `RUN_STATE`) |
 | `langc [--kit] build PROG -o OUT [--c99]` | 2-arg IR form, kept (Q-S6-13 (a)) | 1 or 2 |
-| `langc [--kit] build PROG NAME -o OUT [--c99]` | Single-entry standalone executable; NAME must be a program `Entry` definition | 1 (`RUN_ENTRY`) |
-| `langc [--kit] --db PATH build NAME -o OUT [--c99]` | Single-entry build of NAME from the database | 2 (database open) or 1 (name resolve, export) |
+| `langc [--kit] build PROG NAME -o OUT [--c99]` | Single-entry standalone executable; NAME must be a program `Entry` or `Serve` definition (Q-S7-11 (a)) | 1 (`RUN_ENTRY`) |
+| `langc [--kit] --db PATH build NAME -o OUT [--c99]` | Single-entry build of `Entry` or `Serve` definition NAME from the database | 2 (database open) or 1 (name resolve, export, `RUN_ENTRY`) |
+| `langc [--db PATH] mcp` | Runs the stdio JSON-RPC 2.0 MCP server (`src/mcp_proto.c`, `src/mcp.c`; default DB `errand.db` in cwd; full contract in `docs/MCP.md`, Q-S7-7 to Q-S7-10 (a)) | 0 on stdin EOF; 2 on usage error or fatal stdout write error (protocol and tool faults answer inside JSON-RPC) |
 
 `--c99` emits the standalone C99 source in place of the executable. In
 `--db PATH` mode, NAME is the exact definition name first; otherwise it is
@@ -754,12 +846,28 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S3 | Codebase database port from notary-lang HEAD, Poseidon2 over BN254 Fr, `callers`, `type`, `find-by-signature` |
 | S4 | Base groups B1 to B5 and B10 (check and eval) |
 | S5 | `Script` cell monad, runner, B6 to B9 and B11 native HTTP/TLS client with E-5 to E-10 |
-| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm writer removed; E-2 (DONE, staged 2026-12-10) |
-| S7 | Dual cocells, stdin streams, `langc mcp` |
+| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm writer removed; E-2 (DONE, committed at `b648347`) |
+| S7 | Dual cocells (`Frame`, `StdinFrame`, `StdinEnd`, `Serve`), stdin streams, `langc mcp` (DONE, staged 2026-12-10) |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, README table, `docs/TOKENS.md` |
 | S9 | Adoption: top corpus script ports and global agent rules/skill/hook install |
 | S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
 | S11 | Measure agent traffic, payments and adoption |
+
+Status 2026-12-10 (S7): S7 is complete (staged, pending commit). The USER
+ruled Q-S7-0 to Q-S7-12 (all (a); `docs/PLAN.md` section 1). S7 adds the
+`Frame`, `StdinFrame`, `StdinEnd` and `Serve` domain families, `Serve`
+support in `check`, `run`, `build` and `--db PATH run|build`, per-step arena
+and world reclaim with state deep copy (`src/run/state_copy.c`,
+`RT_ABI_VERSION 4u`, `RUN_STATE` exit 125), and the `langc [--db PATH] mcp`
+JSON-RPC 2.0 server (`src/mcp_proto.c`, `src/mcp.c`, `docs/MCP.md`).
+Verification: 26 of 26 U8 mutants killed (0 survivors), flat RSS across
+100 / 1,000 / 10,000 lines (`serveLongRss`), 200-step MCP session under
+`ulimit -n 32`, and the U8 timed full gate (`make -j 2 check` outside the
+sandbox) exits 0 with 0 failures and 0 warnings in 521.2 s at a 663.8 MB
+peak (252 check refusals, 55 arm-table rows with 14 codes, 153 run vectors,
+152 both-engine rows, 151 built exes, 151/151 C99 UB scans, 151/151 UBSan
+exes, 32/32 DB run/build checks, 27/27 serve checks, 256/256 `mcptool`
+checks, 42/42 `mcp` checks, 4 `PROBE OK`, 3 regression suites passed).
 
 Status 2026-12-10 (S6): S6 is complete (staged, pending commit). The USER
 ruled Q-S6-0 to Q-S6-20 (all (a); `docs/PLAN.md` section 1). S6 removes the

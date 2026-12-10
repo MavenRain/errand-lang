@@ -46,3 +46,14 @@ void world_abort(World *w) {
   w->active = 0;
   w->active_cap = 0u;
 }
+
+size_t world_mark(const World *w) {
+  return w->used;
+}
+
+int world_rewind(World *w, size_t mark) {
+  if (w->active || mark > w->used)
+    return 0;
+  w->used = mark;
+  return 1;
+}

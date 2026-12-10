@@ -7,12 +7,13 @@ CFLAGS = -std=c99 -Wall -Werror -Isrc
 CC_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fno-common -Isrc
 CLANG_FLAGS = $(CC_FLAGS) -fsyntax-only
 FRONT = src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/lower.c src/front/gen_lower.c
-RUN = src/run/run.c src/run/world.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c
+RUN = src/run/run.c src/run/world.c src/run/state_copy.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c
 TARGET = src/c99.c src/native.c
-SRC = src/main.c $(FRONT) $(RUN) src/run/run_host.c $(TARGET)
+SRC = src/main.c $(FRONT) $(RUN) src/run/run_host.c $(TARGET) src/mcp_proto.c src/mcp.c
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c src/front/gen_lower.c,$(FRONT))
 UB_TOOL = test/ubtool.c
+MCP_TOOL = test/mcptool.c src/mcp_proto.c src/front/json.c
 # The codebase database of slice S3.
 DB = src/db/fr.c src/db/poseidon2.c src/db/tree.c src/db/db.c src/db/store.c src/db/export.c src/db/query.c
 DB_TOOL = test/dbtool.c $(DB) $(filter-out src/front/lower.c src/front/gen_lower.c,$(FRONT))
@@ -51,7 +52,7 @@ TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
 .PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes
 
-build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool $(RT_LIB) $(RT_FAULT_LIB)
+build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool build/mcptool build/mcp.tcc.o $(RT_LIB) $(RT_FAULT_LIB)
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -78,6 +79,16 @@ build/pathtool: $(PATH_TOOL) $(HEADERS) $(BEARSSL_RUN_LIB)
 build/ubtool: $(UB_TOOL)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/ubtool $(UB_TOOL)
+
+build/mcptool: $(MCP_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/mcptool $(MCP_TOOL)
+
+# S7 U7: the $(TCC) compile proof of the MCP tool glue (build/langc is
+# built by $(CC)).
+build/mcp.tcc.o: src/mcp.c $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc -c -o build/mcp.tcc.o src/mcp.c
 
 build/dbtool: $(DB_TOOL) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB)
 	mkdir -p build
@@ -193,6 +204,7 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(UB_TOOL)
+	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc $(DB_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
 	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) probe/libtcc-probe.c
@@ -244,11 +256,13 @@ check-rt-nm: $(RT_LIB) $(RT_FAULT_LIB)
 	    typ = $$(NF - 1); sym = $$NF; sub(/^_/, "", sym); \
 	    if (typ == "T" && sym == "rt_run_standalone") has_rt_main = 1; \
 	    if (typ == "T" && sym == "run_entry") has_run_entry = 1; \
+	    if (typ == "T" && sym == "run_serve") has_run_serve = 1; \
 	    if (typ == "T" && sym == "sh_fault_init") bad = bad " T:sh_fault_init(" mem ")"; \
 	  } \
 	  END { \
 	    if (!has_rt_main) bad = bad " missing:rt_run_standalone"; \
 	    if (!has_run_entry) bad = bad " missing:run_entry"; \
+	    if (!has_run_serve) bad = bad " missing:run_serve"; \
 	    if (bad != "") { print "FAIL check-rt-nm librt.a:" bad; exit 1; } \
 	  } \
 	' "$$tmp/rt_g" && \
@@ -260,9 +274,10 @@ check-rt-nm: $(RT_LIB) $(RT_FAULT_LIB)
 	      if (mem == "rt_main.o" && typ == "U") has_apply_undef = 1; \
 	      else bad = bad " rt_module_apply(" mem ":" typ ")"; \
 	    } \
-	    if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" || \
+	    if (sym == "script_entry_info" || sym == "serve_entry_info" || sym == "check_program" || sym == "front_load" || \
 	        sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source" || \
-	        sym == "shim_hit" || sym == "fault_rules" || sym == "shim_calls") \
+	        sym == "shim_hit" || sym == "fault_rules" || sym == "shim_calls" || \
+	        sym == "mcp_run" || sym == "mcp_serve" || sym == "check_summary_print") \
 	      bad = bad " " sym "(" mem ")"; \
 	  } \
 	  END { \
@@ -284,7 +299,7 @@ check-rt-nm: $(RT_LIB) $(RT_FAULT_LIB)
 	  /:$$/ { mem = $$0; sub(/:$$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$$/, "", mem); next } \
 	  NF >= 2 { \
 	    sym = $$NF; sub(/^_/, "", sym); \
-	    if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" || \
+	    if (sym == "script_entry_info" || sym == "serve_entry_info" || sym == "check_program" || sym == "front_load" || \
 	        sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source") \
 	      bad = bad " " sym "(" mem ")"; \
 	  } \
@@ -293,7 +308,7 @@ check-rt-nm: $(RT_LIB) $(RT_FAULT_LIB)
 	  } \
 	' "$$tmp/fault_all"
 
-check: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool $(RT_LIB) $(RT_FAULT_LIB) build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe build/test/http-fixture check-clang check-bearssl-nm check-rt-nm
+check: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool build/mcptool build/mcp.tcc.o $(RT_LIB) $(RT_FAULT_LIB) build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe build/test/http-fixture check-clang check-bearssl-nm check-rt-nm
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

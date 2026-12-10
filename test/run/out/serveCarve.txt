@@ -1,0 +1,3 @@
+capOver
+ok:hello stdin
+done:2

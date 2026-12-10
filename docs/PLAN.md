@@ -370,6 +370,74 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
   `r7-drop-null-guard`.
 - Q-S6-20 (U7 red controls R1..R8 in U8). RULED (a): promote U7 detectors
   R1..R8 into the unified `W/s6/u8` mutation runner (24 mutants total).
+- Q-S7-0 (cocell representation). RULED (a): closed domain family `Serve` on
+  the `Entry` pattern, with the state type hidden in `Sigma` and total step
+  and end functions; the runner drives the loop; no new kernel former, no
+  syntactic guardedness checker and no lazy `Value` tag (each step is a
+  finite `Script` W-tree).
+- Q-S7-1 (requests and step type). RULED (a): requests are stdin frames only
+  in S7 (HTTP server bodies and `langc serve` stay in S10);
+  `step : S -> StdinFrame -> Script (Sum ExitCode S)` (`inl` stops with an
+  exit code, `inr` continues with the next state) and
+  `onEnd : S -> StdinEnd -> Script ExitCode` (the types force an end at
+  EOF); steps write output with `writeStdout`.
+- Q-S7-2 (state fallback). RULED (a): general `S : Type 0` in `Sigma`; if U3
+  finds a `Type 1` family refused downstream, fall back to `S = Json` and
+  report.
+- Q-S7-3 (stdin framing). RULED (a): `serveFrame` = `frameLines cap |
+  frameChunks cap`; lines split at LF, LF removed, CR kept, last line
+  without LF delivered; a line over `cap` gives `stdinOver` and drops bytes
+  up to the next LF; chunks are exact `cap` bytes except the last; frame and
+  carry-over buffers come from the world budget (checker checks
+  `2 * cap + serveStateCap <= budget`), so `RUN_FIXED_BYTES` and every
+  `Entry` `peak=` line do not change.
+- Q-S7-4 (per-step memory). RULED (a): mark the arena and the world before
+  each step; after a continuing step, deep-copy the new state (sharing kept
+  by a forwarding table, closures copied as `[id, env]`, Core terms below
+  the mark) into a state region of `serveStateCap` bytes, then rewind both
+  to the mark; a state over `serveStateCap` gives `RUN_STATE` (exit 125).
+- Q-S7-5 (per-step bounds). RULED (a): each step gets the per-run bounds
+  afresh (`RUN_COMMANDS_MAX`, per-command fuel grant, `EVAL_DEPTH`); a step
+  that hits a bound stops the server with that code class.
+- Q-S7-6 (signals). RULED (a): same E-10 contract as `Entry`; `SIGINT` or
+  `SIGTERM` at a safe point (between commands or in the blocking frame read
+  through the wake pipe) runs `serveOnInterrupt` under cleanup fuel and wall
+  limits, then exits; a partial frame is dropped.
+- Q-S7-7 (`langc mcp` placement). RULED (a): `src/mcp_proto.c` (framing,
+  host `JsonSink`, JSON-RPC dispatch and writer; no SQLite or front end)
+  plus `src/mcp.c` (tool glue) linked into `build/langc` and
+  `build/langc-fault` by `$(CC)`; command `langc [--db P] mcp`; a new
+  `$(TCC)` compile target proves TinyCC-clean; `check-clang` covers both
+  through `SRC`.
+- Q-S7-8 (MCP protocol scope). RULED (a): stdio transport, one JSON-RPC 2.0
+  message per LF-delimited UTF-8 line, stdout protocol only, stderr empty;
+  methods `initialize`, `notifications/initialized`, `ping`, `tools/list`,
+  `tools/call`; notifications get no answer; JSON arrays get `-32600`;
+  errors `-32700`, `-32600`, `-32601`, `-32602`; no resources, prompts,
+  logging or sampling; the supported revision list stays OPEN until U6 reads
+  the 2026-07-28 text.
+- Q-S7-9 (tools and output). RULED (a): 9 tools, one for each of the 8
+  `langc query` forms plus `check`; each result is
+  `content: [{type: "text", text}]` holding the exact CLI output bytes, with
+  `isError: true` on a refusal or fault; fixed `tools/list` order; gate
+  parity rows compare tool text with CLI stdout.
+- Q-S7-10 (MCP step isolation and bounds). RULED (a): one request is one
+  step; line cap `MCP_LINE_MAX` 4 MiB (over cap gives `-32600` with `id`
+  `null` and drops bytes to the next LF); fresh arena and fresh read-only
+  database open for each `tools/call`, released after the answer; response
+  cap `MCP_RESPONSE_MAX` 8 MiB (over cap gives `isError: true` with a hint);
+  EOF exits 0.
+- Q-S7-11 (CLI forms and gate). RULED (a): `Serve` entries use `langc run`
+  and `langc build` (file and `--db P` forms); `langc check` prints
+  `serve NAME budget=N cleanup=N statecap=N peak=N`; gate adds
+  `test/run/serve.lang` rows (both engines, built executable, UBSan), a
+  long-session flat-RSS row, `test/mcptool.c` under strict UBSan,
+  `test/mcp/*.jsonl` byte-exact sessions and CLI parity rows.
+- Q-S7-12 (rule R4 name collision, found in U3). RULED (a): the S7
+  constructors `stdinOver` and `stdinClosed` keep their names; the two S5
+  test entries in `test/run/stdin.lang` become `readStdinOver` and
+  `readStdinClosed`, with their rows in `test/run/expect.tsv`,
+  `test/run/arms.tsv`, `test/run/out/` and `test/gate.sh`.
 
 ## 2. The reading of R1 for a scripting language
 
@@ -537,7 +605,7 @@ Confirmed groups (`docs/CORPUS.md` section 4):
 | B5 JSON | IN (S4) | C-core `Json` and domain `JsonErr` (9 arms), strict RFC 8259 parse (depth 512, duplicate keys refused), canonical print, typed field/index access (`Option`, Q-S4-7 (a)) | Py: `json` in 1,687 files (4,419 calls); Sh: `jq` 77 (25 files) |
 | B6 paths and files | IN (S5) | C-core `FsPath`, `FsStat`; domain `FsKind`, `FsErr` (12 arms), `Capped`; pure path join, parent, name, ext and glob match; commands `fsRead` (cap), `fsWrite`, `fsAppend`, `fsReplace`, `fsList` (cap), `fsGlob` (cap), `fsStat`, `fsMkdir`, `fsRemove`, `fsCopy` (self-copy no-op, Q-S5-10 (a)), `fsMove`, `fsTempdir` (swept at exit) | Py: `pathlib` 2,431, `os` 2,363, `shutil` 1,364, `tempfile` 645, 50,621 FS calls in 5,318 files; Sh: 19,683 FS cmds, 5,363 file tests |
 | B7 processes | IN (S5) | C-core `CmdSpec` (`cmdSpec`, `cmdWithCwd`, `cmdWithEnv`, `cmdClearEnv`), domain `ProcResult` (5 arms); `procRun` and `procPipe` (Q-S5-8 (a)) with argument vector, directory, environment, guest `Bytes` stdin, time-out and output caps | Py: `subprocess` in 2,497 files (4,350 calls); Sh: 197,336 external cmds, 48,469 pipes, 73,990 `$(...)` |
-| B8 environment | IN (S5, S7) | C-core `ExitCode`, domain `StdioErr`, `Interrupt` (`sigInt`, `sigTerm`, C1), `Entry`; `argv`, `env`, `cwd`, `exit`, `writeStdout`, `writeStderr`, `readStdin` (one capped read in S5, Q-S5-6 (a), C4), `entryOnInterrupt` with cleanup fuel (C2, Q-S5-2 (a)); `StdinStream` / `stdinLines` cocell stays S7 | Py: `sys` 4,599 files, `os.environ` 696, `argparse` 557, `signal` 279; Sh: 101,003 redirects, 101,662 echo/printf/print, 7,394 exit |
+| B8 environment | IN (S5, S7) | C-core `ExitCode`, domain `StdioErr`, `Interrupt` (`sigInt`, `sigTerm`, C1), `Entry`; `argv`, `env`, `cwd`, `exit`, `writeStdout`, `writeStderr`, `readStdin` (one capped read in S5, Q-S5-6 (a), C4), `entryOnInterrupt` with cleanup fuel (C2, Q-S5-2 (a)); the S7 stdin duals are the domain families `Frame`, `StdinFrame`, `StdinEnd` and `Serve` (Q-S7-0 to Q-S7-3 (a)) | Py: `sys` 4,599 files, `os.environ` 696, `argparse` 557, `signal` 279; Sh: 101,003 redirects, 101,662 echo/printf/print, 7,394 exit |
 | B9 time | IN (S5) | C-core `UtcTime`, `Instant`, `Duration`, domain `Iso8601Err` (3 arms); `utcNow`, `monotonicNow`, `sleepBounded` (`RUN_SLEEP_MAX_MS = 3600000`), `formatIso8601`, `parseIso8601` | Py: `time` 732 files, `datetime` 149 (2,722 calls); Sh: `date` 1,828, `sleep` 238 |
 | B10 hashing and encoding | IN (S4) | C-core `Sha256Digest`, FIPS 180-4 SHA-256 (distinct from Poseidon2 DB def hashes per Q-S1-4 (c)), hex, RFC 4648 base64 | Py: `hashlib` 1,840 files (`sha256` 2,353), `base64` 24; Sh: `shasum` 5,643 (1,571 files) |
 | B11 network | IN (S5) | C-core `HttpReq`, `HttpResp`, `TrustAnchors`, domain `HttpErr` (8 arms), `TrustErr` (4 arms); native HTTP/1.1 + HTTPS (TLS 1.2) client via vendored BearSSL 0.6 built by TinyCC with 0 OS calls in runtime objects (`httpReq`, `httpWithHeader`, `httpRequest`, `httpResp*`, `systemTrust`, `trustAnchorsOfPem`, `trustAnchorsCount`; Q-S1-13 (b), Q-S5-1 (a), Q-S5-7 (a)). The HTTP server of the x402 endpoint is S10 | Py: `urllib` 15, `http` 3, `socket` 6 (38 calls in 22 files); Sh: `curl` 40 (19 files), `gh` 11 (5 files) |
@@ -617,15 +685,47 @@ R2 is met only when agents use the language. The plan (S9):
 | S3 | The codebase database port, the hash of Q-S1-4, `callers`, `type`, `find-by-signature` | export then add gives the same hashes; a rename is one row; the mutants turn rows red |
 | S4 | Base groups B1 to B5 and B10 (check and eval) | the vectors of each group pass in eval |
 | S5 | `Script` (the cell monad), the runner, B6 to B9 and B11, E-5 to E-10 | each fault arm is reached by a test; the peak bound holds; TinyCC builds the TLS library |
-| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm removed; E-2 (DONE, staged 2026-12-10) | UB scan, strict UBSan, evaluator and native grid (0 mismatches), 24/24 mutants killed |
-| S7 | The dual: cocells, stdin streams, `langc mcp` | MCP calls answer; each server step ends |
+| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm removed; E-2 (DONE, committed `b648347`) | UB scan, strict UBSan, evaluator and native grid (0 mismatches), 24/24 mutants killed |
+| S7 | The dual: cocells, stdin streams, `langc mcp` (DONE 2026-12-10, staged) | MCP calls answer (256/256 `mcptool` checks, 42/42 `mcp` checks); each server step ends (27/27 serve checks); 26/26 mutants killed |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` | `fmt` fixed point; the token table is reproducible |
 | S9 | Adoption (section 8): ports of the top corpus scripts, the agent rules | each port agrees with its old script on the same inputs |
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
-Status 2026-12-10: S0, S1, S2, S3, S4, S5 and S6 are DONE (S6 staged,
-pending commit). S6 U8 timed full gate (`make check` outside the sandbox
+Status 2026-12-10: S0, S1, S2, S3, S4, S5, S6 and S7 are DONE (S6 committed
+at `b648347`, tree `cde72c34`; S7 staged, the commit waits on the USER).
+S7 U8 timed full gate (`make -j 2 check` outside the sandbox under
+`guard.py --rss-mb 4096 --timeout 1800`,
+`errand-lang-work/s7/u8/gate.log`): exit 0 with `gate: 0 failures` and 0
+compiler warnings (`check-clang` 14 targets, `check-bearssl-nm`,
+`check-rt-nm`) in `521.231 s` wall at `663.8 MB` peak child RSS (`661.8 MB`
+polled): 34 examples, 32 parse refusals, 252 check refusals, 14 kit-only
+refusals, 1 time hint, 110 evals, 19 B-group files / 290 vectors / 12 ABI
+checks, 449 native evals (403 parity, 46 kan, 0 defer, 0 mismatches), 375
+native UB modules (0 violations), 375 native UBSan modules (0 reports), 1
+build check, 34 IR lowerings, 48 IR refusals, 2 IR golden lowerings, 22 UB
+bad rows, 10 spine evals, 37 native IR executables, 41 UB modules, 37 IR
+UBSan modules (0 reports), 2114 differential cases (0 mismatches), 18 irrun
+smoke rows (0 mismatches), 4 `PROBE OK`, 37 DB rows, 55 arm-table rows (36
+arms, 5 capOver, 14 codes), 153 run vectors (16 files, 10 peak), 152
+both-engine run rows (0 mismatches, 1 eval-only kan row), 151 built exes (2
+refusals, 0 mismatches, 5 peak), 151/151 C99 UB scans, 151/151 UBSan run
+exes (0 reports, 0 mismatches), `librt.a + librt-fault.a ok`, 32/32 DB
+run/build checks, 27/27 serve checks, 256/256 `mcptool` checks, 42/42 `mcp`
+checks, 3 regression suites passed, 0 dash hits. S7 U8 cross-unit mutation
+pass (`errand-lang-work/s7/u8/mutate.log`): baseline 7/7 gate slices plus
+`check-rt-nm` clean, 26/26 mutants KILLED (0 survivors, 0 harness errors;
+24 mutants for U3 to U7 and 2 archive hygiene controls), `175.233 s` wall,
+`366.8 MB` peak. S7 U8 hygiene (`errand-lang-work/s7/u8/hygiene.log`): the
+built `serveLongRss` executable has a flat RSS of 2,129,920 / 2,146,304 /
+2,146,304 bytes for 100 / 1,000 / 10,000 input lines (static bound
+`peak=572212354`); a 200-step MCP session under `ulimit -n 32` passes (201
+responses, 100 `isError` results, 0 RPC errors, 24,215,552 bytes RSS);
+`check-rt-nm` refuses `mcp_run`, `mcp_serve` and `check_summary_print` in
+`librt.a`, and the `nm` scans of `librt.a` and `librt-fault.a` find 0 hits
+for those three symbols.
+
+Prior gate history. S6 U8 timed full gate (`make check` outside the sandbox
 under `guard.py --rss-mb 4096 --timeout 1800`,
 `errand-lang-work/s6/u8/gate-u8.log`): exit 0 with `gate: 0 failures` and
 0 compiler warnings (`check-clang` 13 targets, `check-bearssl-nm`,
@@ -646,7 +746,7 @@ exes (0 reports, 0 mismatches), `run start` median `1719 us`
 regression suites passed, 0 dash hits, 0 leftover `http-fixture`. S6 U8
 unified mutation pass (`errand-lang-work/s6/u8/red-u8.log`): baseline 23/23
 pass, 24/24 mutants KILLED (0 survived, `u8-m6 check: OK`), `189 s` wall,
-`205 MB` peak. Prior gate history: S5 killed 37/37 mutants plus 7/7
+`205 MB` peak. S5 killed 37/37 mutants plus 7/7
 arm-table red controls; S4 killed 41/41 mutants (`p02` and `p04` cover
 `REP_CS` greedy order and lower count bound).
 
@@ -670,6 +770,12 @@ section 5):
    because neither `src/c99.c` nor `src/front/gen_lower.c` emits function
    pointers and `test/fronttool.c` rejects `(*` on `gen_lower.c` output).
 
+S7 close (`errand-lang-work/s7/u8/u8-close.md`): risk 1 stays. The gate
+wall time is `521.231 s` in S7 U8 (`552.638 s` in U3, `435.741 s` in U4),
+because S7 adds 12 built exes, 12 UBSan exes, the serve block and the MCP
+blocks; keep `--timeout 1800` on `guard.py`. Risks 2 to 5 did not change.
+S7 adds no new residual risk.
+
 Remaining OPEN items (wait on a USER decision; do not start without USER
 instruction):
 
@@ -683,7 +789,28 @@ instruction):
   (fixture route `/redirect` in `test/http-fixture.c`, built as (a)) awaits
   USER confirmation.
 
-The next slice is S7.
+Slice S7 status (2026-12-10): DONE and staged (the commit waits on the
+USER). U1 survey DONE (`errand-lang-work/s7/u1-survey.md`). All 13 design
+questions Q-S7-0 to Q-S7-12 are RULED (a) (2026-12-10, USER; verbatim
+labels in `errand-lang-work/USER-ASK.md`). The U1 open item (the MCP
+protocol revision list) closed in U6: the server supports `2025-11-25`
+(latest) and `2025-06-18`, and an unknown revision string gets the latest
+(`docs/MCP.md` section 1). U1 also found 2026-07-28, but safeguards
+stopped the reading of its lifecycle pages, so the list does not include
+it.
+
+S7 units (Q-S7-0 to Q-S7-12 ruled (a)):
+
+| Unit | Work | Status |
+|---|---|---|
+| U2 | Rulings dialog (Q-S7-0 to Q-S7-11), then docs (`docs/PLAN.md`, `SPEC.md`, `docs/MCP.md`) | DONE (2026-12-10) |
+| U3 | Domain families (`Frame`, `StdinFrame`, `StdinEnd`, `Serve`) and checker (`SERVE_FORM`, `SERVE_BUDGET`, frame and state caps, `serve_entry_info`, `langc check` `serve` line, check refusal rows) | DONE: Q-S7-2 `Type 1` verdict PASS (no `Json` fallback), Q-S7-12 ruled (a), 13 fixtures (252 check refusal rows), 6/6 mutants killed |
+| U4 | Runner serve loop (evaluator engine): frame buffer in the world budget, per-step bound reset, `StdinEnd` arm, signals, run vectors | DONE: `test/run/serve.lang`, serve gate block, 8/8 mutants killed |
+| U5 | Per-step reclaim: arena and world mark and rewind, state deep copy, `RUN_STATE`, long-session flat-RSS row, native, built and UBSan rows, gate counts | DONE: `src/run/state_copy.c`, `RT_ABI_VERSION 4u`, 12 `Serve` run rows (153 run vectors, 151 built, C99 UB and UBSan rows), 27/27 serve checks |
+| U6 | `src/mcp_proto.c`, `$(TCC)` compile target, `test/mcptool.c` under strict UBSan, protocol error rows, pin the MCP protocol revision list | DONE: revisions `2025-11-25` and `2025-06-18` pinned, 256/256 `mcptool` checks |
+| U7 | `src/mcp.c` tools (8 query tools plus `check`), `langc [--db P] mcp`, session and CLI parity rows | DONE: 9 tools, 42/42 `mcp` checks, 7/7 mutants killed |
+| U8 | Mutation pass, red controls, full timed gate | DONE: 26/26 mutants KILLED, hygiene `fail=0`, gate exit 0 in `521.231 s` at `663.8 MB` |
+| U9 | Close: docs, stage, commit message | DONE (staged; the commit waits on the USER) |
 
 ## 10. Open questions for S1
 

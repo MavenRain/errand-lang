@@ -15,20 +15,24 @@ These files make the compiler and its native C99/libtcc target:
 - the front end and lowerings: `src/front/` (including `gen_lower.c`,
   `ops.c`, `pattern_core.c`, `rt_abi.h`), `src/ir.h`, `src/target.h` and
   `src/main.c`
-- the `Script` runner and standalone runtime driver: `src/run/` (including
-  `run.c`, `world.c`, `shim.c`, `cmd_*.c`, `run_host.c`, `rt_main.c`) and
-  `vendor/bearssl/` (BearSSL 0.6 portable C subset)
+- the `Script` and `Serve` runner and standalone runtime driver: `src/run/`
+  (including `run.c`, `world.c`, `state_copy.c`, `shim.c`, `cmd_*.c`,
+  `run_host.c`, `rt_main.c`) and `vendor/bearssl/` (BearSSL 0.6 portable C
+  subset)
 - the codebase database: `src/db/` (SQLite store, Poseidon2 over BN254 Fr,
   Core tree encoder, exporter and query engine) and `vendor/sqlite/`
   (SQLite 3.54.1 amalgamation)
+- the MCP JSON-RPC 2.0 server: `src/mcp_proto.c`, `src/mcp.c`, `src/mcp.h`
+  (`docs/MCP.md`)
 - the target files: `src/c99.c` (IR C99 writer) and `src/native.c` (libtcc
   in-memory and executable driver)
 - the domain and its embed tool: `domain/` and `gen/`
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
-  `test/ub/`, `test/native/`, `test/db/`, `test/run/`, `test/review.sh`,
-  `test/fronttool.c`, `test/pathtool.c`, `test/ubtool.c`, `test/dbtool.c`,
-  `test/nativeubsan.c` and `test/http-fixture.c`
+  `test/ub/`, `test/native/`, `test/db/`, `test/run/`, `test/mcp/`,
+  `test/review.sh`, `test/fronttool.c`, `test/pathtool.c`, `test/ubtool.c`,
+  `test/dbtool.c`, `test/mcptool.c`, `test/nativeubsan.c` and
+  `test/http-fixture.c`
 - the host probes: `probe/` (`probe/libtcc-probe.c`, `probe/sqlite-probe.c`,
   `probe/hash-probe.c`, `probe/tls-probe.c` and `probe/CAPABILITY.md`)
 - the differential grid generator: `test/grid.awk` (runs in the gate)
@@ -51,10 +55,11 @@ make check-clang
 `build/bearssl-cc/libbearssl.a` with `$(CC)` and links `build/langc` and
 `build/langc-fault` with `$(CC)` and `libtcc.a` (O17, Q-S6-2 (a)). TinyCC
 (`$(TCC)`) builds the standalone tools (`fronttool`, `pathtool`, `ubtool`,
-`dbtool`, `http-fixture`), the ELF runtime archives (`build/rt/librt.a`,
-`build/rt/librt-fault.a`) and the `sqlite`, `hash` and `tls` probes
-(`libtcc-probe` links with `$(CC)`). `check-clang` checks 13 targets with
-`cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fno-common -fsyntax-only`.
+`dbtool`, `mcptool`, `http-fixture`), `build/mcp.tcc.o` (compile only), the
+ELF runtime archives (`build/rt/librt.a`, `build/rt/librt-fault.a`) and the
+`sqlite`, `hash` and `tls` probes (`libtcc-probe` links with `$(CC)`).
+`check-clang` checks 14 targets with `cc -std=c99 -Wall -Wextra
+-Wswitch-enum -Werror -fno-common -fsyntax-only`.
 `check` runs `build`, the probes, `check-clang`, `check-bearssl-nm` and
 `check-rt-nm`, then runs `test/gate.sh`, `test/review.sh`,
 `build/fronttool` and `build/pathtool`.
@@ -104,6 +109,7 @@ build/langc [--kit] [--db PATH] add PROG
 build/langc [--db PATH] export DIR
 build/langc [--db PATH] rename OLD NEW
 build/langc [--kit] [--db PATH] query FORM ARG
+build/langc [--db PATH] mcp
 ```
 
 Prefix flags `--kit`, `--db PATH` and hidden `--engine eval|native` come
@@ -111,12 +117,13 @@ before the command (`native` is valid for `eval`, `ir` and `run`, default
 for `run` only; `eval` is default otherwise).
 
 - `check` prints `entry NAME budget=N cleanup=N peak=N` for each `Entry`
-  before `ok`, or refuses the program.
+  and `serve NAME budget=N cleanup=N peak=N` for each `Serve` before `ok`,
+  or refuses the program.
 - `eval` prints the normal form of `NAME` (`--engine native` runs
   Value-model C99 in memory via libtcc).
-- `run` runs a program `Entry` natively in memory via libtcc by default
-  (`--engine eval` selects the S5 evaluator runner). `--db PATH run`
-  resolves `NAME` by exact `names(namespace='program')` first, else a
+- `run` runs a program `Entry` or `Serve` natively in memory via libtcc by
+  default (`--engine eval` selects the S5 evaluator runner). `--db PATH
+  run` resolves `NAME` by exact `names(namespace='program')` first, else a
   case-insensitive hex prefix of at least 4 hex digits matching 1 `term`
   row in `defs` (Q-S6-15 (a)).
 - `ir` prints the first-order IR (`--engine native ir PROG DEF [--time
@@ -125,9 +132,9 @@ for `run` only; `eval` is default otherwise).
 - `build`: 2-arg `build PROG -o OUT [--c99]` lowers first-order IR to a
   native executable (or C99 with `--c99`); single-entry `build PROG NAME
   -o OUT [--c99]` and `--db PATH build NAME -o OUT [--c99]` accept only a
-  program `Entry` (`RUN_ENTRY` exit 1) and link against `build/rt/librt.a`
-  (or `build/rt/librt-fault.a` in `langc-fault`), or emit standalone C99
-  with `--c99` (Q-S6-13 (a), Q-S6-14 (a)).
+  program `Entry` or `Serve` (`RUN_ENTRY` exit 1) and link against
+  `build/rt/librt.a` (or `build/rt/librt-fault.a` in `langc-fault`), or
+  emit standalone C99 with `--c99` (Q-S6-13 (a), Q-S6-14 (a), Q-S7-3 (a)).
 - `irrun` runs a first-order IR entry in memory via libtcc or measures the
   median load time with `--time REPS` (REPS 1 to 31).
 - `add` checks `PROG` and stores its definitions in the SQLite database
@@ -145,6 +152,8 @@ for `run` only; `eval` is default otherwise).
   (surface type and hashes, name or 64-hex hash), `dependents` (transitive
   named dependents), `find-by-signature` (resolves DB `Type` aliases and
   honors `--kit` through the `defs_type` index) and `history`.
+- `mcp` opens the database read-only and serves MCP JSON-RPC 2.0 over stdio
+  (`docs/MCP.md`, Q-S7-5 to Q-S7-11 (a)).
 
 The exit status is 0 for success, 1 for a refused program or database fault
 and 2 for a usage or IO error. Native `run` start faults and `--db PATH
@@ -164,8 +173,9 @@ parameter is a `uint64_t`. An entry with a `Flag` parameter checks each
 `Flag` argument: a value of 2 or more sets status 1 (`Refused`) and gives
 0.
 
-Script entries (`run`, single-entry `build`, `--db PATH run|build`): a
-top-level program definition of type `Entry` (`SPEC.md` section 6.1).
+Script and Serve entries (`run`, single-entry `build`, `--db PATH
+run|build`): a top-level program definition of type `Entry` or `Serve`
+(`SPEC.md` sections 6.1 and 7).
 
 `Nat` is an unsigned 64-bit integer. `natAdd a b w` and
 `natMul a b w` give a `Nat`. The argument `w` is the evidence
@@ -234,7 +244,7 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   `rt_*` plus `memcpy`, `memmove`, `memset`) before `run_reserve`.
   Single-entry `langc build` compiles with `TCC_OUTPUT_EXE` and links
   `build/rt/librt.a` (clean) or `build/rt/librt-fault.a` (fault shims,
-  `langc-fault` only); `src/run/rt_main.c` verifies `RT_ABI_VERSION 3u`
+  `langc-fault` only); `src/run/rt_main.c` verifies `RT_ABI_VERSION 4u`
   (`meta[8]`).
 
 ## Domain slot
@@ -246,13 +256,13 @@ how to replace the sample domain.
 ## Gate
 
 `make check` prints these lines when it is GREEN (`test/gate.sh`, then
-`test/review.sh`, `build/fronttool` and `build/pathtool`; U8 counts):
+`test/review.sh`, `build/fronttool` and `build/pathtool`; S7 U8 counts):
 
 | Line | What the gate does |
 |---|---|
 | `examples: 34 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
 | `parse refusals: 32 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
-| `check refusals: 240 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
+| `check refusals: 252 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
 | `kit-only refusals: 14 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
 | `time hint: 1 checked` | a `REFUSE_TIME` refusal names the op-count form (`len r`, an `OpPos`) |
 | `evals: 110 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
@@ -271,18 +281,21 @@ how to replace the sample domain.
 | `ubsan: 37 modules, 0 reports` | strict UBSan passes on all 37 IR C99 modules across the differential grid |
 | `differential: 2114 cases, 0 mismatches` | native IR executables and `langc eval` agree on all 2114 grid cases |
 | `irrun smoke: 18 checked, 0 mismatches` | `langc irrun` matches `langc eval` on 18 cases |
-| `irrun start: 37 files, median N us` | median libtcc compile/relocate time across the 37 IR files (1032 us in U8) |
+| `irrun start: 37 files, median N us` | median libtcc compile/relocate time across the 37 IR files (1169 us in S7 U8; 1032 us in S6 U8) |
 | `sqlite:` / `libtcc:` / `hash:` / `tls:` `PROBE OK` | all 4 host capability probes pass (`probe/`) |
 | `db rows: 37 checked` | all 37 codebase database gate rows pass (`dbtool`, `add`, `export`, `rename`, 8 `query` forms, faults) |
-| `arm table: 54 checked (36 arms, 5 capOver, 13 codes)` | every fault arm, `capOver` and runner code is covered in `test/run/` |
-| `run vectors: 141 checked (15 files, 8 peak)` | all 141 `test/run/` vectors pass with 8 peak RSS checks |
-| `run engines: 140 both-engine rows, 0 mismatches, 1 eval-only kan rows` | native and eval engines match byte-for-byte on 140 rows (`runStuck` is eval-only, Q-S6-12 (a)) |
-| `run built: 139 exes passed, 2 refusals, 0 mismatches (4 peak)` | standalone `langc build` exes pass 139 vectors + 2 build refusals (4 peak checks) |
-| `build c99 ub: 139/139 entries passed` | `build/ubtool` accepts all 139 standalone `--c99` outputs |
-| `run ubsan: 139/139 exes passed, 0 reports, 0 mismatches` | strict UBSan passes on all 139 standalone run executables |
-| `run start: test/run/fs.lang fsGlobStar, median N us` | median `langc run` libtcc compile/relocate time (1719 us in U8) |
+| `arm table: 55 checked (36 arms, 5 capOver, 14 codes)` | every fault arm, `capOver` and runner code (including `RUN_STATE`) is covered in `test/run/` |
+| `run vectors: 153 checked (16 files, 10 peak)` | all 153 `test/run/` vectors pass with 10 peak RSS checks |
+| `run engines: 152 both-engine rows, 0 mismatches, 1 eval-only kan rows` | native and eval engines match byte-for-byte on 152 rows (`runStuck` is eval-only, Q-S6-12 (a)) |
+| `run built: 151 exes passed, 2 refusals, 0 mismatches (5 peak)` | standalone `langc build` exes pass 151 vectors + 2 build refusals (5 peak checks) |
+| `build c99 ub: 151/151 entries passed` | `build/ubtool` accepts all 151 standalone `--c99` outputs |
+| `run ubsan: 151/151 exes passed, 0 reports, 0 mismatches` | strict UBSan passes on all 151 standalone run executables |
+| `run start: test/run/fs.lang fsGlobStar, median N us` | median `langc run` libtcc compile/relocate time (5573 us in S7 U8; 1719 us in S6 U8) |
 | `rt archive: librt.a + librt-fault.a ok` | ELF runtime archives verified (`check-rt-nm` + `langc build` smoke) |
-| `db run/build: 28/28 checks passed` | `--db PATH run` and `--db PATH build` (names, >= 4 hex prefixes, unnamed closures, refusals, 4 UB scans) |
+| `db run/build: 32/32 checks passed` | `--db PATH run` and `--db PATH build` (`Entry` and `Serve`, names, >= 4 hex prefixes, unnamed closures, refusals, UB scans) |
+| `serve (S7 U4/U5): 27/27 checks passed` | `Serve` streaming frames, per-step reclaim, flat RSS and refusals |
+| `mcptool: 256/256 checks passed` | TinyCC-built MCP JSON-RPC 2.0 protocol and framing unit checks |
+| `mcp (S7 U7): 42/42 checks passed` | end-to-end `langc mcp` stdio session, tool parity and fault checks |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
 | `domain regressions: passed` | `build/fronttool` passes |

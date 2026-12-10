@@ -1,0 +1,6 @@
+-- S7 U7: fixture definitions for MCP end-to-end and CLI parity tests.
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Bit := fun (b : Bit) => either (fun (u : Unit) => inr unit) (fun (u : Unit) => inl unit) b
+def twice : Bit -> Bit := fun (b : Bit) => swap (swap b)
+def flip2 : Bit -> Bit := fun (b : Bit) => twice b
+def pick : Bit -> Bit -> Bit := fun (x : Bit) (y : Bit) => x

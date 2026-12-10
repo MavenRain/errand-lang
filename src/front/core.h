@@ -565,6 +565,9 @@ typedef struct Machine {
   /* Each Glue that a true key reduced, newest first. transp at Glue reads
      them to get A, phi and sys at an end. */
   const struct GlueRec *glue_recs;
+  /* Non-NULL during Serve per-step reclaim. Prevents caching arena pointers
+     inside Values that live below the mark or in state_buf (S7 U5). */
+  const ArenaMark *reclaim_mark;
   /* The apply entry and metadata of the native module (S6 U4, U5), or NULL. */
   RtApplyFn native_apply;
   const char *const *native_names;

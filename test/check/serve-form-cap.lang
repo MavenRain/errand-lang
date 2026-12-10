@@ -1,0 +1,7 @@
+-- S7 U3: a Serve def whose Frame cap is not a Nat numeral is refused with SERVE_FORM.
+def myCap : Nat := 16
+
+def badCap : Serve :=
+  serveOf 64 0 (frameLines myCap) 8
+    (pack Unit (pair unit (pair (fun (s : Unit) (_ : StdinFrame) => scPure (Sum ExitCode Unit) (inr s)) (fun (_ : Unit) (_ : StdinEnd) => scPure ExitCode (exitCodeOf 0)))))
+    (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))

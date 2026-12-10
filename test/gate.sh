@@ -661,7 +661,7 @@ ir_refused test/run/proc.lang "REFUSE_RUNTIME_CLOSURE: procExit3: a function val
 ir_refused s5-u6-ops.lang "REFUSE_LOWER: bad: the IR back end does not lower an S5 base operation"
 ir_refused test/db/s5-u6.lang "REFUSE_RUNTIME_CLOSURE: dbProcEntry: a function value must exist at run time"
 ir_refused test/db/s5-u7.lang "REFUSE_RUNTIME_CLOSURE: dbStdinEntry: a function value must exist at run time"
-ir_refused test/run/stdin.lang "REFUSE_RUNTIME_CLOSURE: stdinOver: a function value must exist at run time"
+ir_refused test/run/stdin.lang "REFUSE_RUNTIME_CLOSURE: readStdinOver: a function value must exist at run time"
 ir_refused test/run/signal.lang "REFUSE_RUNTIME_CLOSURE: sigIntHandler: a function value must exist at run time"
 ir_refused test/run/peak/empty.lang "REFUSE_RUNTIME_CLOSURE: peakEmpty: a function value must exist at run time"
 ir_refused test/run/peak/reserve.lang "REFUSE_RUNTIME_CLOSURE: peakReserve: a function value must exist at run time"
@@ -1686,7 +1686,7 @@ for rfile in test/run/*.lang test/run/peak/*.lang; do
     echo "FAIL run check $rfile: exit $status $(head -n 1 "$tmp/rcheck.err")"
     fail=$((fail + 1))
   else
-    r_bad=$(awk '$0 != "ok" && $0 !~ /^entry [A-Za-z0-9_]+ budget=[0-9]+ cleanup=[0-9]+ peak=[0-9]+$/ { print; exit 1 }' "$tmp/rcheck.out" || true)
+    r_bad=$(awk '$0 != "ok" && $0 !~ /^entry [A-Za-z0-9_]+ budget=[0-9]+ cleanup=[0-9]+ peak=[0-9]+$/ && $0 !~ /^serve [A-Za-z0-9_]+ budget=[0-9]+ cleanup=[0-9]+ statecap=[0-9]+ peak=[0-9]+$/ { print; exit 1 }' "$tmp/rcheck.out" || true)
     if [ -n "$r_bad" ]; then
       echo "FAIL run check $rfile: bad entry line: $r_bad"
       fail=$((fail + 1))
@@ -1698,6 +1698,28 @@ build/langc check test/run/env.lang >"$tmp/envcheck.out" 2>/dev/null || true
 if ! rg -q '^entry hello budget=0 cleanup=0 peak=572208258$' "$tmp/envcheck.out" ||
    ! rg -q '^entry stderrClosed budget=0 cleanup=256 peak=572208258$' "$tmp/envcheck.out"; then
   echo "FAIL run check entry lines on test/run/env.lang"
+  fail=$((fail + 1))
+fi
+# S7 U3 (Q-S7-3 (a), Q-S7-11 (a)): verify serve check lines, cleanup cap
+# (300 -> 256), frameLines and frameChunks, boundary budgets, and source-order
+# interleaving with entry lines on test/check/serve-lines.lang.
+status=0
+build/langc check test/check/serve-lines.lang >"$tmp/servecheck.out" 2>"$tmp/servecheck.err" || status=$?
+serve_want=$(cat <<'EOF'
+entry firstEntry budget=128 cleanup=0 peak=572208386
+serve lineServe budget=4096 cleanup=8 statecap=512 peak=572212354
+entry midEntry budget=0 cleanup=256 peak=572208258
+serve chunkServe budget=64 cleanup=256 statecap=32 peak=572208322
+serve minServe budget=2 cleanup=0 statecap=0 peak=572208260
+serve maxServe budget=1073741824 cleanup=256 statecap=0 peak=1645950082
+ok
+EOF
+)
+if [ "$status" -ne 0 ] ||
+   ! rg -q '^serve lineServe budget=4096 cleanup=8 statecap=512 peak=572212354$' "$tmp/servecheck.out" ||
+   ! rg -q '^serve chunkServe budget=64 cleanup=256 statecap=32 peak=572208322$' "$tmp/servecheck.out" ||
+   [ "$(cat "$tmp/servecheck.out")" != "$serve_want" ]; then
+  echo "FAIL check serve lines on test/check/serve-lines.lang (exit $status): $(tr '\n' '|' <"$tmp/servecheck.out") $(head -n 1 "$tmp/servecheck.err")"
   fail=$((fail + 1))
 fi
 
@@ -2007,7 +2029,7 @@ fi
 run_ub_clean_objs=""
 run_ub_fault_objs=""
 if [ "$run_ub_ready" -eq 1 ]; then
-  for r_rsrc in src/run/run.c src/run/world.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c; do
+  for r_rsrc in src/run/run.c src/run/world.c src/run/state_copy.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c; do
     r_rbase=$(basename "$r_rsrc" .c)
     if [ "$r_rbase" != "shim" ]; then
       r_cobj="$tmp/run_ubobj/clean/$r_rbase.o"
@@ -2142,7 +2164,7 @@ while IFS='	' read -r r_vec r_file r_bin r_fault r_env r_stdio r_args r_exit r_e
   if [ "$r_is_peak" -eq 1 ]; then
     run_peaks=$((run_peaks + 1))
     r_rss=$(awk '/maximum resident set size/ && $1 ~ /^[0-9]+$/ { print $1; exit }' "$tmp/run.err")
-    r_peak=$(build/langc check "$r_file" 2>/dev/null | awk -v v="$r_vec" '$1 == "entry" && $2 == v { for (i = 3; i <= NF; i++) if ($i ~ /^peak=[0-9]+$/) { sub(/^peak=/, "", $i); print $i; exit } }')
+    r_peak=$(build/langc check "$r_file" 2>/dev/null | awk -v v="$r_vec" '($1 == "entry" || $1 == "serve") && $2 == v { for (i = 3; i <= NF; i++) if ($i ~ /^peak=[0-9]+$/) { sub(/^peak=/, "", $i); print $i; exit } }')
     if [ -z "$r_rss" ] || [ -z "$r_peak" ]; then
       echo "FAIL run $r_vec: peak check missing rss=[$r_rss] peak=[$r_peak]"
       fail=$((fail + 1))
@@ -2453,13 +2475,13 @@ echo "run vectors: $run_vecs checked ($run_check_files files, $run_peaks peak)"
 echo "run engines: $run_both both-engine rows, $run_engine_mismatches mismatches, $run_kan eval-only kan rows"
 [ "$run_kan" -eq 1 ] || { echo "FAIL run engines: want 1 eval-only kan row (Q-S6-12), got $run_kan"; fail=$((fail + 1)); }
 echo "run built: $run_built_ok exes passed, $run_built_refuse refusals, $run_built_mismatches mismatches ($run_built_peaks peak)"
-[ "$run_built_ok" -eq 139 ] || { echo "FAIL run built: want 139 exes passed, got $run_built_ok"; fail=$((fail + 1)); }
+[ "$run_built_ok" -eq 151 ] || { echo "FAIL run built: want 151 exes passed, got $run_built_ok"; fail=$((fail + 1)); }
 [ "$run_built_refuse" -eq 2 ] || { echo "FAIL run built: want 2 refusals, got $run_built_refuse"; fail=$((fail + 1)); }
-[ "$run_built_peaks" -eq 4 ] || { echo "FAIL run built: want 4 peak checks, got $run_built_peaks"; fail=$((fail + 1)); }
-echo "build c99 ub: $run_c99_ub_ok/139 entries passed"
-[ "$run_c99_ub_ok" -eq 139 ] || { echo "FAIL build c99 ub: want 139, got $run_c99_ub_ok"; fail=$((fail + 1)); }
-echo "run ubsan: $run_ubsan_ok/139 exes passed, $run_ubsan_reports reports, $run_ubsan_mismatches mismatches"
-[ "$run_ubsan_ok" -eq 139 ] || { echo "FAIL run ubsan: want 139 exes passed, got $run_ubsan_ok"; fail=$((fail + 1)); }
+[ "$run_built_peaks" -eq 5 ] || { echo "FAIL run built: want 5 peak checks, got $run_built_peaks"; fail=$((fail + 1)); }
+echo "build c99 ub: $run_c99_ub_ok/151 entries passed"
+[ "$run_c99_ub_ok" -eq 151 ] || { echo "FAIL build c99 ub: want 151, got $run_c99_ub_ok"; fail=$((fail + 1)); }
+echo "run ubsan: $run_ubsan_ok/151 exes passed, $run_ubsan_reports reports, $run_ubsan_mismatches mismatches"
+[ "$run_ubsan_ok" -eq 151 ] || { echo "FAIL run ubsan: want 151 exes passed, got $run_ubsan_ok"; fail=$((fail + 1)); }
 [ "$run_ubsan_reports" -eq 0 ] || { echo "FAIL run ubsan reports: want 0, got $run_ubsan_reports"; fail=$((fail + 1)); }
 [ "$run_ubsan_mismatches" -eq 0 ] || { echo "FAIL run ubsan mismatches: want 0, got $run_ubsan_mismatches"; fail=$((fail + 1)); }
 # S6 U6: `langc run` start time on the native engine (information only, the
@@ -2499,11 +2521,13 @@ else
       typ = $(NF - 1); sym = $NF; sub(/^_/, "", sym);
       if (typ == "T" && sym == "rt_run_standalone") has_rt_main = 1;
       if (typ == "T" && sym == "run_entry") has_run_entry = 1;
+      if (typ == "T" && sym == "run_serve") has_run_serve = 1;
       if (typ == "T" && sym == "sh_fault_init") bad = bad " T:sh_fault_init(" mem ")";
     }
     END {
       if (!has_rt_main) bad = bad " missing:rt_run_standalone";
       if (!has_run_entry) bad = bad " missing:run_entry";
+      if (!has_run_serve) bad = bad " missing:run_serve";
       if (bad != "") { print "FAIL rt archive librt.a:" bad; exit 1; }
     }
   ' "$tmp/rt_g" || { fail=$((fail + 1)); rt_nm_ok=0; }
@@ -2515,7 +2539,7 @@ else
         if (mem == "rt_main.o" && typ == "U") has_apply_undef = 1;
         else bad = bad " rt_module_apply(" mem ":" typ ")";
       }
-      if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" ||
+      if (sym == "script_entry_info" || sym == "serve_entry_info" || sym == "check_program" || sym == "front_load" ||
           sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source" ||
           sym == "shim_hit" || sym == "fault_rules" || sym == "shim_calls")
         bad = bad " " sym "(" mem ")";
@@ -2539,7 +2563,7 @@ else
     /:$/ { mem = $0; sub(/:$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$/, "", mem); next }
     NF >= 2 {
       sym = $NF; sub(/^_/, "", sym);
-      if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" ||
+      if (sym == "script_entry_info" || sym == "serve_entry_info" || sym == "check_program" || sym == "front_load" ||
           sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source")
         bad = bad " " sym "(" mem ")";
     }
@@ -2591,6 +2615,7 @@ if command -v sqlite3 >/dev/null 2>&1 &&
    build/langc --db "$tmp/u7.db" add test/run/env.lang >"$tmp/u7add.out" 2>&1 &&
    build/langc --db "$tmp/u7.db" add test/run/stdin.lang >>"$tmp/u7add.out" 2>&1 &&
    build/langc --db "$tmp/u7.db" add test/run/fs.lang >>"$tmp/u7add.out" 2>&1 &&
+   build/langc --db "$tmp/u7.db" add test/run/serve.lang >>"$tmp/u7add.out" 2>&1 &&
    build/langc --db "$tmp/u7.db" add "$tmp/u7-v1.lang" >>"$tmp/u7add.out" 2>&1 &&
    u7_h1=$(sqlite3 "$tmp/u7.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'u7Ver'") &&
    build/langc --db "$tmp/u7.db" add "$tmp/u7-v2.lang" >>"$tmp/u7add.out" 2>&1 &&
@@ -2666,11 +2691,11 @@ if command -v sqlite3 >/dev/null 2>&1 &&
   fi
   rm -f "$tmp/u7-hello.c"
   u7_db_total=$((u7_db_total + 1))
-  if build/langc --db "$tmp/u7.db" run stdinClosed <&- >"$tmp/u7.out" 2>"$tmp/u7.err" &&
-     cmp -s "$tmp/u7.out" test/run/out/stdinClosed.txt; then
+  if build/langc --db "$tmp/u7.db" run readStdinClosed <&- >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     cmp -s "$tmp/u7.out" test/run/out/readStdinClosed.txt; then
     u7_db_ok=$((u7_db_ok + 1))
   else
-    echo "FAIL db run stdinClosed <&-: $(head -n 1 "$tmp/u7.err")"
+    echo "FAIL db run readStdinClosed <&-: $(head -n 1 "$tmp/u7.err")"
     fail=$((fail + 1))
   fi
   u7_db_total=$((u7_db_total + 1))
@@ -2706,6 +2731,45 @@ if command -v sqlite3 >/dev/null 2>&1 &&
     fail=$((fail + 1))
   fi
   rm -f "$tmp/u7-v1.c"
+  # S7 U5: positive DB run/build rows for Serve definitions.
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7.db" run serveLines <test/run/in/serve-lines.txt >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     cmp -s "$tmp/u7.out" test/run/out/serveLines.txt; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db run serveLines: $(head -n 1 "$tmp/u7.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7.db" --engine eval run serveLines <test/run/in/serve-lines.txt >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     cmp -s "$tmp/u7.out" test/run/out/serveLines.txt; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db eval run serveLines: $(head -n 1 "$tmp/u7.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-serve"
+  if build/langc --db "$tmp/u7.db" build serveLines -o "$tmp/u7-serve" >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     "$tmp/u7-serve" <test/run/in/serve-lines.txt >"$tmp/u7.run.out" 2>"$tmp/u7.run.err" &&
+     cmp -s "$tmp/u7.run.out" test/run/out/serveLines.txt; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build serveLines: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7.run.err")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-serve"
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-serve.c"
+  if build/langc --db "$tmp/u7.db" build serveLines -o "$tmp/u7-serve.c" --c99 >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     build/ubtool "$tmp/u7-serve.c" >"$tmp/u7ub.out" 2>"$tmp/u7ub.err" &&
+     [ ! -s "$tmp/u7ub.out" ] && [ ! -s "$tmp/u7ub.err" ]; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build serveLines --c99 ub: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7ub.err") $(head -n 1 "$tmp/u7ub.out")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-serve.c"
   # Negative DB run/build rows.
   u7_neg() {
     u7_nlabel=$1; u7_nwant=$2; u7_ncode=$3; u7_nfile=$4; shift 4
@@ -2760,7 +2824,311 @@ else
   fail=$((fail + 1))
 fi
 echo "db run/build: $u7_db_ok/$u7_db_total checks passed"
-[ "$u7_db_total" -eq 28 ] && [ "$u7_db_ok" -eq 28 ] || { echo "FAIL db run/build: want 28/28, got $u7_db_ok/$u7_db_total"; fail=$((fail + 1)); }
+[ "$u7_db_total" -eq 32 ] && [ "$u7_db_ok" -eq 32 ] || { echo "FAIL db run/build: want 32/32, got $u7_db_ok/$u7_db_total"; fail=$((fail + 1)); }
+
+# S7 U4/U5 (Q-S7-3, Q-S7-4, Q-S7-5, Q-S7-6, Q-S7-11 (a)): Serve run vectors
+# (eval, signals, faults, plus native, built, and db checks).
+s7u4_dir="$tmp/s7u4"
+mkdir -p "$s7u4_dir"
+s7u4_ok=0
+s7u4_total=0
+s7u4_chk() {
+  s7u4_lbl=$1
+  s7u4_wrc=$2
+  s7u4_wep=$3
+  s7u4_wout=$4
+  s7u4_grc=$5
+  s7u4_gout=$6
+  s7u4_gerr=$7
+  s7u4_total=$((s7u4_total + 1))
+  s7u4_bad=0
+  if [ "$s7u4_grc" -ne "$s7u4_wrc" ]; then
+    echo "FAIL serve eval $s7u4_lbl: want rc $s7u4_wrc, got $s7u4_grc ($(head -n 1 "$s7u4_gerr"))"
+    s7u4_bad=1
+  fi
+  if [ "$s7u4_wep" = "-" ]; then
+    if [ -s "$s7u4_gerr" ]; then
+      echo "FAIL serve eval $s7u4_lbl: unexpected stderr ($(head -n 1 "$s7u4_gerr"))"
+      s7u4_bad=1
+    fi
+  elif ! rg -q -F "$s7u4_wep" "$s7u4_gerr"; then
+    echo "FAIL serve eval $s7u4_lbl: stderr missing $s7u4_wep ($(head -n 1 "$s7u4_gerr"))"
+    s7u4_bad=1
+  fi
+  if [ "$s7u4_wout" != "-" ] && ! cmp -s "$s7u4_gout" "$s7u4_wout"; then
+    echo "FAIL serve eval $s7u4_lbl: stdout mismatch"
+    s7u4_bad=1
+  fi
+  if [ "$s7u4_bad" -eq 0 ]; then
+    s7u4_ok=$((s7u4_ok + 1))
+  else
+    fail=$((fail + 1))
+  fi
+}
+
+# 1-3. frameLines: CR kept, empty line, exact cap, trailing line, empty stdin, over-cap drop-to-LF.
+printf '1:[a\r]\n2:[]\n3:[12345678]\n4:[tail]\nend:4:eof\n' >"$s7u4_dir/1.want"
+s7u4_rc=0
+printf 'a\r\n\n12345678\ntail' | build/langc --engine eval run test/run/serve.lang serveLines >"$s7u4_dir/1.out" 2>"$s7u4_dir/1.err" || s7u4_rc=$?
+s7u4_chk lines-basic 0 - "$s7u4_dir/1.want" "$s7u4_rc" "$s7u4_dir/1.out" "$s7u4_dir/1.err"
+
+printf 'end:0:eof\n' >"$s7u4_dir/2.want"
+s7u4_rc=0
+printf '' | build/langc --engine eval run test/run/serve.lang serveLines >"$s7u4_dir/2.out" 2>"$s7u4_dir/2.err" || s7u4_rc=$?
+s7u4_chk lines-empty 0 - "$s7u4_dir/2.want" "$s7u4_rc" "$s7u4_dir/2.out" "$s7u4_dir/2.err"
+
+printf '1:OVER\n2:[ok]\n3:OVER\nend:3:eof\n' >"$s7u4_dir/3.want"
+s7u4_rc=0
+printf '12345678901234567890\nok\nabcdefghi' | build/langc --engine eval run test/run/serve.lang serveLines >"$s7u4_dir/3.out" 2>"$s7u4_dir/3.err" || s7u4_rc=$?
+s7u4_chk lines-over 0 - "$s7u4_dir/3.want" "$s7u4_rc" "$s7u4_dir/3.out" "$s7u4_dir/3.err"
+
+# 4. Early stop via inl code.
+printf 'seen:one\nseen:two\nstop:2\n' >"$s7u4_dir/4.want"
+s7u4_rc=0
+printf 'one\ntwo\nquit\nthree\n' | build/langc --engine eval run test/run/serve.lang serveStop >"$s7u4_dir/4.out" 2>"$s7u4_dir/4.err" || s7u4_rc=$?
+s7u4_chk early-stop 42 - "$s7u4_dir/4.want" "$s7u4_rc" "$s7u4_dir/4.out" "$s7u4_dir/4.err"
+
+# 5-7. frameChunks: exact + short final, exact multiple with LF/CR, empty stdin.
+printf '1:[abcd]\n2:[1234]\n3:[xy]\nend:3:eof\n' >"$s7u4_dir/5.want"
+s7u4_rc=0
+printf 'abcd1234xy' | build/langc --engine eval run test/run/serve.lang serveChunks >"$s7u4_dir/5.out" 2>"$s7u4_dir/5.err" || s7u4_rc=$?
+s7u4_chk chunks-short 0 - "$s7u4_dir/5.want" "$s7u4_rc" "$s7u4_dir/5.out" "$s7u4_dir/5.err"
+
+printf '1:[a\nb\r]\n2:[cdef]\nend:2:eof\n' >"$s7u4_dir/6.want"
+s7u4_rc=0
+printf 'a\nb\rcdef' | build/langc --engine eval run test/run/serve.lang serveChunks >"$s7u4_dir/6.out" 2>"$s7u4_dir/6.err" || s7u4_rc=$?
+s7u4_chk chunks-exact 0 - "$s7u4_dir/6.want" "$s7u4_rc" "$s7u4_dir/6.out" "$s7u4_dir/6.err"
+
+printf 'end:0:eof\n' >"$s7u4_dir/7.want"
+s7u4_rc=0
+printf '' | build/langc --engine eval run test/run/serve.lang serveChunks >"$s7u4_dir/7.out" 2>"$s7u4_dir/7.err" || s7u4_rc=$?
+s7u4_chk chunks-empty 0 - "$s7u4_dir/7.want" "$s7u4_rc" "$s7u4_dir/7.out" "$s7u4_dir/7.err"
+
+# 8-10. StdinEnd: stdinClosed, stdinFailed (read@1 and after partial frame).
+printf 'end:0:closed\n' >"$s7u4_dir/8.want"
+s7u4_rc=0
+build/langc --engine eval run test/run/serve.lang serveLines <&- >"$s7u4_dir/8.out" 2>"$s7u4_dir/8.err" || s7u4_rc=$?
+s7u4_chk end-closed 2 - "$s7u4_dir/8.want" "$s7u4_rc" "$s7u4_dir/8.out" "$s7u4_dir/8.err"
+
+printf 'end:0:failed:pos\n' >"$s7u4_dir/9.want"
+s7u4_rc=0
+printf 'abc\n' | env ERRAND_FAULT=read@1=errno:EIO build/langc-fault --engine eval run test/run/serve.lang serveLines >"$s7u4_dir/9.out" 2>"$s7u4_dir/9.err" || s7u4_rc=$?
+s7u4_chk end-failed-eio 3 - "$s7u4_dir/9.want" "$s7u4_rc" "$s7u4_dir/9.out" "$s7u4_dir/9.err"
+
+printf 'end:0:failed:pos\n' >"$s7u4_dir/10.want"
+s7u4_rc=0
+printf 'abc' | env ERRAND_FAULT=read@2=errno:EIO build/langc-fault --engine eval run test/run/serve.lang serveLines >"$s7u4_dir/10.out" 2>"$s7u4_dir/10.err" || s7u4_rc=$?
+s7u4_chk end-failed-partial 3 - "$s7u4_dir/10.want" "$s7u4_rc" "$s7u4_dir/10.out" "$s7u4_dir/10.err"
+
+# 11. World budget carving (308 - 2*16 - 256 = 20 left: 21 -> capOver, 20 -> ok).
+printf 'capOver\nok:hello stdin\ndone:2\n' >"$s7u4_dir/11.want"
+s7u4_rc=0
+printf 'over\nfit\n' | build/langc --engine eval run test/run/serve.lang serveCarve test/run/in/stdin-ok.txt >"$s7u4_dir/11.out" 2>"$s7u4_dir/11.err" || s7u4_rc=$?
+s7u4_chk budget-carve 0 - "$s7u4_dir/11.want" "$s7u4_rc" "$s7u4_dir/11.out" "$s7u4_dir/11.err"
+
+# 12-14. Per-step bound reset (fuel, commands) and step bound failure (exit 125).
+printf 'fuel:2\n' >"$s7u4_dir/12.want"
+s7u4_rc=0
+printf 'burn\nburn\n' | build/langc --engine eval run test/run/serve.lang serveFuelReset >"$s7u4_dir/12.out" 2>"$s7u4_dir/12.err" || s7u4_rc=$?
+s7u4_chk fuel-reset 0 - "$s7u4_dir/12.want" "$s7u4_rc" "$s7u4_dir/12.out" "$s7u4_dir/12.err"
+
+printf 'cmds:2\n' >"$s7u4_dir/13.want"
+s7u4_rc=0
+printf 'run\nrun\n' | build/langc --engine eval run test/run/serve.lang serveCmdReset >"$s7u4_dir/13.out" 2>"$s7u4_dir/13.err" || s7u4_rc=$?
+s7u4_chk cmd-reset 0 - "$s7u4_dir/13.want" "$s7u4_rc" "$s7u4_dir/13.out" "$s7u4_dir/13.err"
+
+s7u4_rc=0
+printf 'burn\n' | build/langc --engine eval run test/run/serve.lang serveFuelFail >"$s7u4_dir/14.out" 2>"$s7u4_dir/14.err" || s7u4_rc=$?
+s7u4_chk fuel-fail 125 RUN_FUEL - "$s7u4_rc" "$s7u4_dir/14.out" "$s7u4_dir/14.err"
+
+# 15-20. Signals: poll INT, partial-frame TERM drop, between commands, second signal,
+# real blocking pipe wake_pipe INT, and tempdir sweep at exit.
+printf 'sigInt\nhandled\n' >"$s7u4_dir/15.want"
+s7u4_rc=0
+printf 'a\n' | env ERRAND_FAULT=poll@1=signal:INT build/langc-fault --engine eval run test/run/serve.lang serveSig >"$s7u4_dir/15.out" 2>"$s7u4_dir/15.err" || s7u4_rc=$?
+s7u4_chk sig-poll-int 7 - "$s7u4_dir/15.want" "$s7u4_rc" "$s7u4_dir/15.out" "$s7u4_dir/15.err"
+
+printf 'sigTerm\nhandled\n' >"$s7u4_dir/16.want"
+s7u4_rc=0
+printf 'part' | env ERRAND_FAULT=poll@2=signal:TERM build/langc-fault --engine eval run test/run/serve.lang serveSig >"$s7u4_dir/16.out" 2>"$s7u4_dir/16.err" || s7u4_rc=$?
+s7u4_chk sig-partial-term 9 - "$s7u4_dir/16.want" "$s7u4_rc" "$s7u4_dir/16.out" "$s7u4_dir/16.err"
+
+printf 'step1\nstep2\nsigInt\nhandled\n' >"$s7u4_dir/17.want"
+s7u4_rc=0
+printf 'go\nnext\n' | env ERRAND_FAULT=write@2=signal:INT build/langc-fault --engine eval run test/run/serve.lang serveSigStep >"$s7u4_dir/17.out" 2>"$s7u4_dir/17.err" || s7u4_rc=$?
+s7u4_chk sig-between-cmds 7 - "$s7u4_dir/17.want" "$s7u4_rc" "$s7u4_dir/17.out" "$s7u4_dir/17.err"
+
+printf 'sigInt\n' >"$s7u4_dir/18.want"
+s7u4_rc=0
+printf 'a\n' | env ERRAND_FAULT=poll@1=signal:INT,write@1=signal:INT build/langc-fault --engine eval run test/run/serve.lang serveSig >"$s7u4_dir/18.out" 2>"$s7u4_dir/18.err" || s7u4_rc=$?
+s7u4_chk sig-second 130 RUN_BOUND "$s7u4_dir/18.want" "$s7u4_rc" "$s7u4_dir/18.out" "$s7u4_dir/18.err"
+
+printf '1:[first]\nsigInt\nhandled\n' >"$s7u4_dir/19.want"
+s7u4_fifo="$s7u4_dir/sig.fifo"
+rm -f "$s7u4_fifo"
+mkfifo "$s7u4_fifo"
+build/langc --engine eval run test/run/serve.lang serveSig <"$s7u4_fifo" >"$s7u4_dir/19.out" 2>"$s7u4_dir/19.err" &
+s7u4_spid=$!
+exec 3>"$s7u4_fifo"
+printf 'first\npart' >&3
+s7u4_w=0
+while [ "$s7u4_w" -lt 50 ]; do
+  if rg -q -F '1:[first]' "$s7u4_dir/19.out" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+  s7u4_w=$((s7u4_w + 1))
+done
+sleep 0.1
+kill -INT "$s7u4_spid" 2>/dev/null || true
+s7u4_w=0
+while [ "$s7u4_w" -lt 30 ]; do
+  if ! kill -0 "$s7u4_spid" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+  s7u4_w=$((s7u4_w + 1))
+done
+if kill -0 "$s7u4_spid" 2>/dev/null; then
+  kill -KILL "$s7u4_spid" 2>/dev/null || true
+fi
+s7u4_rc=0
+wait "$s7u4_spid" || s7u4_rc=$?
+exec 3>&-
+rm -f "$s7u4_fifo"
+s7u4_chk sig-real-pipe 7 - "$s7u4_dir/19.want" "$s7u4_rc" "$s7u4_dir/19.out" "$s7u4_dir/19.err"
+
+s7u4_total=$((s7u4_total + 1))
+s7u4_rc=0
+printf 'mk\n' | env ERRAND_FAULT=poll@2=signal:INT build/langc-fault --engine eval run test/run/serve.lang serveSigSweep >"$s7u4_dir/20.out" 2>"$s7u4_dir/20.err" || s7u4_rc=$?
+s7u4_td=$(head -n 1 "$s7u4_dir/20.out")
+if [ "$s7u4_rc" -eq 7 ] && [ ! -s "$s7u4_dir/20.err" ] && [ -n "$s7u4_td" ] && [ ! -e "$s7u4_td" ] &&
+   rg -q -F 'sigInt' "$s7u4_dir/20.out" && rg -q -F 'handled' "$s7u4_dir/20.out"; then
+  s7u4_ok=$((s7u4_ok + 1))
+else
+  echo "FAIL serve eval sig-sweep: rc=$s7u4_rc td=$s7u4_td ($(head -n 1 "$s7u4_dir/20.err"))"
+  fail=$((fail + 1))
+fi
+
+# 21-25. --db --engine eval run on Serve; native run and build refuse Serve with RUN_ENTRY.
+s7u4_db="$s7u4_dir/serve.db"
+rm -f "$s7u4_db"
+s7u4_rc=0
+build/langc --db "$s7u4_db" add test/run/serve.lang >"$s7u4_dir/21a.out" 2>"$s7u4_dir/21a.err" || s7u4_rc=$?
+if [ "$s7u4_rc" -eq 0 ]; then
+  s7u4_rc=0
+  printf 'a\r\n\n12345678\ntail' | build/langc --db "$s7u4_db" --engine eval run serveLines >"$s7u4_dir/21.out" 2>"$s7u4_dir/21.err" || s7u4_rc=$?
+  s7u4_chk db-eval-serve 0 - "$s7u4_dir/1.want" "$s7u4_rc" "$s7u4_dir/21.out" "$s7u4_dir/21.err"
+else
+  s7u4_total=$((s7u4_total + 1))
+  echo "FAIL serve eval db-add-serve: rc=$s7u4_rc ($(head -n 1 "$s7u4_dir/21a.err"))"
+  fail=$((fail + 1))
+fi
+
+# 22-25. S7 U5: positive native, built, and db Serve checks.
+s7u4_rc=0
+printf 'a\r\n\n12345678\ntail' | build/langc --engine native run test/run/serve.lang serveLines >"$s7u4_dir/22.out" 2>"$s7u4_dir/22.err" || s7u4_rc=$?
+s7u4_chk native-serve 0 - "$s7u4_dir/1.want" "$s7u4_rc" "$s7u4_dir/22.out" "$s7u4_dir/22.err"
+
+s7u4_rc=0
+rm -f "$s7u4_dir/serve.exe"
+build/langc build test/run/serve.lang serveLines -o "$s7u4_dir/serve.exe" >"$s7u4_dir/23b.out" 2>"$s7u4_dir/23b.err" || s7u4_rc=$?
+if [ "$s7u4_rc" -ne 0 ] || [ ! -x "$s7u4_dir/serve.exe" ]; then
+  s7u4_total=$((s7u4_total + 1))
+  echo "FAIL serve build-serve: rc=$s7u4_rc ($(head -n 1 "$s7u4_dir/23b.err"))"
+  fail=$((fail + 1))
+else
+  s7u4_rc=0
+  printf 'a\r\n\n12345678\ntail' | "$s7u4_dir/serve.exe" >"$s7u4_dir/23.out" 2>"$s7u4_dir/23.err" || s7u4_rc=$?
+  s7u4_chk build-serve 0 - "$s7u4_dir/1.want" "$s7u4_rc" "$s7u4_dir/23.out" "$s7u4_dir/23.err"
+fi
+rm -f "$s7u4_dir/serve.exe"
+
+s7u4_rc=0
+printf 'a\r\n\n12345678\ntail' | build/langc --db "$s7u4_db" --engine native run serveLines >"$s7u4_dir/24.out" 2>"$s7u4_dir/24.err" || s7u4_rc=$?
+s7u4_chk db-native-serve 0 - "$s7u4_dir/1.want" "$s7u4_rc" "$s7u4_dir/24.out" "$s7u4_dir/24.err"
+
+s7u4_rc=0
+rm -f "$s7u4_dir/serve-db.exe"
+build/langc --db "$s7u4_db" build serveLines -o "$s7u4_dir/serve-db.exe" >"$s7u4_dir/25b.out" 2>"$s7u4_dir/25b.err" || s7u4_rc=$?
+if [ "$s7u4_rc" -ne 0 ] || [ ! -x "$s7u4_dir/serve-db.exe" ]; then
+  s7u4_total=$((s7u4_total + 1))
+  echo "FAIL serve db-build-serve: rc=$s7u4_rc ($(head -n 1 "$s7u4_dir/25b.err"))"
+  fail=$((fail + 1))
+else
+  s7u4_rc=0
+  printf 'a\r\n\n12345678\ntail' | "$s7u4_dir/serve-db.exe" >"$s7u4_dir/25.out" 2>"$s7u4_dir/25.err" || s7u4_rc=$?
+  s7u4_chk db-build-serve 0 - "$s7u4_dir/1.want" "$s7u4_rc" "$s7u4_dir/25.out" "$s7u4_dir/25.err"
+fi
+rm -f "$s7u4_dir/serve-db.exe"
+
+# 26-27. Non-Entry/non-Serve definitions still fail with RUN_ENTRY.
+s7u4_rc=0
+build/langc --engine native run test/run/serve.lang inc </dev/null >"$s7u4_dir/26.out" 2>"$s7u4_dir/26.err" || s7u4_rc=$?
+s7u4_chk non-serve-run-refuse 126 RUN_ENTRY - "$s7u4_rc" "$s7u4_dir/26.out" "$s7u4_dir/26.err"
+
+s7u4_rc=0
+rm -f "$s7u4_dir/non-serve.exe"
+build/langc build test/run/serve.lang inc -o "$s7u4_dir/non-serve.exe" >"$s7u4_dir/27.out" 2>"$s7u4_dir/27.err" || s7u4_rc=$?
+if [ -e "$s7u4_dir/non-serve.exe" ]; then
+  s7u4_total=$((s7u4_total + 1))
+  echo "FAIL serve non-serve-build-refuse: output file created"
+  fail=$((fail + 1))
+else
+  s7u4_chk non-serve-build-refuse 1 RUN_ENTRY - "$s7u4_rc" "$s7u4_dir/27.out" "$s7u4_dir/27.err"
+fi
+
+echo "serve (S7 U4/U5): $s7u4_ok/$s7u4_total checks passed"
+[ "$s7u4_total" -eq 27 ] && [ "$s7u4_ok" -eq 27 ] || { echo "FAIL serve: want 27/27, got $s7u4_ok/$s7u4_total"; fail=$((fail + 1)); }
+
+# S7 U6: MCP protocol layer (TinyCC build + clang UBSan).
+s7u6_mcp_ok=1
+s7u6_tcc_rc=0
+build/mcptool >"$tmp/mcptool.tcc.out" 2>"$tmp/mcptool.tcc.err" || s7u6_tcc_rc=$?
+s7u6_tcc_line=$(cat "$tmp/mcptool.tcc.out")
+if [ "$s7u6_tcc_rc" -ne 0 ] || [ -s "$tmp/mcptool.tcc.err" ] || [ "$s7u6_tcc_line" != "mcptool: 256/256 checks passed" ]; then
+  echo "FAIL mcptool (tcc): rc=$s7u6_tcc_rc out='$s7u6_tcc_line'"
+  cat "$tmp/mcptool.tcc.err"
+  fail=$((fail + 1))
+  s7u6_mcp_ok=0
+fi
+s7u6_ub_flags="${ne_ub_flags:--std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all}"
+if ! clang $s7u6_ub_flags -Isrc test/mcptool.c src/mcp_proto.c src/front/json.c -o "$tmp/mcptool.ub" 2>"$tmp/mcptool.ubcc.err"; then
+  echo "FAIL mcptool (ubsan compile)"
+  cat "$tmp/mcptool.ubcc.err"
+  fail=$((fail + 1))
+  s7u6_mcp_ok=0
+else
+  if [ -s "$tmp/mcptool.ubcc.err" ]; then
+    echo "FAIL mcptool (ubsan compile stderr)"
+    cat "$tmp/mcptool.ubcc.err"
+    fail=$((fail + 1))
+    s7u6_mcp_ok=0
+  fi
+  s7u6_ub_rc=0
+  "$tmp/mcptool.ub" >"$tmp/mcptool.ub.out" 2>"$tmp/mcptool.ub.err" || s7u6_ub_rc=$?
+  s7u6_ub_line=$(cat "$tmp/mcptool.ub.out")
+  if [ "$s7u6_ub_rc" -ne 0 ] || [ -s "$tmp/mcptool.ub.err" ] || [ "$s7u6_ub_line" != "mcptool: 256/256 checks passed" ]; then
+    echo "FAIL mcptool (ubsan): rc=$s7u6_ub_rc out='$s7u6_ub_line'"
+    cat "$tmp/mcptool.ub.err"
+    fail=$((fail + 1))
+    s7u6_mcp_ok=0
+  fi
+fi
+if [ "$s7u6_mcp_ok" -eq 1 ]; then
+  echo "mcptool: 256/256 checks passed"
+fi
+
+# S7 U7: end-to-end stdio MCP sessions, CLI byte parity, usage, and isolation.
+s7u7_mcp_rc=0
+sh test/mcp/check.sh build/langc "$tmp" >"$tmp/s7u7.out" 2>"$tmp/s7u7.err" || s7u7_mcp_rc=$?
+cat "$tmp/s7u7.out"
+s7u7_mcp_line=$(tail -n 1 "$tmp/s7u7.out")
+if [ "$s7u7_mcp_rc" -ne 0 ] || [ -s "$tmp/s7u7.err" ] || [ "$s7u7_mcp_line" != "mcp (S7 U7): 42/42 checks passed" ]; then
+  echo "FAIL mcp (S7 U7): rc=$s7u7_mcp_rc line='$s7u7_mcp_line'"
+  cat "$tmp/s7u7.err"
+  fail=$((fail + 1))
+fi
 
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

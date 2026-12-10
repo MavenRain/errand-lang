@@ -581,7 +581,8 @@ static const PatProg *pat_compile(Machine *m, const Value *pat) {
   prog = pat_core_finish_prog(&b.core, &main_buf);
   if (prog == NULL)
     return NULL;
-  ((Value *)pat)->pat_prog = prog;
+  if (m->reclaim_mark == NULL || arena_after_mark(m->arena, m->reclaim_mark, pat))
+    ((Value *)pat)->pat_prog = prog;
   return prog;
 }
 

@@ -30,6 +30,24 @@ void *arena_alloc(Arena *arena, size_t size);
 char *arena_strndup(Arena *arena, const char *text, size_t len);
 void arena_release(Arena *arena);
 
+/* A record of the arena state (S7 per-step reclaim, Q-S7-4 (a)). */
+typedef struct {
+  ArenaChunk *head;
+  size_t head_used;
+  size_t used_bytes;
+  unsigned char *reserve;
+  size_t reserve_left;
+} ArenaMark;
+
+/* Records the arena state, so arena_rewind can reclaim later bytes. */
+ArenaMark arena_mark(const Arena *arena);
+/* Reclaims each byte that the arena gave after MARK. The bytes become zero
+   again, so arena_alloc still returns zeroed memory. Values in those bytes
+   are not valid after this call. */
+void arena_rewind(Arena *arena, ArenaMark mark);
+/* Returns 1 when PTR lies in bytes that the arena gave after MARK, else 0. */
+int arena_after_mark(const Arena *arena, const ArenaMark *mark, const void *ptr);
+
 /* The first failure wins. Later failures do not overwrite it. */
 typedef struct {
   int set;

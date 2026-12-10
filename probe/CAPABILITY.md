@@ -7,7 +7,15 @@ sources and `vendor/sqlite/` were not committed. Driver: `build/langc`
 machine (load average 23.28 at the start, 21.05 at the end), so each wall
 time is an upper bound.
 
-Status 2026-12-10 (S6 complete, staged): S6 removed the seeded Wasm writer
+Status 2026-12-10 (S7 complete, staged): S7 added the `Serve` streaming
+cocell (`Frame`, `StdinFrame`, `StdinEnd`, `Serve`), per-step arena and
+world reclaim with state deep copy (`src/run/state_copy.c`,
+`RT_ABI_VERSION 4u`, `RUN_STATE` exit 125), `langc [--db PATH] mcp`
+(`src/mcp_proto.c`, `src/mcp.c`, `docs/MCP.md`), `build/mcptool` and
+`build/mcp.tcc.o` (section 14). U8 timed full gate (`make -j 2 check`):
+`521.231 s` wall, `663.8 MB` child peak RSS, 0 failures, 0 warnings.
+
+Status 2026-12-10 (S6 complete, committed at b648347): S6 removed the seeded Wasm writer
 and its tools (14 paths; `node`, `wasm-validate`, `wasm-objdump` and
 `wat2wasm` removed from `PIN` and `test/gate.sh`; Q-S1-9 (a)), linked
 `build/langc` and `build/langc-fault` with `$(CC)` plus `libtcc.a`,
@@ -521,6 +529,48 @@ Measurements from `errand-lang-work/s6/u7/u7-close.md` section 3
   alignment`. This is a known Darwin linker warning, not a gate failure,
   and stays untouched without a USER instruction.
 
+## 14. Slice S7 serve loop, MCP server and gate measurements
+
+S7 measurements on the same host (AArch64 Darwin), from
+`errand-lang-work/s7/u8/` (U8 close, 2026-12-10).
+
+- **Long-session flat RSS (`serveLongRss`, Q-S7-4 (a))**: the built
+  executable of `serveLongRss` (`test/run/serve.lang`) reads 100, 1,000
+  and 10,000 input lines with a resident set size of 2,129,920, 2,146,304
+  and 2,146,304 bytes (2.03 MiB, 2.05 MiB and 2.05 MiB). The static bound
+  of the definition is `peak=572212354`. The RSS stays flat while the
+  input grows 100 times.
+- **MCP session under a low descriptor limit (Q-S7-10 (a))**: a 200-step
+  `langc mcp` session under `ulimit -n 32` exits 0 with 201 responses, 100
+  `isError` results, 0 RPC errors and 0 unexpected stderr output at
+  24,215,552 bytes RSS (23.09 MiB).
+- **Runtime archive hygiene**: `check-rt-nm` refuses the symbols
+  `mcp_run`, `mcp_serve` and `check_summary_print` in `librt.a`.
+  `check-rt-nm`, `check-bearssl-nm` and the `nm` scans of `librt.a` and
+  `librt-fault.a` give 0 hits for those three symbols, and the two archive
+  mutants of the U8 mutation pass (`M25_rt_mcp_run`,
+  `M25_rt_check_summary_print`) turn the check red.
+- **TinyCC targets**: `$(TCC)` builds `build/mcptool` from
+  `test/mcptool.c`, `src/mcp_proto.c` and `src/front/json.c`, and compiles
+  `src/mcp.c` to `build/mcp.tcc.o` (compile only). `src/mcp_proto.c` and
+  `src/mcp.c` are in `SRC`, which `$(CC)` links. `mcptool` passes 256/256
+  checks.
+- **Full timed gate (`errand-lang-work/s7/u8/gate.log`)**: `make -j 2
+  check` outside the sandbox under `guard.py --rss-mb 4096 --timeout 1800`
+  exited 0 with `gate: 0 failures` and 0 compiler warnings in `521.231 s`
+  wall, peak RSS `663.8 MB` child (`661.8 MB` polled); `check-clang` alone
+  takes `3.616 s`. S7 rows: `check refusals: 252 checked`, `arm table: 55
+  checked (36 arms, 5 capOver, 14 codes)`, `run vectors: 153 checked (16
+  files, 10 peak)`, `run built: 151 exes passed, 2 refusals, 0 mismatches
+  (5 peak)`, `build c99 ub: 151/151 entries passed`, `run ubsan: 151/151
+  exes passed, 0 reports, 0 mismatches`, `db run/build: 32/32 checks
+  passed`, `serve (S7 U4/U5): 27/27 checks passed`, `mcptool: 256/256
+  checks passed` and `mcp (S7 U7): 42/42 checks passed`.
+- **Start-time medians in the U8 gate run**: `irrun start` `1169 us` (37
+  files) and `run start` `5573 us` (`fsGlobStar`). The S6 U8 run gave
+  `1032 us` and `1719 us` (section 13.2). The cause of the difference is
+  not measured.
+
 ## Consequences for M0
 
 1. A program is one file, and the driver takes one path (section 2). From
@@ -544,8 +594,10 @@ Measurements from `errand-lang-work/s6/u7/u7-close.md` section 3
    and `query` (8 forms). S5 added `langc run` on the evaluator (`Script`
    runner). S6 moved `langc run` to libtcc in memory (with `--db PATH` and
    hidden `--engine eval`), added native standalone `langc build` (file and
-   `--db PATH`, `--c99`) and `irrun`, and removed Wasm. Slices S7, S8 and
-   S10 add `mcp`, `fmt` and `serve`.
+   `--db PATH`, `--c99`) and `irrun`, and removed Wasm. S7 added `Serve`
+   definitions on `langc run` and `langc build` and the
+   `langc [--db PATH] mcp` verb (section 14). Slices S8 and S10 add `fmt`
+   and `serve`.
 8. SQLite reports `foreign_keys 0` by default (section 11.2). Resolved in
    S3 (`SPEC.md` O16 RULED Q-S3-1): `db_open` in `src/db/db.c` runs
    `PRAGMA foreign_keys = ON` on every open and verifies it reads back 1

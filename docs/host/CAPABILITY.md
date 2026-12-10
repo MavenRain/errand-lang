@@ -12,12 +12,13 @@ UB-free C99 and libtcc native execution.
   -Wextra -Wswitch-enum -Werror -fno-common`) with `libtcc.a`,
   `build/probe/sqlite3-cc.o` and `build/bearssl-cc/libbearssl.a` (O17,
   Q-S6-2 (a)). TinyCC 0.9.28rc (AArch64 Darwin) builds standalone tools
-  (`fronttool`, `pathtool`, `ubtool`, `dbtool`, `http-fixture`), the ELF
-  runtime archives (`build/rt/librt.a`, `build/rt/librt-fault.a`) and the
-  `sqlite`, `hash` and `tls` probes with `-std=c99 -Wall -Werror`
-  (`Makefile`). `PIN` has the exact versions.
+  (`fronttool`, `pathtool`, `ubtool`, `dbtool`, `mcptool`, `http-fixture`),
+  `build/mcp.tcc.o` (compile only), the ELF runtime archives
+  (`build/rt/librt.a`, `build/rt/librt-fault.a`) and the `sqlite`, `hash`
+  and `tls` probes with `-std=c99 -Wall -Werror` (`Makefile`). `PIN` has
+  the exact versions.
 - `cc -Wall -Wextra -Wswitch-enum -Werror -fno-common -fsyntax-only` checks
-  13 source targets (`make check-clang`, `Makefile:189-202`). Each switch
+  14 source targets (`make check-clang`, `Makefile:200-214`). Each switch
   on an enum names every case and has no default arm.
 - `tcc -run gen/embed.c` turns `domain/domain.lang` into `build/domain.c`
   at build time (`Makefile:56-58`). The domain is part of the executable.
@@ -93,18 +94,32 @@ UB-free C99 and libtcc native execution.
   during IR lowering.
 - Source files are at most 1 MiB (`src/front/front.h`).
 
-## Measured numbers (S6 U7 and U8)
+## Measured numbers (S6 and S7)
 
-- U8 full timed gate (`make check` outside the sandbox): exit 0, `440.799 s`
-  wall, `663.8 MB` peak child RSS, 0 failures, 0 warnings. Builds 37 native
-  IR executables (`differential: 2114 cases, 0 mismatches`, `ubsan: 37
-  modules, 0 reports`), checks 449 native evals (403 parity, 46 kan, 0
-  mismatches, 375 UB and 375 UBSan modules), checks 141 run vectors (140
-  both-engine rows, 139 built executables, 139/139 C99 UB scans, 139/139
-  UBSan executables, 0 mismatches), and checks 28/28 DB run/build rows.
-- Start-time medians (U8): `irrun start` 37 files `1032 us`; `run start`
+- S7 U8 full timed gate (`make -j 2 check` outside the sandbox): exit 0,
+  `521.231 s` wall, `663.8 MB` peak child RSS (`661.8 MB` polled), 0
+  failures, 0 warnings (`check-clang` 14 targets in `3.616 s`). Keeps the
+  37 native IR executables (`differential: 2114 cases, 0 mismatches`,
+  `ubsan: 37 modules, 0 reports`) and 449 native evals (403 parity, 46 kan,
+  0 mismatches, 375 UB and 375 UBSan modules), and checks 252 check
+  refusals, 55 arm-table rows (14 codes), 153 run vectors (16 files, 10
+  peak; 152 both-engine rows, 151 built executables, 151/151 C99 UB scans,
+  151/151 UBSan executables, 0 mismatches), 32/32 DB run/build rows, 27/27
+  `serve` checks, 256/256 `mcptool` checks and 42/42 `mcp` checks.
+- Start-time medians (S7 U8): `irrun start` 37 files `1169 us`; `run start`
+  `test/run/fs.lang fsGlobStar` `5573 us` (cause of difference from S6 U8
+  not measured).
+- S6 U8 full timed gate (`make check` outside the sandbox, S6 history):
+  exit 0, `440.799 s` wall, `663.8 MB` peak child RSS, 0 failures, 0
+  warnings. Builds 37 native IR executables (`differential: 2114 cases, 0
+  mismatches`, `ubsan: 37 modules, 0 reports`), checks 449 native evals
+  (403 parity, 46 kan, 0 mismatches, 375 UB and 375 UBSan modules), checks
+  141 run vectors (140 both-engine rows, 139 built executables, 139/139 C99
+  UB scans, 139/139 UBSan executables, 0 mismatches), and checks 28/28 DB
+  run/build rows.
+- Start-time medians (S6 U8): `irrun start` 37 files `1032 us`; `run start`
   `test/run/fs.lang fsGlobStar` `1719 us`.
-- Sizes (U7): `build/langc` 2,672,920 B; `build/rt/librt.a` 1,590,054 B;
+- Sizes (S6 U7): `build/langc` 2,672,920 B; `build/rt/librt.a` 1,590,054 B;
   `env.lang:hello` exe 818,992 B; `fs.lang:fsGlobStar` exe 873,952 B.
 
 ## HOST-LIMIT reasons

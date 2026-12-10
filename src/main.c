@@ -18,6 +18,7 @@
 #include "front/front.h"
 #include "front/gen_lower.h"
 #include "front/lower.h"
+#include "mcp.h"
 #include "native.h"
 #include "run/run.h"
 #include "target.h"
@@ -90,6 +91,7 @@ static int usage(FILE *err) {
         "       langc [--db PATH] export DIR\n"
         "       langc [--db PATH] rename OLD NEW\n"
         "       langc [--kit] [--db PATH] query FORM ARG\n"
+        "       langc [--db PATH] mcp\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n"
         "--db: the codebase database (default errand.db in the cwd)\n", err);
   return 2;
@@ -400,7 +402,8 @@ static int native_run_command(const Options *opt, Machine *m) {
   int held[3];
   int rc;
   int ok;
-  if (d == m->def_count || m->defs[d].origin != ORIGIN_PROGRAM || !script_entry_info(m, d, &budget, &cleanup))
+  if (d == m->def_count || m->defs[d].origin != ORIGIN_PROGRAM ||
+      (!script_entry_info(m, d, &budget, &cleanup) && !serve_entry_info(m, d, NULL)))
     return run_command(m, opt->entry, opt->args, opt->arg_count, stderr);
   native_hold_std(held);
   m->def = opt->entry;
@@ -430,6 +433,10 @@ static int native_build_command(const Options *opt, Machine *m, Diag *diag) {
   GlModule mod;
   uint64_t budget = 0u;
   uint64_t cleanup = 0u;
+  uint64_t frame_cap = 0u;
+  uint64_t state_cap = 0u;
+  int is_serve = 0;
+  ServeInfo si;
   uint32_t i;
   const char *saved_def = m->def;
 
@@ -437,7 +444,19 @@ static int native_build_command(const Options *opt, Machine *m, Diag *diag) {
     if (m->defs[i].origin == ORIGIN_PROGRAM && strcmp(m->defs[i].name, opt->entry) == 0)
       break;
   }
-  if (i == m->def_count || !script_entry_info(m, i, &budget, &cleanup)) {
+  if (i == m->def_count) {
+    diag->set = 0;
+    return diag_fail(diag, "RUN_ENTRY", opt->entry, "no Entry definition has this name") + 1;
+  }
+  if (script_entry_info(m, i, &budget, &cleanup)) {
+    is_serve = 0;
+  } else if (serve_entry_info(m, i, &si)) {
+    is_serve = 1;
+    budget = si.budget;
+    cleanup = si.cleanup;
+    frame_cap = si.frame_cap;
+    state_cap = si.state_cap;
+  } else {
     diag->set = 0;
     return diag_fail(diag, "RUN_ENTRY", opt->entry, "no Entry definition has this name") + 1;
   }
@@ -461,7 +480,7 @@ static int native_build_command(const Options *opt, Machine *m, Diag *diag) {
     int closed;
     if (out == NULL)
       return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 2;
-    ok = gl_emit_standalone(m, &mod, opt->entry, budget, cleanup, out, stderr);
+    ok = gl_emit_standalone(m, &mod, opt->entry, budget, cleanup, is_serve, frame_cap, state_cap, out, stderr);
     closed = fclose(out) == 0;
     if (!ok || !closed) {
       if (ok && !closed)
@@ -476,7 +495,7 @@ static int native_build_command(const Options *opt, Machine *m, Diag *diag) {
     char *text = NULL;
     size_t len = 0;
     FILE *mem = open_memstream(&text, &len);
-    int ok = mem != NULL && gl_emit_standalone(m, &mod, opt->entry, budget, cleanup, mem, stderr);
+    int ok = mem != NULL && gl_emit_standalone(m, &mod, opt->entry, budget, cleanup, is_serve, frame_cap, state_cap, mem, stderr);
     int closed = mem == NULL || fclose(mem) == 0;
     if (mem == NULL || !closed)
       fputs("langc: IO: -: no memory stream for the standalone source\n", stderr);
@@ -763,24 +782,10 @@ static int run(const Options *opt_in, Arena *arena, Diag *diag) {
     return opt->command == CMD_RUN ? 126 : 1;
   }
   switch (opt->command) {
-    case CMD_CHECK: {
-      uint32_t i;
-      for (i = 0u; i < machine.def_count; i++) {
-        uint64_t budget = 0u;
-        uint64_t cleanup = 0u;
-        if (script_entry_info(&machine, i, &budget, &cleanup)) {
-          uint64_t cleanup_cap = cleanup > RUN_CLEANUP_FUEL_MAX ? RUN_CLEANUP_FUEL_MAX : cleanup;
-          uint64_t peak = budget + RUN_FIXED_BYTES;
-          printf("entry %s budget=%llu cleanup=%llu peak=%llu\n",
-                 machine.defs[i].name,
-                 (unsigned long long)budget,
-                 (unsigned long long)cleanup_cap,
-                 (unsigned long long)peak);
-        }
-      }
-      puts("ok");
+    case CMD_CHECK:
+      /* S7 U7: the check tool of `langc mcp` prints the same bytes. */
+      check_summary_print(&machine, stdout);
       return 0;
-    }
     case CMD_EVAL:
       if (opt->engine == ENGINE_NATIVE) return native_eval_command(opt, &machine, diag);
       return eval_command(&machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
@@ -840,6 +845,21 @@ static void parse_prefix(int argc, char **argv, Prefix *p) {
   p->pre = i - 1;
 }
 
+/* errand-lang S7 U7 (docs/MCP.md section 2): `langc [--db PATH] mcp` takes
+   no other prefix flag and no argument. ARGC counts the words from `mcp`
+   on, plus one. */
+static int mcp_command(int argc, const Prefix *pf, Diag *diag) {
+  int ok = pf->bad != NULL ? diag_fail(diag, "USAGE", NULL, "flag '%s' is repeated or has no argument", pf->bad)
+           : pf->kit ? diag_fail(diag, "USAGE", NULL, "flag '--kit' does not apply to mcp")
+           : pf->engine != NULL ? diag_fail(diag, "USAGE", NULL, "flag '--engine' does not apply to mcp")
+           : argc != 2 ? diag_fail(diag, "USAGE", NULL, "mcp takes no arguments")
+           : 1;
+  if (ok) return mcp_run(pf->db_path, stdin, stdout);
+  diag_print(diag, stderr);
+  usage(stderr);
+  return 2;
+}
+
 int main(int argc, char **argv) {
   Diag diag;
   diag_init(&diag);
@@ -847,6 +867,7 @@ int main(int argc, char **argv) {
   Prefix pf;
   parse_prefix(argc, argv, &pf);
   int pre = pf.pre;
+  if (argc > pre + 1 && strcmp(argv[pre + 1], "mcp") == 0) return mcp_command(argc - pre, &pf, &diag);
   int is_run = argc > pre + 1 && strcmp(argv[pre + 1], "run") == 0;
   /* S6 U6 (Q-S6-7 (a)): native is the default engine for run only. */
   const char *engine_name = pf.engine != NULL ? pf.engine : (is_run ? "native" : "eval");

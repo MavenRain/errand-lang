@@ -77,6 +77,11 @@ void world_release(World *w);
 unsigned char *world_begin(World *w, size_t cap);
 unsigned char *world_commit(World *w, size_t len);
 void world_abort(World *w);
+/* Per-step reclaim (S7 Q-S7-4 (a)): the ledger position before a step. */
+size_t world_mark(const World *w);
+/* Sets the ledger back to MARK. Returns 0 (no change) while a write is
+   active or when MARK is after the ledger position. */
+int world_rewind(World *w, size_t mark);
 
 typedef struct {
   Machine *m;
@@ -95,6 +100,22 @@ typedef struct {
   World world;
   void *reserve_base;
   size_t reserve_len;
+  /* errand-lang S7 U4 (SPEC 6.2): the Serve frame buffer, carry-over buffer
+     and state region, cut from the start of the BUDGET bytes. The world
+     ledger gets the remaining bytes. Each cap is 0 for an Entry. */
+  uint64_t frame_cap;
+  uint64_t state_cap;
+  unsigned char *frame_buf;
+  unsigned char *carry_buf;
+  unsigned char *state_buf;
+  uint32_t ctor_serve_of;
+  uint32_t ctor_frame_lines;
+  uint32_t ctor_frame_chunks;
+  uint32_t ctor_stdin_line;
+  uint32_t ctor_stdin_over;
+  uint32_t ctor_stdin_eof;
+  uint32_t ctor_stdin_closed;
+  uint32_t ctor_stdin_failed;
   uint32_t ctor_entry_of;
   uint32_t ctor_pure;
   uint32_t ctor_exit;
@@ -153,12 +174,23 @@ int run_command(Machine *m, const char *name, char *const *args, int arg_count, 
 int run_entry(Machine *m, uint32_t entry_idx, const char *name, uint64_t budget, uint64_t cleanup,
               char *const *args, int arg_count, FILE *err);
 
+/* errand-lang S7 U4 (Q-S7-1 (a)): runs the program Serve definition at index
+   SERVE_IDX of M on the evaluator engine, with the BUDGET, CLEANUP, frame cap
+   and state cap of its Serve type (SPEC 6.2). The caller must make sure that
+   SERVE_IDX is a program Serve definition. Returns the process exit code. */
+int run_serve(Machine *m, uint32_t serve_idx, const char *name, uint64_t budget, uint64_t cleanup,
+              uint64_t frame_cap, uint64_t state_cap, char *const *args, int arg_count, FILE *err);
+
 /* Runner helpers shared across src/run/cmd_*.c. */
 void run_grant(RunState *r);
 int run_fail(RunState *r, RunCode code, int exit_code, const char *msg);
 const Value *run_decode(RunState *r, uint32_t def_idx, const Value *arg);
 uint32_t run_fs_code(int e);
 uint32_t run_stdio_code(int e);
+/* Copies ROOT into R->state_buf (bounded by R->state_cap) while keeping DAG
+   sharing, so the caller can rewind the arena and world to MARK (S7 U5).
+   Returns the copied root, or NULL after calling run_fail. */
+const Value *run_state_copy(RunState *r, const ArenaMark *mark, const Value *root);
 
 /* Command count and interrupt state (sections 4.3 and 4.5).
    run_count_command counts one complete command: commands_done + 1 in

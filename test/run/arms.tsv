@@ -31,7 +31,7 @@ ProcResult	procSignaled	procRun	U6	test/run/proc.lang	procKilled	real	-
 ProcResult	procSpawnFailed	procRun	U6	test/run/proc.lang	procSpawnMissing	real	-
 ProcResult	procTimedOut	procRun	U6	test/run/proc.lang	procTimeout	real	-
 ProcResult	procOver	procRun	U6	test/run/proc.lang	procStdoutOver	real	-
-Capped	capOver	readStdin	U7	test/run/stdin.lang	stdinOver	real	-
+Capped	capOver	readStdin	U7	test/run/stdin.lang	readStdinOver	real	-
 Interrupt	sigInt	handler	U7	test/run/signal.lang	sigIntHandler	fault	write@2=signal:INT
 Interrupt	sigTerm	handler	U7	test/run/signal.lang	sigTermHandler	fault	write@2=signal:TERM
 RunCode	RUN_COMMANDS	-	U7	test/run/limits.lang	runCommands	real	-
@@ -53,3 +53,4 @@ TrustErr	trustEmpty	systemTrust	U8	test/run/trust.lang	trustFileEmpty	real	-
 TrustErr	trustTooMany	trustAnchorsOfPem	U8	test/run/trust.lang	trustPemTooMany	pure	-
 TrustErr	trustIo	systemTrust	U8	test/run/trust.lang	trustReadIo	fault	read@1=errno:EIO
 Capped	capOver	systemTrust	U8	test/run/trust.lang	trustOver	real	-
+RunCode	RUN_STATE	-	S7U5	test/run/serve.lang	serveStateOver	real	-

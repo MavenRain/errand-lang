@@ -1,0 +1,388 @@
+-- S7 U4 evaluator Serve run vectors (SPEC 6.1, 6.2, Q-S7-3, Q-S7-5, Q-S7-6).
+def defaultOnInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def inc : Int -> Int :=
+  fun (n : Int) => intAdd n 1
+
+def intBytes : Int -> Bytes :=
+  fun (n : Int) => textToBytes (intToText n)
+
+def cat2 : Bytes -> Bytes -> Bytes :=
+  fun (a : Bytes) (b : Bytes) => bytesConcat a b
+
+def cat3 : Bytes -> Bytes -> Bytes -> Bytes :=
+  fun (a : Bytes) (b : Bytes) (c : Bytes) => bytesConcat a (bytesConcat b c)
+
+def frameTag : StdinFrame -> Bytes :=
+  fun (f : StdinFrame) =>
+    fold (fun (b : Bytes) => cat3 b"[" b b"]") b"OVER" f
+
+def endTag : StdinEnd -> Bytes :=
+  fun (e : StdinEnd) =>
+    fold b"eof" b"closed"
+      (fun (code : Nat) => boolIf (intLt 0 (natToInt code)) b"failed:pos" b"failed:zero")
+      e
+
+def endExit : StdinEnd -> ExitCode :=
+  fun (e : StdinEnd) =>
+    fold (exitCodeOf 0) (exitCodeOf 2) (fun (_ : Nat) => exitCodeOf 3) e
+
+def intName : Interrupt -> Bytes :=
+  fun (i : Interrupt) => fold b"sigInt" b"sigTerm" i
+
+def intCode : Interrupt -> ExitCode :=
+  fun (i : Interrupt) => fold (exitCodeOf 7) (exitCodeOf 9) i
+
+def onIntShow : Interrupt -> Script ExitCode :=
+  fun (i : Interrupt) =>
+    scriptBind Unit ExitCode (writeLine (intName i)) (fun (_ : Unit) =>
+      scriptBind Unit ExitCode (writeLine b"handled") (fun (_ : Unit) =>
+        scriptPure ExitCode (intCode i)))
+
+-- 1. frameLines (cap 8): stateful counter, CR kept, empty line, exact cap,
+-- trailing line before clean EOF, over-cap drop-to-LF, and StdinEnd arms.
+def serveLines : Serve :=
+  serveOf 4096 8 (frameLines 8) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        scriptBind Unit (Sum ExitCode Int)
+          (writeLine (cat3 (intBytes (inc s)) b":" (frameTag f)))
+          (fun (_ : Unit) => scPure (Sum ExitCode Int) (inr (inc s))))
+      (fun (s : Int) (e : StdinEnd) =>
+        scriptBind Unit ExitCode
+          (writeLine (cat3 b"end:" (intBytes s) (cat2 b":" (endTag e))))
+          (fun (_ : Unit) => scPure ExitCode (endExit e))))))
+    defaultOnInt
+
+-- 2. Early stop via inl code: exits immediately without calling onEnd.
+def serveStop : Serve :=
+  serveOf 4096 8 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        fold
+          (fun (b : Bytes) =>
+            boolIf (bytesEq b b"quit")
+              (scriptBind Unit (Sum ExitCode Int)
+                (writeLine (cat2 b"stop:" (intBytes s)))
+                (fun (_ : Unit) => scPure (Sum ExitCode Int) (inl (exitCodeOf 42))))
+              (scriptBind Unit (Sum ExitCode Int)
+                (writeLine (cat2 b"seen:" b))
+                (fun (_ : Unit) => scPure (Sum ExitCode Int) (inr (inc s)))))
+          (scPure (Sum ExitCode Int) (inl (exitCodeOf 98)))
+          f)
+      (fun (_ : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine b"badEnd")
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 99))))))
+    defaultOnInt
+
+-- 3. frameChunks (cap 4): exact chunks, embedded LF/CR kept, short final chunk.
+def serveChunks : Serve :=
+  serveOf 4096 8 (frameChunks 4) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        scriptBind Unit (Sum ExitCode Int)
+          (writeLine (cat3 (intBytes (inc s)) b":" (frameTag f)))
+          (fun (_ : Unit) => scPure (Sum ExitCode Int) (inr (inc s))))
+      (fun (s : Int) (e : StdinEnd) =>
+        scriptBind Unit ExitCode
+          (writeLine (cat3 b"end:" (intBytes s) (cat2 b":" (endTag e))))
+          (fun (_ : Unit) => scPure ExitCode (endExit e))))))
+    defaultOnInt
+
+-- 4. World budget carving: 308 - 2 * 16 - 256 = 20 bytes left for World commands.
+-- Cap 21 must get capOver; cap 20 must read the file passed in argv[0].
+def firstArg : List Bytes -> Bytes :=
+  fun (xs : List Bytes) => fold (fun (p : Bytes) (_ : Bytes) => p) b"" xs
+
+def readShow : Capped FsErr Bytes -> Bytes :=
+  fun (r : Capped FsErr Bytes) =>
+    fold (fun (b : Bytes) => cat2 b"ok:" b) b"capOver" (fun (_ : FsErr) => b"fsErr") r
+
+def serveCarve : Serve :=
+  serveOf 308 4 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        scriptBind (List Bytes) (Sum ExitCode Int) argv (fun (xs : List Bytes) =>
+          option (scPure (Sum ExitCode Int) (inl (exitCodeOf 1)))
+            (fun (p : FsPath) =>
+              scriptBind (Capped FsErr Bytes) (Sum ExitCode Int)
+                (fsRead p
+                  (fold (fun (b : Bytes) => boolIf (bytesEq b b"over") 21 20) 21 f))
+                (fun (r : Capped FsErr Bytes) =>
+                  scriptBind Unit (Sum ExitCode Int) (writeLine (readShow r))
+                    (fun (_ : Unit) => scPure (Sum ExitCode Int) (inr (inc s)))))
+            (fsPath (firstArg xs))))
+      (fun (s : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"done:" (intBytes s)))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 5. Per-step bound reset (fuel and commands) and step bound failure (exit 125).
+def dupBytes : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+def big16 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes b"a")))
+def big256 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big16)))
+def big4k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big256)))
+def big64k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big4k)))
+def big1m : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big64k)))
+
+def burnOn : Nat -> Bool :=
+  fun (n : Nat) => fold (fun (acc : Bool) => boolAnd acc (bytesEq big1m big1m)) true n
+
+-- Two pure frames each burn ~13.1M steps (~26.2M total > 20M single grant).
+def serveFuelReset : Serve :=
+  serveOf 4096 4 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        scPure (Sum ExitCode Int)
+          (boolIf (burnOn (fold (fun (b : Bytes) => boolIf (bytesEq b b"burn") 200 0) 0 f))
+            (inr (inc s)) (inl (exitCodeOf 1))))
+      (fun (s : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"fuel:" (intBytes s)))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- Single frame burns ~26.2M steps (> 20M) and exits 125 with RUN_FUEL.
+def serveFuelFail : Serve :=
+  serveOf 4096 4 (frameLines 16) 256
+    (pack Unit (pair unit (pair
+      (fun (_ : Unit) (f : StdinFrame) =>
+        scPure (Sum ExitCode Unit)
+          (boolIf (burnOn (fold (fun (b : Bytes) => boolIf (bytesEq b b"burn") 400 0) 0 f))
+            (inr unit) (inl (exitCodeOf 1))))
+      (fun (_ : Unit) (_ : StdinEnd) => scPure ExitCode (exitCodeOf 0)))))
+    defaultOnInt
+
+-- Two frames each run 501,501 sleeps (> 1,000,000 total > RUN_COMMANDS_MAX).
+def stepTy : Type 0 := Sum ExitCode Int
+def zeroDur : Duration := durationOf 0
+
+def sleepThenStep : Script stepTy -> Script stepTy :=
+  fun (next : Script stepTy) => scSleep stepTy zeroDur (fun (_ : Unit) => next)
+
+def sleepBlock1000Step : Script stepTy -> Script stepTy :=
+  fun (next : Script stepTy) => fold sleepThenStep next 1000
+
+def sleepBlocksStep : Nat -> Script stepTy -> Script stepTy :=
+  fun (n : Nat) (endSc : Script stepTy) =>
+    fold
+      (fun (next : Script stepTy) => scSleep stepTy zeroDur (fun (_ : Unit) => sleepBlock1000Step next))
+      endSc
+      n
+
+def serveCmdReset : Serve :=
+  serveOf 4096 4 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        sleepBlocksStep (fold (fun (b : Bytes) => boolIf (bytesEq b b"run") 501 0) 0 f)
+          (scPure stepTy (inr (inc s))))
+      (fun (s : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"cmds:" (intBytes s)))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 6. Signals: during frame read, partial frame drop, between commands, sweep.
+def serveSig : Serve :=
+  serveOf 4096 8 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        scriptBind Unit (Sum ExitCode Int)
+          (writeLine (cat3 (intBytes (inc s)) b":" (frameTag f)))
+          (fun (_ : Unit) => scPure (Sum ExitCode Int) (inr (inc s))))
+      (fun (s : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"end:" (intBytes s)))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    onIntShow
+
+def serveSigStep : Serve :=
+  serveOf 4096 8 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (_ : StdinFrame) =>
+        scriptBind Unit (Sum ExitCode Int) (writeLine b"step1") (fun (_ : Unit) =>
+          scriptBind Unit (Sum ExitCode Int) (writeLine b"step2") (fun (_ : Unit) =>
+            scriptBind Unit (Sum ExitCode Int) (writeLine b"step3") (fun (_ : Unit) =>
+              scPure (Sum ExitCode Int) (inr (inc s))))))
+      (fun (s : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"end:" (intBytes s)))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    onIntShow
+
+def serveSigSweep : Serve :=
+  serveOf 4096 8 (frameLines 16) 256
+    (pack Unit (pair unit (pair
+      (fun (_ : Unit) (_ : StdinFrame) =>
+        scriptBind (Result FsErr FsPath) (Sum ExitCode Unit) fsTempdir
+          (fun (r : Result FsErr FsPath) =>
+            resultCase FsErr FsPath (Script (Sum ExitCode Unit))
+              (fun (_ : FsErr) => scPure (Sum ExitCode Unit) (inl (exitCodeOf 1)))
+              (fun (p : FsPath) =>
+                scriptBind Unit (Sum ExitCode Unit) (writeLine (fsPathBytes p))
+                  (fun (_ : Unit) => scPure (Sum ExitCode Unit) (inr unit)))
+              r))
+      (fun (_ : Unit) (_ : StdinEnd) => scPure ExitCode (exitCodeOf 0)))))
+    onIntShow
+
+-- 7. S7 U5: RUN_STATE stop when state grows past statecap (exit 125).
+def serveStateOver : Serve :=
+  serveOf 2048 4 (frameLines 16) 768
+    (pack (Prod Int Bytes) (pair (pair 0 b"0123456789abcdef") (pair
+      (fun (s : Prod Int Bytes) (_ : StdinFrame) =>
+        scriptBind Unit (Sum ExitCode (Prod Int Bytes))
+          (writeLine (cat2 b"step:" (intBytes (inc (first s)))))
+          (fun (_ : Unit) =>
+            scPure (Sum ExitCode (Prod Int Bytes))
+              (inr (pair (inc (first s)) (bytesConcat (second s) (second s))))))
+      (fun (s : Prod Int Bytes) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"end:" (intBytes (first s))))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 8. S7 U5: DAG sharing in deep copy (10 steps of fork s s = 1024 leaves,
+-- fits in 4096 bytes only with a forwarding table).
+def treeSum : Tree -> Int :=
+  fun (t : Tree) => fold 1 (fun (a : Int) (b : Int) => intAdd a b) t
+
+def serveStateShare : Serve :=
+  serveOf 8192 4 (frameLines 16) 4096
+    (pack Tree (pair tip (pair
+      (fun (s : Tree) (_ : StdinFrame) =>
+        scPure (Sum ExitCode Tree) (inr (fork s s)))
+      (fun (s : Tree) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"sum:" (intBytes (treeSum s))))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 9. S7 U5: closure in state across rewinds (Ord ordLim captures prior state
+-- and frame length; lowers cleanly on both eval and native engines).
+def frameLenNat : StdinFrame -> Nat :=
+  fun (f : StdinFrame) => fold (fun (b : Bytes) => bytesLen b) 0 f
+
+def ordAdd : Nat -> Ord -> Ord :=
+  fun (n : Nat) (x : Ord) => fold (fun (acc : Ord) => ordSucc acc) x n
+
+def ordEval : Ord -> Int :=
+  fun (o : Ord) => fold 0 (fun (n : Int) => inc n) (fun (k : Nat -> Int) => k 1) o
+
+def serveClosState : Serve :=
+  serveOf 16384 4 (frameLines 16) 8192
+    (pack Ord (pair ordZero (pair
+      (fun (s : Ord) (f : StdinFrame) =>
+        scPure (Sum ExitCode Ord)
+          (inr (ordLim (fun (n : Nat) => ordAdd n (ordAdd (frameLenNat f) s)))))
+      (fun (s : Ord) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"clos:" (intBytes (ordEval s))))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 10. S7 U5: run-time Core term in state (Ord fold fun_wrap) stops with RUN_INTERNAL.
+def rtOrdWrap : Ord -> Ord :=
+  fun (o : Ord) =>
+    fold ordZero (fun (x : Ord) => x) (fun (k : Nat -> Ord) => ordLim k) o
+
+def serveRtTerm : Serve :=
+  serveOf 4096 4 (frameLines 16) 2048
+    (pack Ord (pair ordZero (pair
+      (fun (_ : Ord) (_ : StdinFrame) =>
+        scPure (Sum ExitCode Ord)
+          (inr (rtOrdWrap (ordLim (fun (_ : Nat) => ordZero)))))
+      (fun (_ : Ord) (_ : StdinEnd) =>
+        scPure ExitCode (exitCodeOf 0)))))
+    defaultOnInt
+
+-- 11. S7 U5: per-step world ledger rewind (64 bytes left for World; 10 frames
+-- each fsRead cap 32 of an 11-byte file = 110 bytes total > 64).
+def serveWorldRewind : Serve :=
+  serveOf 352 4 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (_ : StdinFrame) =>
+        scriptBind (List Bytes) (Sum ExitCode Int) argv (fun (xs : List Bytes) =>
+          option (scPure (Sum ExitCode Int) (inl (exitCodeOf 1)))
+            (fun (p : FsPath) =>
+              scriptBind (Capped FsErr Bytes) (Sum ExitCode Int) (fsRead p 32)
+                (fun (r : Capped FsErr Bytes) =>
+                  fold
+                    (fun (b : Bytes) =>
+                      boolIf (bytesEq b b"hello stdin")
+                        (scPure (Sum ExitCode Int) (inr (inc s)))
+                        (scPure (Sum ExitCode Int) (inl (exitCodeOf 2))))
+                    (scPure (Sum ExitCode Int) (inl (exitCodeOf 3)))
+                    (fun (_ : FsErr) => scPure (Sum ExitCode Int) (inl (exitCodeOf 4)))
+                    r))
+            (fsPath (firstArg xs))))
+      (fun (s : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"world:" (intBytes s)))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 12. S7 U5: Pattern pat_prog cache gate across rewinds (below-mark and state_buf).
+def keyPat : Pattern Text :=
+  skipThen (literal "k=") (matched (oneOrMore digit))
+
+def matchLine : Pattern Text -> StdinFrame -> Bytes :=
+  fun (p : Pattern Text) (f : StdinFrame) =>
+    fold
+      (fun (b : Bytes) =>
+        boolIf (intLt 0 (natToInt (bytesLen (bytesConcat big4k b))))
+          (option b"badUtf8"
+            (fun (t : Text) => option b"miss" (fun (m : Text) => textToBytes m) (patMatchWhole p t))
+            (bytesToText b))
+          b"zero")
+      b"over"
+      f
+
+def servePatCache : Serve :=
+  serveOf 4096 4 (frameLines 16) 2048
+    (pack (Prod (Pattern Text) (Pattern Text))
+      (pair (pair keyPat keyPat) (pair
+        (fun (s : Prod (Pattern Text) (Pattern Text)) (f : StdinFrame) =>
+          scriptBind Unit (Sum ExitCode (Prod (Pattern Text) (Pattern Text)))
+            (writeLine (cat3 (matchLine (first s) f) b"/" (matchLine (second s) f)))
+            (fun (_ : Unit) =>
+              scPure (Sum ExitCode (Prod (Pattern Text) (Pattern Text)))
+                (inr (pair (first s) (skipThen (literal "k=") (matched (oneOrMore digit)))))))
+        (fun (_ : Prod (Pattern Text) (Pattern Text)) (_ : StdinEnd) =>
+          scriptBind Unit ExitCode (writeLine b"pat:end")
+            (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 13. S7 U5: lazy def memo cleared after rewind.
+def lazyMemoTag : Bytes :=
+  bytesConcat b"memo:" (bytesConcat b"ok" b"!")
+
+def serveDefMemo : Serve :=
+  serveOf 4096 4 (frameLines 16) 256
+    (pack Int (pair 0 (pair
+      (fun (s : Int) (f : StdinFrame) =>
+        scriptBind Unit (Sum ExitCode Int)
+          (writeLine (cat3 (intBytes (inc s)) b":"
+            (boolIf (intLt 0 (natToInt (bytesLen (bytesConcat big4k (frameTag f)))))
+              lazyMemoTag b"zero")))
+          (fun (_ : Unit) => scPure (Sum ExitCode Int) (inr (inc s))))
+      (fun (s : Int) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"memoEnd:" (intBytes s)))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt
+
+-- 14. S7 U5: long-session flat-RSS row (10000 lines, 64 KiB concat per step
+-- > 655 MiB total > 512 MiB RUN_ARENA_BYTES; peak RSS stays flat).
+def serveLongRss : Serve :=
+  serveOf 4096 4 (frameLines 16) 512
+    (pack (Prod Int Bytes) (pair (pair 0 big64k) (pair
+      (fun (s : Prod Int Bytes) (f : StdinFrame) =>
+        scPure (Sum ExitCode (Prod Int Bytes))
+          (inr (pair
+            (intAdd (first s)
+              (natToInt (bytesLen (bytesConcat (second s) (fold (fun (b : Bytes) => b) b"" f)))))
+            (second s))))
+      (fun (s : Prod Int Bytes) (_ : StdinEnd) =>
+        scriptBind Unit ExitCode (writeLine (cat2 b"long:" (intBytes (first s))))
+          (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
+    defaultOnInt

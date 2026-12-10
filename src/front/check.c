@@ -5671,6 +5671,7 @@ static int kernel_sig(Checker *c, const Decl *d) {
 }
 
 static uint32_t find_family(const Machine *m, const char *name);
+static int serve_form(const Machine *m, uint32_t sfam, const Core *body, ServeInfo *out);
 
 /* The law-only rule. 1 if the core term T uses a law-only name: a
    law-only def, or an elim, a fold or a projection of a sealed family. The
@@ -5752,6 +5753,7 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
     return FAIL(c, "REFUSE_LAW", "%s uses a law-only name (decrypt, observe, an elim, fold or projection of a sealed family) but its type is not a law (a Path or Trunc1 codomain)", d->name);
   if (program) {
     uint32_t efam = find_family(m, "Entry");
+    uint32_t sfam = find_family(m, "Serve");
     if (efam != NO_FAMILY && is_family(tv, efam)) {
       if (body->kind != CORE_OP || body->op != OP_CTOR || body->argc != 4u ||
           body->inst >= m->ctor_count || m->ctors[body->inst].family != efam ||
@@ -5759,6 +5761,17 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
         return FAIL(c, "ENTRY_FORM", "an Entry definition must have the form entryOf BUDGET FUEL BODY HANDLER with Nat numerals");
       if (body->args[0]->nat > 1073741824ULL)
         return FAIL(c, "ENTRY_BUDGET", "the entry budget %llu exceeds the limit of 1073741824 bytes", (unsigned long long)body->args[0]->nat);
+    }
+    if (sfam != NO_FAMILY && is_family(tv, sfam)) {
+      ServeInfo si;
+      if (!serve_form(m, sfam, body, &si))
+        return FAIL(c, "SERVE_FORM", "a Serve definition must have the form serveOf BUDGET FUEL (frameLines CAP | frameChunks CAP) STATECAP SEED HANDLER with Nat numerals");
+      if (si.frame_cap < 1ULL)
+        return FAIL(c, "SERVE_BUDGET", "the serve frame cap must be at least 1 byte");
+      if (si.budget > 1073741824ULL)
+        return FAIL(c, "SERVE_BUDGET", "the serve budget %llu exceeds the limit of 1073741824 bytes", (unsigned long long)si.budget);
+      if (si.frame_cap > si.budget / 2ULL || si.state_cap > si.budget - 2ULL * si.frame_cap)
+        return FAIL(c, "SERVE_BUDGET", "the serve frame and state caps (%llu * 2 + %llu) exceed the budget %llu", (unsigned long long)si.frame_cap, (unsigned long long)si.state_cap, (unsigned long long)si.budget);
     }
   }
   info->name = d->name;
@@ -6556,4 +6569,55 @@ int script_entry_info(const Machine *m, uint32_t def_index, uint64_t *budget, ui
   if (cleanup != NULL)
     *cleanup = b->args[1]->nat;
   return 1;
+}
+
+static int serve_form(const Machine *m, uint32_t sfam, const Core *body, ServeInfo *out) {
+  uint32_t ffam;
+  const Core *fr;
+  const char *fname;
+  int chunks;
+  if (m == NULL || body == NULL)
+    return 0;
+  if (body->kind != CORE_OP || body->op != OP_CTOR || body->argc != 6u ||
+      body->inst >= m->ctor_count || m->ctors[body->inst].family != sfam ||
+      body->args[0]->kind != CORE_NAT || body->args[1]->kind != CORE_NAT ||
+      body->args[3]->kind != CORE_NAT)
+    return 0;
+  ffam = find_family(m, "Frame");
+  if (ffam == NO_FAMILY)
+    return 0;
+  fr = body->args[2];
+  if (fr == NULL || fr->kind != CORE_OP || fr->op != OP_CTOR || fr->argc != 1u ||
+      fr->inst >= m->ctor_count || m->ctors[fr->inst].family != ffam ||
+      fr->args[0]->kind != CORE_NAT)
+    return 0;
+  fname = m->ctors[fr->inst].name;
+  if (fname != NULL && strcmp(fname, "frameLines") == 0)
+    chunks = 0;
+  else if (fname != NULL && strcmp(fname, "frameChunks") == 0)
+    chunks = 1;
+  else
+    return 0;
+  if (out != NULL) {
+    out->budget = body->args[0]->nat;
+    out->cleanup = body->args[1]->nat;
+    out->frame_cap = fr->args[0]->nat;
+    out->frame_chunks = chunks;
+    out->state_cap = body->args[3]->nat;
+  }
+  return 1;
+}
+
+int serve_entry_info(const Machine *m, uint32_t def_index, ServeInfo *out) {
+  uint32_t sfam;
+  const DefInfo *d;
+  if (m == NULL || def_index >= m->def_count)
+    return 0;
+  d = &m->defs[def_index];
+  if (d->origin != ORIGIN_PROGRAM || d->type == NULL || d->body == NULL)
+    return 0;
+  sfam = find_family(m, "Serve");
+  if (sfam == NO_FAMILY || !is_family(d->type, sfam))
+    return 0;
+  return serve_form(m, sfam, d->body, out);
 }

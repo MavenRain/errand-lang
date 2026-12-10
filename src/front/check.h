@@ -44,6 +44,19 @@ int entry_of(Machine *m, const Value *type, Entry *out);
 /* Returns 1 when DEF_INDEX is a program Entry definition (S5), writing its
    declared world-byte budget and cleanup fuel numerals. */
 int script_entry_info(const Machine *m, uint32_t def_index, uint64_t *budget, uint64_t *cleanup);
+/* Extracted parameters of a program Serve definition (S7 U3): budget, cleanup
+   fuel as declared, frame cap, frame mode (0 for frameLines, 1 for
+   frameChunks), and state cap. */
+typedef struct {
+  uint64_t budget;
+  uint64_t cleanup;
+  uint64_t frame_cap;
+  int frame_chunks;
+  uint64_t state_cap;
+} ServeInfo;
+/* Returns 1 when DEF_INDEX is a program Serve definition (S7 U3), writing its
+   parameters to OUT when OUT is not NULL. */
+int serve_entry_info(const Machine *m, uint32_t def_index, ServeInfo *out);
 /* Evaluates the definition NAME on ARGS and prints the result. Returns 0, 1
    after a diagnostic, or 2 after an EVAL_ARGS diagnostic. */
 int eval_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *out, FILE *err);

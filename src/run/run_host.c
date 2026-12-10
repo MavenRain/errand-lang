@@ -13,11 +13,16 @@ int run_command(Machine *m, const char *name, char *const *args, int arg_count, 
   uint32_t i;
   uint64_t budget = 0u;
   uint64_t cleanup = 0u;
+  ServeInfo si;
 
   for (i = 0u; i < m->def_count; i++) {
     if (m->defs[i].origin == ORIGIN_PROGRAM && strcmp(m->defs[i].name, name) == 0)
       break;
   }
+  /* errand-lang S7 U4 (Q-S7-1 (a)): a program Serve definition runs on the
+     evaluator engine. */
+  if (i < m->def_count && serve_entry_info(m, i, &si))
+    return run_serve(m, i, name, si.budget, si.cleanup, si.frame_cap, si.state_cap, args, arg_count, err);
   if (i == m->def_count || !script_entry_info(m, i, &budget, &cleanup)) {
     fprintf(err, "langc: RUN_ENTRY: %s: no Entry definition has this name\n", name);
     if (m->diag != NULL)

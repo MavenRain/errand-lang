@@ -143,6 +143,22 @@ Command and helper definitions: `argv`, `env`, `cwd`, `exit`, `writeStdout`,
 `UtcTime`, `Instant`, `Duration`, `HttpReq`, `HttpResp`, `ExitCode`,
 `TrustAnchors`) live in the C core (`SPEC.md` section 6.1).
 
+## The S7 Serve and stdin frame families
+
+Slice S7 adds 4 domain families in `domain/domain.lang` (Q-S7-0 to Q-S7-3
+(a); `SPEC.md` section 6.1):
+
+| Family | Constructors | Purpose |
+|---|---|---|
+| `Frame` | `frameLines (frameLinesCap : Nat)`, `frameChunks (frameChunksCap : Nat)` | Stdin framing with a byte cap for each frame |
+| `StdinFrame` | `stdinLine (stdinLineBytes : Bytes)`, `stdinOver` | The input of one step: one frame, or the mark of a frame above the cap |
+| `StdinEnd` | `stdinEof`, `stdinClosed`, `stdinFailed (stdinFailedErrno : Nat)` | The end of the stdin stream (3 arms) |
+| `Serve` | `serveOf (serveBudget : Nat) (serveCleanupFuel : Nat) (serveFrame : Frame) (serveStateCap : Nat) (serveSeed : Sigma (S : Type 0) (Prod S (Prod (S -> StdinFrame -> Script (Sum ExitCode S)) (S -> StdinEnd -> Script ExitCode)))) (serveOnInterrupt : Interrupt -> Script ExitCode)` | Top-level server contract for `langc run` and `langc build`: a hidden state type, a seed state, a step function and an end function |
+
+Since S7 the two S5 test entries in `test/run/stdin.lang` have the names
+`readStdinOver` and `readStdinClosed` (Q-S7-12 (a)). The rename removes a
+rule R4 name collision with the constructors `stdinOver` and `stdinClosed`.
+
 ## How to replace the domain
 
 1. Write your families and definitions in `domain/domain.lang`. Keep the

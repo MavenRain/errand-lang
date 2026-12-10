@@ -358,6 +358,12 @@ family Script (A : Type 0) := scPure (scPureVal : A) | scExit (scExitCode : Exit
 
 family Entry := entryOf (entryBudget : Nat) (entryCleanupFuel : Nat) (entryBody : Script ExitCode) (entryOnInterrupt : Interrupt -> Script ExitCode)
 
+-- S7 U3 (Q-S7-0 to Q-S7-3 (a)): stdin frames and the Serve entry form (SPEC 6.1).
+family Frame := frameLines (frameLinesCap : Nat) | frameChunks (frameChunksCap : Nat)
+family StdinFrame := stdinLine (stdinLineBytes : Bytes) | stdinOver
+family StdinEnd := stdinEof | stdinClosed | stdinFailed (stdinFailedErrno : Nat)
+family Serve := serveOf (serveBudget : Nat) (serveCleanupFuel : Nat) (serveFrame : Frame) (serveStateCap : Nat) (serveSeed : Sigma (S : Type 0) (Prod S (Prod (S -> StdinFrame -> Script (Sum ExitCode S)) (S -> StdinEnd -> Script ExitCode)))) (serveOnInterrupt : Interrupt -> Script ExitCode)
+
 def scriptPure : (A : Type 0) -> A -> Script A :=
   fun (A : Type 0) (a : A) => scPure A a
 def scriptMap : (A : Type 0) -> (B : Type 0) -> (A -> B) -> Script A -> Script B :=

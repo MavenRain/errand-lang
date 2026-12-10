@@ -238,3 +238,15 @@ trust-readback-short.lang CANONICAL_LITERAL
 trust-readback-bad-der.lang CANONICAL_LITERAL
 trust-readback-trailing.lang CANONICAL_LITERAL
 trust-readback-count.lang CANONICAL_LITERAL
+serve-form-alias.lang SERVE_FORM
+serve-form-budget.lang SERVE_FORM
+serve-form-fuel.lang SERVE_FORM
+serve-form-frame.lang SERVE_FORM
+serve-form-cap.lang SERVE_FORM
+serve-form-statecap.lang SERVE_FORM
+serve-budget-cap-zero.lang SERVE_BUDGET
+serve-budget-over.lang SERVE_BUDGET
+serve-budget-frame-over.lang SERVE_BUDGET
+serve-budget-sum-over.lang SERVE_BUDGET
+serve-budget-overflow.lang SERVE_BUDGET
+serve-budget-state-overflow.lang SERVE_BUDGET

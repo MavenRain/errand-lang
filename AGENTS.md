@@ -1,4 +1,4 @@
-# AGENTS.md (DRAFT, S6)
+# AGENTS.md (DRAFT, S7)
 
 Guidance for coding agents (claude, codex, antigravity) in this repo and on
 this computer.
@@ -10,14 +10,17 @@ or text, call HTTP/HTTPS endpoints), write it in errand-lang, not Python or
 Bash, when the base signature covers the task (`docs/PLAN.md` section 5).
 S6 ships native libtcc `build/langc run` (file and `--db PATH`) and
 standalone `build/langc build` (file and `--db PATH`, `--c99`) for `Entry`
-scripts, before S7 `langc mcp`, S8 agent ergonomics and S9 global adoption.
+scripts. S7 ships `Serve` definitions (stdin frames, one bounded step for
+each frame) and the `build/langc [--db PATH] mcp` server, before S8 agent
+ergonomics and S9 global adoption.
 
 ## The loop
 
 1. Write text (a scratch file).
 2. `build/langc [--kit] check FILE` checks the file and prints one
    `entry NAME budget=N cleanup=N peak=N` line for each `Entry` definition
-   before `ok` (`langc check --json` joins in S8).
+   and one `serve NAME budget=N cleanup=N statecap=N peak=N` line for each
+   `Serve` definition before `ok` (`langc check --json` joins in S8).
 3. `build/langc [--kit] [--db PATH] add FILE` checks and stores definitions
    in `errand.db` in one atomic SQLite transaction. A refusal (parse, check
    or database constraint) prints one 6-field JSON fault line on stdout
@@ -37,18 +40,25 @@ scripts, before S7 `langc mcp`, S8 agent ergonomics and S9 global adoption.
 7. `build/langc build FILE NAME -o OUT [--c99]` and
    `build/langc --db PATH build NAME -o OUT [--c99]` compile a checked
    `Entry` to a standalone native executable linked with `build/rt/librt.a`
-   (or standalone C99 with `--c99`).
+   (or standalone C99 with `--c99`). `run` and `build` also accept a
+   checked `Serve` definition.
+8. `build/langc [--db PATH] mcp` serves the Model Context Protocol on stdio
+   with 9 tools: the 8 `query` forms and `check` (`docs/MCP.md`). Use the
+   tools when the client speaks MCP; the answers have the same bytes as the
+   CLI forms.
 
 ## Repo rules
 
 - `make check` is the gate (run outside the network-blocked sandbox for
   loopback TLS and `/usr/bin/time -l` peak checks). It must exit 0 with 0
-  failures and 0 warnings (290 B-group eval vectors across 19 files, 449
-  native evals with 0 mismatches, 375 native UB/UBSan modules, 2114
-  differential cases with 0 mismatches, 37 DB rows, 54 arm-table rows, 141
-  run vectors across 15 files with 140 both-engine rows, 139 built exes,
-  139/139 C99 UB scans and 139/139 UBSan exes, 28/28 DB run/build checks, 4
-  probes `PROBE OK`, 3 regression suites passed).
+  failures and 0 warnings (252 check refusals, 290 B-group eval vectors
+  across 19 files, 449 native evals with 0 mismatches, 375 native UB/UBSan
+  modules, 2114 differential cases with 0 mismatches, 37 DB rows, 55
+  arm-table rows with 14 codes, 153 run vectors across 16 files with 152
+  both-engine rows, 151 built exes with 5 peaks, 151/151 C99 UB scans and
+  151/151 UBSan exes, 32/32 DB run/build checks, 27/27 serve checks,
+  256/256 `mcptool` checks, 42/42 `mcp` checks, 4 probes `PROBE OK`, 3
+  regression suites passed).
 - No em-dashes or en-dashes, except in `design/DESIGN.md` (verbatim).
 - Do not edit `design/DESIGN.md`.
 

@@ -35,7 +35,7 @@ def stdinSay : Nat -> Script ExitCode :=
     scriptBind (Capped StdioErr Bytes) ExitCode (readStdin cap)
       (fun (r : Capped StdioErr Bytes) => say (stdinShow r))
 
-def stdinOver : Entry :=
+def readStdinOver : Entry :=
   entryOf 64 0 (stdinSay 4) defaultOnInt
 
 def stdinOk : Entry :=
@@ -54,7 +54,7 @@ def stdinTwice : Entry :=
             (fun (r2 : Capped StdioErr Bytes) => say (stdinShow r2)))))
     defaultOnInt
 
-def stdinClosed : Entry :=
+def readStdinClosed : Entry :=
   entryOf 64 0 (stdinSay 16) defaultOnInt
 
 def stdinIo : Entry :=

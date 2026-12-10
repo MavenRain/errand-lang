@@ -20,7 +20,7 @@
 
 #include <stdint.h>
 
-#define RT_ABI_VERSION 3u
+#define RT_ABI_VERSION 4u
 #define RT_APPLY_SYMBOL "rt_module_apply"
 #define RT_DEF_BIT 0x80000000u
 

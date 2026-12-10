@@ -1,7 +1,7 @@
 /* errand-lang S6 U7: standalone executable driver runtime.
    The generated C99 main function calls rt_run_standalone with flat static
    metadata tables. This file unpacks those tables into the runner arena,
-   installs rt_module_apply, and delegates execution to run_entry.
+   installs rt_module_apply, and delegates execution to run_entry or run_serve.
    It has no checker, database, or libtcc dependency. */
 #include <stddef.h>
 #include <stdint.h>
@@ -58,6 +58,9 @@ int rt_run_standalone(const char *entry_name,
   uint32_t entry_def = 0u;
   uint64_t budget;
   uint64_t cleanup;
+  uint64_t serve;
+  uint64_t frame_cap;
+  uint64_t state_cap;
   uint32_t fam_count = 0u;
   uint32_t ctor_count = 0u;
   uint32_t field_count = 0u;
@@ -92,6 +95,11 @@ int rt_run_standalone(const char *entry_name,
 
   budget = meta[1];
   cleanup = meta[2];
+  serve = meta[9];
+  frame_cap = meta[10];
+  state_cap = meta[11];
+  if (serve > 1u)
+    return rt_fail_internal(ename, "runtime standalone mode out of range");
 
   diag_init(&diag);
   arena_init(&arena, (size_t)RUN_ARENA_BYTES);
@@ -228,7 +236,9 @@ int rt_run_standalone(const char *entry_name,
 
   guest_args = (argc > 1 && argv != NULL) ? argv + 1 : NULL;
   guest_argc = (argc > 1 && argv != NULL) ? argc - 1 : 0;
-  rc = run_entry(&m, entry_def, ename, budget, cleanup, guest_args, guest_argc, stderr);
+  rc = serve != 0u
+      ? run_serve(&m, entry_def, ename, budget, cleanup, frame_cap, state_cap, guest_args, guest_argc, stderr)
+      : run_entry(&m, entry_def, ename, budget, cleanup, guest_args, guest_argc, stderr);
   arena_release(&arena);
   return rc;
 }

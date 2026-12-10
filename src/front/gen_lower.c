@@ -2171,7 +2171,8 @@ static int emit_name_array(EmitState *e, const char *sym, uint32_t count,
 }
 
 int gl_emit_standalone(const Machine *m, const GlModule *mod, const char *entry_name,
-                       uint64_t budget, uint64_t cleanup, FILE *out, FILE *err) {
+                       uint64_t budget, uint64_t cleanup, int serve,
+                       uint64_t frame_cap, uint64_t state_cap, FILE *out, FILE *err) {
   EmitState e;
   uint32_t field_total = 0u;
   uint32_t first_field = 0u;
@@ -2213,14 +2214,16 @@ int gl_emit_standalone(const Machine *m, const GlModule *mod, const char *entry_
 
   ok = emit_put(&e, "\n/* errand-c99-driver-begin */\n");
   ok = ok && fprintf(out,
-      "static const uint64_t gl_meta[9u] = {\n"
+      "static const uint64_t gl_meta[12u] = {\n"
+      "  %" PRIu64 "ULL, %" PRIu64 "ULL, %" PRIu64 "ULL,\n"
       "  %" PRIu64 "ULL, %" PRIu64 "ULL, %" PRIu64 "ULL,\n"
       "  %" PRIu64 "ULL, %" PRIu64 "ULL, %" PRIu64 "ULL,\n"
       "  %" PRIu64 "ULL, %" PRIu64 "ULL, %" PRIu64 "ULL\n"
       "};\n",
       (uint64_t)mod->entry_def, budget, cleanup,
       (uint64_t)m->family_count, (uint64_t)m->ctor_count, (uint64_t)field_total,
-      (uint64_t)m->def_count, (uint64_t)mod->fn_count, (uint64_t)RT_ABI_VERSION) > 0;
+      (uint64_t)m->def_count, (uint64_t)mod->fn_count, (uint64_t)RT_ABI_VERSION,
+      serve ? (uint64_t)1u : (uint64_t)0u, frame_cap, state_cap) > 0;
 
   ok = ok && emit_name_array(&e, "gl_fam_names", m->family_count, NULL, 0u, m);
   if (ok) {

@@ -626,7 +626,7 @@ static int native_rt_abi_entries(void) {
       const Value *next = NULL;
       const Value *tail = NULL;
       uint32_t st;
-      ok = ok && RT_ABI_VERSION == 3u;
+      ok = ok && RT_ABI_VERSION == 4u;
       ok = ok && rt_none(&m) == NULL;
       ok = ok && rt_spend(&m, 1u) == 1u;
       m.depth = 0u;
@@ -1288,7 +1288,7 @@ static int gl_u7_standalone_and_has_sort(void) {
     }
     if (sub) {
       f = tmpfile();
-      sub = f != NULL && gl_emit_standalone(&m, &mod2, "rootA", 4096u, 8u, f, stderr);
+      sub = f != NULL && gl_emit_standalone(&m, &mod2, "rootA", 4096u, 8u, 0, 0u, 0u, f, stderr);
       if (f != NULL) {
         rewind(f);
         n = fread(buf, 1u, sizeof buf - 1u, f);
@@ -1299,9 +1299,10 @@ static int gl_u7_standalone_and_has_sort(void) {
       sub = sub
         && strstr(buf, "/* errand-c99-driver-begin */") != NULL
         && strstr(buf, "/* errand-c99-driver-end */") != NULL
-        && strstr(buf, "static const uint64_t gl_meta[9u]") != NULL
+        && strstr(buf, "static const uint64_t gl_meta[12u]") != NULL
         && strstr(buf, "4096ULL, 8ULL,") != NULL
-        && strstr(buf, "3ULL") != NULL
+        && strstr(buf, "4ULL,") != NULL
+        && strstr(buf, "0ULL, 0ULL, 0ULL") != NULL
         && strstr(buf, "gl_fam_names") != NULL
         && strstr(buf, "gl_fam_u32") != NULL
         && strstr(buf, "gl_ctor_names") != NULL

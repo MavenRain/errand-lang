@@ -14,6 +14,13 @@ Value-model C99 path used by `langc run`, single-entry `langc build` and
 `--engine native`). Types, universes, proof contents, indices and paths
 erase at lowering. Each op is total.
 
+Status 2026-12-10 (S7): S7 added the `Serve` streaming cocell (`Frame`,
+`StdinFrame`, `StdinEnd`, `Serve` in `domain/domain.lang`), per-step arena
+and world reclaim with state deep copy (`src/run/state_copy.c`,
+`RT_ABI_VERSION 4u`, `RUN_STATE` exit 125), and the `langc [--db PATH] mcp`
+JSON-RPC 2.0 server (`src/mcp_proto.c`, `src/mcp.c`, `docs/MCP.md`), with
+no new type formers.
+
 Status 2026-12-10 (S6): S6 removed the seeded Wasm writer (14 paths;
 Q-S1-9 (a)) and replaced it with UB-free C99 (`src/c99.c`,
 `src/front/gen_lower.c`), libtcc execution (`src/native.c`), ELF runtime
@@ -88,6 +95,19 @@ erases at lowering.
 The refusal mutants are in `test/check/`: R1 `data.lang`, R2 `axiom.lang`,
 R3 `rec.lang`, R4 `core-name.lang`. `test/check/expect.txt` gives the code
 for each mutant.
+
+S7 U8 gate (`make -j 2 check`, 2026-12-10): 0 failures, 0 warnings, 521.2 s
+wall, 663.8 MB peak child RSS. The gate has 34 examples, 32 parse refusals,
+252 check refusals, 14 kit-only refusals, 1 time hint, 110 evals, 19
+B-group files (290 vectors, 12 ABI), 449 native evals (403 parity, 46 kan,
+0 defer, 0 mismatches), 375 native UB/UBSan modules (0 violations, 0
+reports), 34 IR lowerings, 48 IR refusals, 22 UB bad rows, 41 UB modules,
+37 native IR executables (37 UBSan modules, 0 reports), 2114 differential
+cases with 0 mismatches, 4 `PROBE OK`, 37 DB rows, 55 arm-table rows (14
+codes), 153 run vectors (152 both-engine rows, 151 built exes, 151/151 C99
+UB scans, 151/151 UBSan exes), 32/32 DB run/build checks, 27/27 `serve`
+checks, 256/256 `mcptool` checks, 42/42 `mcp` checks, and 3 regression
+suites passed.
 
 S6 U8 gate (`make check`, 2026-12-10): 0 failures, 0 warnings, 440.8 s
 wall, 663.8 MB peak child RSS. The gate has 34 examples, 32 parse refusals,

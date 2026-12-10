@@ -113,9 +113,11 @@ int gl_convert(Machine *m, uint32_t entry_def, GlModule *out);
 int gl_emit(const GlModule *mod, FILE *out, FILE *err);
 
 /* Writes the Value-model C99 source of MOD followed by the standalone driver
-   block for ENTRY_NAME with BUDGET and CLEANUP to OUT. Returns 1, or 0 after
-   a message on ERR (when ERR is not NULL). */
+   block for ENTRY_NAME with BUDGET, CLEANUP, SERVE flag (0 Entry, 1 Serve),
+   FRAME_CAP, and STATE_CAP to OUT. Returns 1, or 0 after a message on ERR
+   (when ERR is not NULL). */
 int gl_emit_standalone(const Machine *m, const GlModule *mod, const char *entry_name,
-                       uint64_t budget, uint64_t cleanup, FILE *out, FILE *err);
+                       uint64_t budget, uint64_t cleanup, int serve,
+                       uint64_t frame_cap, uint64_t state_cap, FILE *out, FILE *err);
 
 #endif

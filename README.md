@@ -10,7 +10,7 @@ the host. The language started from lang-template (`tcc-wasm`); slice S6
 replaced the seeded Wasm writer with UB-free C99 and libtcc native
 execution.
 
-Status: S6 complete (2026-12-10, staged). `docs/PLAN.md` holds the plan,
+Status: S7 complete (2026-12-10, staged). `docs/PLAN.md` holds the plan,
 the rulings, the slices and the open questions.
 
 ## Running and building scripts
@@ -19,7 +19,10 @@ Slice S5 adds the `Script` cell monad, `Entry` contract and runner (B6
 files, B7 processes, B8 environment and `SIGINT`/`SIGTERM` handler, B9
 time, B11 HTTP/HTTPS over BearSSL 0.6). Slice S6 compiles Core to UB-free
 C99, runs `Entry` scripts natively in memory with libtcc by default, and
-builds standalone native executables linked with `build/rt/librt.a`:
+builds standalone native executables linked with `build/rt/librt.a`.
+Slice S7 adds the dual: a `Serve` definition reads stdin frames
+(`frameLines` or `frameChunks`) and runs one bounded step for each frame,
+and `langc mcp` is a Model Context Protocol server (`docs/MCP.md`):
 
 ```sh
 build/langc check PROG
@@ -27,18 +30,23 @@ build/langc run PROG NAME [ARGS...]
 build/langc --db PATH run NAME [ARGS...]
 build/langc build PROG NAME -o OUT [--c99]
 build/langc --db PATH build NAME -o OUT [--c99]
+build/langc [--db PATH] mcp
 ```
 
 - `check`: checks `PROG` and prints `entry NAME budget=N cleanup=N peak=N`
-  for each `Entry` definition before `ok`.
+  for each `Entry` definition and
+  `serve NAME budget=N cleanup=N statecap=N peak=N` for each `Serve`
+  definition before `ok`.
 - `run`: compiles and relocates the C99 module in memory with libtcc
   (`RUN_TCC_BYTES` fits inside `RUN_BASE_BYTES`, so `RUN_FIXED_BYTES` =
   572208258 and `peak=` do not change), reserves
   `budget + (RUN_ARENA_BYTES - A0)` bytes before the first effect, and runs
   `NAME` with `ARGS...` passed byte for byte to `argv`. Pass
   `--engine eval` before `run` to select the S5 evaluator runner.
+- `run` and `build` accept an `Entry` definition or a `Serve` definition
+  as `NAME`.
 - `build`: compiles a program `Entry` to a standalone native executable
-  linked with `build/rt/librt.a` (`RT_ABI_VERSION 3u`), or writes
+  linked with `build/rt/librt.a` (`RT_ABI_VERSION 4u`), or writes
   standalone C99 with `--c99`. The 2-arg form `build PROG -o OUT [--c99]`
   stays for the first-order IR grid.
 - `--db PATH run` and `--db PATH build`: resolve `NAME` by exact name in
@@ -46,6 +54,9 @@ build/langc --db PATH build NAME -o OUT [--c99]
   of at least 4 hex digits matching one `term` row in `defs`. DB load
   errors exit 126 on `run`, and exit 2 (open) or 1 (resolve/export) on
   `build`.
+- `mcp`: serves the Model Context Protocol on stdio with 9 tools (the 8
+  `query` forms and `check`). `docs/MCP.md` gives the protocol revisions,
+  the limits and the tools.
 
 ## Codebase verbs
 
@@ -92,12 +103,15 @@ build/langc [--kit] [--db PATH] query FORM ARG
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
 - `design/DESIGN.md`: the USER request, verbatim. It is the only source of
   the rulings.
-- `SPEC.md`: the specification (updated through S6).
+- `SPEC.md`: the specification (updated through S7).
+- `docs/MCP.md`: the `langc mcp` server (protocol revisions, limits and
+  the 9 tools).
 - `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and
   text functions (Q-S4-8).
 - `formers/FORMERS.md`, `formers/tcc-wasm.md`: the type formers.
 - `probe/CAPABILITY.md`: the host capability probe, S1 probes, BearSSL 0.6
-  probe, S5 runtime measurements and S6 native backend measurements.
+  probe, S5 runtime measurements, S6 native backend measurements and S7
+  serve and MCP measurements.
 - `AGENTS.md`: guidance for coding agents (DRAFT).
 - `docs/host/README.md`: how to build and test the compiler and gate.
 
