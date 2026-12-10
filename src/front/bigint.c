@@ -69,6 +69,24 @@ int bigint_from_u64(Arena *arena, uint64_t v, BigInt *out) {
   return 1;
 }
 
+int bigint_from_limbs(Arena *arena, int neg, const uint32_t *limbs, uint32_t len, BigInt *out) {
+  uint32_t *copy;
+  uint32_t n;
+  if (arena == NULL || out == NULL) return 0;
+  if (len > 0u && limbs == NULL) return 0;
+  n = trim_len(limbs, len);
+  if (n == 0u) {
+    *out = bigint_zero();
+    return 1;
+  }
+  if ((size_t)n > SIZE_MAX / sizeof(uint32_t)) return 0;
+  copy = arena_alloc(arena, (size_t)n * sizeof(uint32_t));
+  if (copy == NULL) return 0;
+  memcpy(copy, limbs, (size_t)n * sizeof(uint32_t));
+  *out = finish_limbs(neg, copy, n);
+  return 1;
+}
+
 int bigint_to_u64(const BigInt *a, uint64_t *out) {
   uint64_t lo;
   uint64_t hi;

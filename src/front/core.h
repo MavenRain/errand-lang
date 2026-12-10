@@ -11,6 +11,7 @@
 #include "front/ast.h"
 #include "front/base.h"
 #include "front/bigint.h"
+#include "front/rt_abi.h"
 
 #define EVAL_DEPTH_LIMIT 2000u
 #define EVAL_FUEL_STEPS 20000000u
@@ -431,7 +432,8 @@ typedef enum {
   CLOS_GLUE_HFILL,     /* PLAM: j |-> witness e (hfill T psi u u0 j); args: pack T e, psi, u, u0 */
   CLOS_SYS_RESTRICT,   /* PLAM: j |-> b j restricted to the Glue key K; args: b, K */
   CLOS_EQUIV_LINE,     /* PLAM: j |-> Equiv T (b (~j)) (hcomp in U); args: b, T */
-  CLOS_SCRIPT_BIND     /* LAM: r |-> bind queue over base_k r (Q-S5-9 (a)); args: base_k, queue, b_last */
+  CLOS_SCRIPT_BIND,    /* LAM: r |-> bind queue over base_k r (Q-S5-9 (a)); args: base_k, queue, b_last */
+  CLOS_NATIVE          /* LAM: x |-> the native lambda FIELD at x (S6 Q-S6-0 (a)); args: the captured free variables */
 } ClosTag;
 
 typedef struct Value Value;
@@ -485,6 +487,8 @@ typedef struct {
   int path;
   uint32_t ends[2];
   int history;        /* a history field of the state (slice K3a) */
+  int has_sort;       /* 1 when sort holds the precomputed field sort (S6 U7) */
+  uint32_t sort;      /* precomputed family index of the field when has_sort is 1 */
 } FieldInfo;
 
 typedef struct {
@@ -535,11 +539,12 @@ typedef struct {
   /* A law-only def (the law-only rule): a `law def` of the domain, or a guest def
      that uses one outside a Trunc1 argument. */
   int law_only;
+  int native; /* 1 when the installed native module holds this definition */
 } DefInfo;
 
 /* The checked program and the evaluation state. No global state: every
    function gets this context. */
-typedef struct {
+typedef struct Machine {
   Arena *arena;
   Diag *diag;
   const char *def; /* the current definition, for diagnostics */
@@ -560,6 +565,10 @@ typedef struct {
   /* Each Glue that a true key reduced, newest first. transp at Glue reads
      them to get A, phi and sys at an end. */
   const struct GlueRec *glue_recs;
+  /* The apply entry and metadata of the native module (S6 U4, U5), or NULL. */
+  RtApplyFn native_apply;
+  const char *const *native_names;
+  uint32_t native_fn_count;
 } Machine;
 
 /* One Glue that a true key reduced. OUT is the result, a fresh copy of the
@@ -624,5 +633,9 @@ const Core *quote_value(Machine *m, uint32_t level, const Value *v);
    NAME_COUNT. */
 int value_print(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap);
 const char *op_name(const Machine *m, Op op, uint32_t inst, uint32_t field);
+/* Installs binder names and lowered definition indices for the native module
+   of M, clearing cached evaluator values for those definitions. Returns 0 on
+   bad input or after a diagnostic. */
+int rt_install_meta(Machine *m, const char *const *names, uint32_t fn_count, const uint32_t *defs, uint32_t def_count);
 
 #endif

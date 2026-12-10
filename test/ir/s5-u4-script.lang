@@ -1,4 +1,4 @@
--- S5 U4 L2: check accepts folding over Script, but Wasm IR refuses it with REFUSE_RUNTIME_CLOSURE.
+-- S5 U4 L2: check accepts folding over Script, but the IR back end refuses it with REFUSE_RUNTIME_CLOSURE.
 def bad : Flag -> Nat :=
   fun (b : Flag) =>
     fold

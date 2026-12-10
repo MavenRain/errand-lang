@@ -1,4 +1,4 @@
--- S5 U5 L1: check accepts B6 pure ops, but Wasm IR refuses them with REFUSE_LOWER.
+-- S5 U5 L1: check accepts B6 pure ops, but the IR back end refuses them with REFUSE_LOWER.
 def bad : Nat -> Nat :=
   fun (n : Nat) =>
     option 0 (fun (_ : FsPath) => 1)

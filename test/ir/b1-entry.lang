@@ -1,2 +1,2 @@
--- S4 U2: check accepts an Int entry, but Wasm IR refuses it with REFUSE_LOWER.
+-- S4 U2: check accepts an Int entry, but the IR back end refuses it with REFUSE_LOWER.
 def bad : Int -> Int := fun (x : Int) => intAdd x 1

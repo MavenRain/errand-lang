@@ -1,20 +1,21 @@
-# Builds the errand-lang kernel on the tcc-wasm host with TinyCC. S2 ports
+# Builds the errand-lang kernel with TinyCC and libtcc. S2 ports
 # the kernel of notary-lang 1bcab14 (rampart-lang b935f1a, pontoon-lang a82331d).
 # See README.md.
 TCC ?= tcc
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
-CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
-FRONT = src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/pattern.c src/front/eval.c src/front/check.c src/front/lower.c
+CC_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fno-common -Isrc
+CLANG_FLAGS = $(CC_FLAGS) -fsyntax-only
+FRONT = src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/lower.c src/front/gen_lower.c
 RUN = src/run/run.c src/run/world.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c
-TARGET = src/wasm.c
-SRC = src/main.c $(FRONT) $(RUN) $(TARGET)
+TARGET = src/c99.c src/native.c
+SRC = src/main.c $(FRONT) $(RUN) src/run/run_host.c $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
-PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
-NOTRAP_TOOL = test/notraptool.c
+PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c src/front/gen_lower.c,$(FRONT))
+UB_TOOL = test/ubtool.c
 # The codebase database of slice S3.
 DB = src/db/fr.c src/db/poseidon2.c src/db/tree.c src/db/db.c src/db/store.c src/db/export.c src/db/query.c
-DB_TOOL = test/dbtool.c $(DB) $(filter-out src/front/lower.c,$(FRONT))
+DB_TOOL = test/dbtool.c $(DB) $(filter-out src/front/lower.c src/front/gen_lower.c,$(FRONT))
 HEADERS = $(wildcard src/*.h src/front/*.h src/db/*.h src/run/*.h)
 # The S1 probes. PIN gives the SQLite version and libtcc path.
 SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
@@ -28,26 +29,43 @@ BEARSSL_OBJ = $(patsubst vendor/bearssl/src/%.c,build/probe/bearssl/%.o,$(BEARSS
 BEARSSL_RUN_FLAGS = $(filter-out -DBR_USE_URANDOM=1 -DBR_USE_UNIX_TIME=1,$(BEARSSL_FLAGS)) -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0
 BEARSSL_RUN_OBJ = $(patsubst vendor/bearssl/src/%.c,build/bearssl-run/%.o,$(BEARSSL_SRC))
 BEARSSL_RUN_LIB = build/bearssl-run/libbearssl.a
-# libtcc.a holds Mach-O objects on AArch64 Darwin, so $(CC) links libtcc-probe
-# (probe/CAPABILITY.md section 11). TCC_LIB_DIR holds libtcc1.a and include/.
+# The S6 U2 host object set of BearSSL for $(CC)-linked langc (O17).
+# Same no-OS-call flags as build/bearssl-run/libbearssl.a.
+BEARSSL_CC_OBJ = $(patsubst vendor/bearssl/src/%.c,build/bearssl-cc/%.o,$(BEARSSL_SRC))
+BEARSSL_CC_LIB = build/bearssl-cc/libbearssl.a
+# The S6 ELF runtime archives for langc build executables (Q-S6-3 (a), Q-S6-14 (a)).
+# Built by $(TCC) from runtime front, run, driver, and bearssl-run objects.
+RT_FRONT = src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/pattern_core.c src/front/pattern.c src/front/ops.c src/front/eval.c
+RT_FRONT_OBJ = $(patsubst src/front/%.c,build/rt/front/%.o,$(RT_FRONT))
+RT_RUN_OBJ = $(patsubst src/run/%.c,build/rt/run/%.o,$(RUN))
+RT_RUN_FAULT_OBJ = $(patsubst src/run/%.c,build/rt/run-fault/%.o,$(RUN))
+RT_MAIN_OBJ = build/rt/rt_main.o
+RT_LIB = build/rt/librt.a
+RT_FAULT_LIB = build/rt/librt-fault.a
+# libtcc.a holds Mach-O objects on AArch64 Darwin, so $(CC) links langc,
+# langc-fault and libtcc-probe (O17, probe/CAPABILITY.md section 11).
+# TCC_LIB_DIR holds libtcc1.a and include/.
 TCC_HOME ?= $(HOME)/.local
+TCC_LIB ?= $(TCC_HOME)/lib/libtcc.a
 TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
-.PHONY: build check check-clang clean probe-sqlite probe-libtcc probe-hash probe-tls probes
+.PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes
 
-build: build/langc build/langc-fault build/fronttool build/pathtool build/notraptool build/dbtool
+build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool $(RT_LIB) $(RT_FAULT_LIB)
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
 	$(TCC) -run gen/embed.c domain/domain.lang build/domain.c
 
-build/langc: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB)
-	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc $(SRC) $(DB) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB)
+build/langc: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB)
+	mkdir -p build
+	$(CC) $(CC_FLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc $(SRC) $(DB) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB) "$(TCC_LIB)"
 
 # The same source list with the fault shim (design section 6.1). Only this
 # binary reads ERRAND_FAULT.
-build/langc-fault: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB)
-	$(TCC) $(CFLAGS) -DERRAND_FAULT_SHIM=1 -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc-fault $(SRC) $(DB) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB)
+build/langc-fault: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB)
+	mkdir -p build
+	$(CC) $(CC_FLAGS) $(TCC_FLAGS) -DERRAND_FAULT_SHIM=1 -DERRAND_RT_LIB='"$(CURDIR)/$(RT_FAULT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc-fault $(SRC) $(DB) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB) "$(TCC_LIB)"
 
 build/fronttool: $(FRONT_TOOL) $(HEADERS) $(BEARSSL_RUN_LIB)
 	mkdir -p build
@@ -57,9 +75,9 @@ build/pathtool: $(PATH_TOOL) $(HEADERS) $(BEARSSL_RUN_LIB)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/bearssl/inc -o build/pathtool $(PATH_TOOL) $(BEARSSL_RUN_LIB)
 
-build/notraptool: $(NOTRAP_TOOL) $(HEADERS)
+build/ubtool: $(UB_TOOL)
 	mkdir -p build
-	$(TCC) $(CFLAGS) -o build/notraptool $(NOTRAP_TOOL)
+	$(TCC) $(CFLAGS) -o build/ubtool $(UB_TOOL)
 
 build/dbtool: $(DB_TOOL) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB)
 	mkdir -p build
@@ -69,6 +87,12 @@ build/probe/sqlite3.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h
 	mkdir -p build/probe
 	$(TCC) $(SQLITE_FLAGS) -c -o build/probe/sqlite3.o vendor/sqlite/sqlite3.c
 
+# The tcc object of build/probe/sqlite3.o is ELF; the $(CC) link of
+# build/langc and build/langc-fault takes this Mach-O object (O17).
+build/probe/sqlite3-cc.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h
+	mkdir -p build/probe
+	$(CC) $(SQLITE_FLAGS) -w -c -o build/probe/sqlite3-cc.o vendor/sqlite/sqlite3.c
+
 build/probe/sqlite-probe: probe/sqlite-probe.c build/probe/sqlite3.o
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -o build/probe/sqlite-probe probe/sqlite-probe.c build/probe/sqlite3.o
 
@@ -76,7 +100,7 @@ build/probe/sqlite-probe: probe/sqlite-probe.c build/probe/sqlite3.o
 .PHONY: build/probe/libtcc-probe
 build/probe/libtcc-probe: probe/libtcc-probe.c
 	mkdir -p build/probe
-	$(CC) -std=c99 -Wall -Wextra -Werror $(TCC_FLAGS) -o build/probe/libtcc-probe probe/libtcc-probe.c "$(TCC_HOME)/lib/libtcc.a"
+	$(CC) -std=c99 -Wall -Wextra -Werror $(TCC_FLAGS) -o build/probe/libtcc-probe probe/libtcc-probe.c "$(TCC_LIB)"
 
 build/probe/hash-probe: probe/hash-probe.c src/db/fr.c src/db/poseidon2.c src/db/fr.h src/db/poseidon2.h
 	mkdir -p build/probe
@@ -99,6 +123,42 @@ $(BEARSSL_RUN_LIB): $(BEARSSL_RUN_OBJ)
 	mkdir -p build/bearssl-run
 	rm -f $(BEARSSL_RUN_LIB)
 	$(TCC) -ar rcs $(BEARSSL_RUN_LIB) $(BEARSSL_RUN_OBJ)
+
+build/bearssl-cc/%.o: vendor/bearssl/src/%.c $(BEARSSL_HDR)
+	@mkdir -p $(dir $@)
+	@$(CC) -std=c99 -Wall -Werror $(BEARSSL_RUN_FLAGS) -Ivendor/bearssl/inc -Ivendor/bearssl/src -c -o $@ $<
+
+$(BEARSSL_CC_LIB): $(BEARSSL_CC_OBJ)
+	mkdir -p build/bearssl-cc
+	rm -f $(BEARSSL_CC_LIB)
+	ar rcS $(BEARSSL_CC_LIB) $(BEARSSL_CC_OBJ)
+	ranlib -no_warning_for_no_symbols $(BEARSSL_CC_LIB)
+
+build/rt/front/%.o: src/front/%.c $(HEADERS) $(BEARSSL_HDR)
+	@mkdir -p $(dir $@)
+	$(TCC) $(CFLAGS) -Ivendor/bearssl/inc -c -o $@ $<
+
+build/rt/run/%.o: src/run/%.c $(HEADERS) $(BEARSSL_HDR)
+	@mkdir -p $(dir $@)
+	$(TCC) $(CFLAGS) -Ivendor/bearssl/inc -c -o $@ $<
+
+build/rt/run-fault/%.o: src/run/%.c $(HEADERS) $(BEARSSL_HDR)
+	@mkdir -p $(dir $@)
+	$(TCC) $(CFLAGS) -DERRAND_FAULT_SHIM=1 -Ivendor/bearssl/inc -c -o $@ $<
+
+$(RT_MAIN_OBJ): src/run/rt_main.c $(HEADERS) $(BEARSSL_HDR)
+	@mkdir -p $(dir $@)
+	$(TCC) $(CFLAGS) -Ivendor/bearssl/inc -c -o $@ $<
+
+$(RT_LIB): $(RT_MAIN_OBJ) $(RT_RUN_OBJ) $(RT_FRONT_OBJ) $(BEARSSL_RUN_OBJ)
+	mkdir -p build/rt
+	rm -f $(RT_LIB)
+	$(TCC) -ar rcs $(RT_LIB) $(RT_MAIN_OBJ) $(RT_RUN_OBJ) $(RT_FRONT_OBJ) $(BEARSSL_RUN_OBJ)
+
+$(RT_FAULT_LIB): $(RT_MAIN_OBJ) $(RT_RUN_FAULT_OBJ) $(RT_FRONT_OBJ) $(BEARSSL_RUN_OBJ)
+	mkdir -p build/rt
+	rm -f $(RT_FAULT_LIB)
+	$(TCC) -ar rcs $(RT_FAULT_LIB) $(RT_MAIN_OBJ) $(RT_RUN_FAULT_OBJ) $(RT_FRONT_OBJ) $(BEARSSL_RUN_OBJ)
 
 build/probe/tls-probe: probe/tls-probe.c build/probe/libbearssl.a
 	mkdir -p build/probe
@@ -127,19 +187,113 @@ probe-tls: build/probe/tls-probe probe/tls-ca.crt.txt
 probes: probe-sqlite probe-libtcc probe-hash probe-tls
 
 check-clang: build/domain.c
-	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c
-	$(CC) $(CLANG_FLAGS) -DERRAND_FAULT_SHIM=1 -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c
+	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c
+	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) -DERRAND_FAULT_SHIM=1 -DERRAND_RT_LIB='"$(CURDIR)/$(RT_FAULT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c
+	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc src/run/rt_main.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc $(PATH_TOOL)
-	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
+	$(CC) $(CLANG_FLAGS) $(UB_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc $(DB_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
 	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) probe/libtcc-probe.c
 	$(CC) $(CLANG_FLAGS) probe/hash-probe.c src/db/fr.c src/db/poseidon2.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc probe/tls-probe.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc test/http-fixture.c
+	$(CC) $(CLANG_FLAGS) test/nativeubsan.c
 
-check: build/langc build/langc-fault build/fronttool build/pathtool build/notraptool build/dbtool build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe build/test/http-fixture check-clang
+check-bearssl-nm: $(BEARSSL_RUN_LIB) $(BEARSSL_CC_LIB)
+	@tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/errand-nm.XXXXXXXX") || exit; \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	export LC_ALL=C; \
+	for set in bearssl-run bearssl-cc; do \
+	  : >"$$tmp/e"; \
+	  if [ "$$set" = "bearssl-run" ]; then \
+	    nm -u $(BEARSSL_RUN_OBJ) 2>>"$$tmp/e" | awk 'NF && !/:$$/ { print $$NF }' | sort -u >"$$tmp/us"; \
+	    nm -U $(BEARSSL_RUN_OBJ) 2>>"$$tmp/e" | awk 'NF && !/:$$/ { print $$NF }' | sort -u >"$$tmp/ds"; \
+	    printf '_memcmp\n_memcpy\n_memmove\n_memset\n_strlen\n' | sort -u >"$$tmp/allow"; \
+	  else \
+	    nm -u $(BEARSSL_CC_OBJ) 2>>"$$tmp/e" | awk 'NF && !/:$$/ { print $$NF }' | sort -u >"$$tmp/us"; \
+	    nm -U $(BEARSSL_CC_OBJ) 2>>"$$tmp/e" | awk 'NF && !/:$$/ { print $$NF }' | sort -u >"$$tmp/ds"; \
+	    printf '___memcpy_chk\n___memmove_chk\n___memset_chk\n___stack_chk_fail\n___stack_chk_guard\n_memcmp\n_memcpy\n_memmove\n_memset\n_strlen\n' | sort -u >"$$tmp/allow"; \
+	  fi; \
+	  comm -23 "$$tmp/us" "$$tmp/ds" >"$$tmp/ext"; \
+	  comm -23 "$$tmp/ext" "$$tmp/allow" >"$$tmp/bad"; \
+	  if [ ! -s "$$tmp/ds" ] || [ -s "$$tmp/e" ] || [ -s "$$tmp/bad" ]; then \
+	    echo "FAIL check-bearssl-nm $$set: disallowed=$$(tr '\n' ' ' <"$$tmp/bad")"; \
+	    cat "$$tmp/e"; \
+	    exit 1; \
+	  fi; \
+	done
+
+check-rt-nm: $(RT_LIB) $(RT_FAULT_LIB)
+	@tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/errand-rt-nm.XXXXXXXX") || exit; \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	export LC_ALL=C; \
+	nm -g $(RT_LIB) >"$$tmp/rt_g" 2>"$$tmp/e" && \
+	nm $(RT_LIB) >"$$tmp/rt_all" 2>>"$$tmp/e" && \
+	nm -g $(RT_FAULT_LIB) >"$$tmp/fault_g" 2>>"$$tmp/e" && \
+	nm $(RT_FAULT_LIB) >"$$tmp/fault_all" 2>>"$$tmp/e" || { cat "$$tmp/e"; exit 1; }; \
+	if [ -s "$$tmp/e" ] || [ ! -s "$$tmp/rt_g" ] || [ ! -s "$$tmp/fault_g" ]; then \
+	  echo "FAIL check-rt-nm: nm failed or empty archive"; \
+	  cat "$$tmp/e"; \
+	  exit 1; \
+	fi; \
+	awk ' \
+	  /:$$/ { mem = $$0; sub(/:$$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$$/, "", mem); next } \
+	  NF >= 2 { \
+	    typ = $$(NF - 1); sym = $$NF; sub(/^_/, "", sym); \
+	    if (typ == "T" && sym == "rt_run_standalone") has_rt_main = 1; \
+	    if (typ == "T" && sym == "run_entry") has_run_entry = 1; \
+	    if (typ == "T" && sym == "sh_fault_init") bad = bad " T:sh_fault_init(" mem ")"; \
+	  } \
+	  END { \
+	    if (!has_rt_main) bad = bad " missing:rt_run_standalone"; \
+	    if (!has_run_entry) bad = bad " missing:run_entry"; \
+	    if (bad != "") { print "FAIL check-rt-nm librt.a:" bad; exit 1; } \
+	  } \
+	' "$$tmp/rt_g" && \
+	awk ' \
+	  /:$$/ { mem = $$0; sub(/:$$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$$/, "", mem); next } \
+	  NF >= 2 { \
+	    typ = $$(NF - 1); sym = $$NF; sub(/^_/, "", sym); \
+	    if (sym == "rt_module_apply") { \
+	      if (mem == "rt_main.o" && typ == "U") has_apply_undef = 1; \
+	      else bad = bad " rt_module_apply(" mem ":" typ ")"; \
+	    } \
+	    if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" || \
+	        sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source" || \
+	        sym == "shim_hit" || sym == "fault_rules" || sym == "shim_calls") \
+	      bad = bad " " sym "(" mem ")"; \
+	  } \
+	  END { \
+	    if (!has_apply_undef) bad = bad " missing:U:rt_module_apply(rt_main.o)"; \
+	    if (bad != "") { print "FAIL check-rt-nm librt.a forbidden:" bad; exit 1; } \
+	  } \
+	' "$$tmp/rt_all" && \
+	awk ' \
+	  /:$$/ { mem = $$0; sub(/:$$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$$/, "", mem); next } \
+	  NF >= 2 { \
+	    typ = $$(NF - 1); sym = $$NF; sub(/^_/, "", sym); \
+	    if (typ == "T" && sym == "sh_fault_init") has_fault = 1; \
+	  } \
+	  END { \
+	    if (!has_fault) { print "FAIL check-rt-nm librt-fault.a: missing:T:sh_fault_init"; exit 1; } \
+	  } \
+	' "$$tmp/fault_g" && \
+	awk ' \
+	  /:$$/ { mem = $$0; sub(/:$$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$$/, "", mem); next } \
+	  NF >= 2 { \
+	    sym = $$NF; sub(/^_/, "", sym); \
+	    if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" || \
+	        sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source") \
+	      bad = bad " " sym "(" mem ")"; \
+	  } \
+	  END { \
+	    if (bad != "") { print "FAIL check-rt-nm librt-fault.a forbidden:" bad; exit 1; } \
+	  } \
+	' "$$tmp/fault_all"
+
+check: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool $(RT_LIB) $(RT_FAULT_LIB) build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe build/test/http-fixture check-clang check-bearssl-nm check-rt-nm
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

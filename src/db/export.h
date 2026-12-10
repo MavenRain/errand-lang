@@ -39,4 +39,15 @@ int export_type_text(sqlite3 *db, const Machine *m, Arena *arena, const unsigned
    2 (no memory). */
 int export_type_aliases(sqlite3 *db, const Machine *m, Arena *arena, char **text, size_t *len);
 
+/* errand-lang S6 U7 (Q-S6-15 (a)): resolves ARG in DB and exports the
+   transitive closure of its 'term' def in one read snapshot. ARG is an exact
+   program name first. Else ARG must be 4 to 64 hex digits (any case) that
+   are the prefix of the hash of exactly 1 'term' def. Each closure def gets
+   exactly one name: ARG for an exact-name target, else the first stored
+   name, else a fresh dbHash0, dbHash1, ... that no domain or DB name uses.
+   Success: TEXT is a malloc buffer of LEN bytes (the caller frees it),
+   ENTRY_NAME is the target name in ARENA, gives 1. Failure: one DB diag on
+   DIAG (no output on stdout), TEXT NULL, gives 0. */
+int db_export_target(sqlite3 *db, const Machine *domain, Arena *arena, const char *arg, char **out_text, size_t *out_len, const char **out_entry_name, Diag *diag);
+
 #endif

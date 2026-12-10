@@ -1,6 +1,8 @@
 /* The evaluator, the conversion test, quote and the printer (see
    front/core.h). SHARED by the tcc kits. */
 #include "front/core.h"
+#include "front/eval_int.h"
+#include "front/ops.h"
 #include "front/crypto.h"
 #include "front/json.h"
 #include "front/pattern.h"
@@ -268,18 +270,8 @@ typedef enum {
   SCRUT_NEUTRAL
 } Scrut;
 
-typedef struct {
-  const Value **items;
-  uint32_t count;
-  uint32_t cap;
-} ValBuf;
-
-/* A list value: its cons cells, then the end (nil or a neutral). */
-typedef struct {
-  const Value *const *cells;
-  uint32_t count;
-  const Value *tail;
-} Spine;
+typedef EvValBuf ValBuf;
+typedef EvSpine Spine;
 
 static const Value *oom(Machine *m) {
   diag_fail(m->diag, "OOM", m->def, "the arena limit is reached");
@@ -731,8 +723,20 @@ const Value *def_value(Machine *m, uint32_t index) {
   if (index >= m->def_count)
     return internal(m, "an unknown definition");
   d = &m->defs[index];
-  if (d->value == NULL)
-    d->value = eval_core(m, NULL, d->body);
+  if (d->value == NULL) {
+    if (m->native_apply != NULL && d->native) {
+      if (index >= RT_DEF_BIT)
+        return internal(m, "too many definitions for the native ABI");
+      if (!enter(m))
+        return NULL;
+      d->value = spend(m, 1u) ? m->native_apply(m, RT_DEF_BIT | index, NULL, 0u, NULL) : NULL;
+      m->depth--;
+    } else {
+      if (d->body == NULL)
+        return internal(m, "a definition has no body");
+      d->value = eval_core(m, NULL, d->body);
+    }
+  }
   return d->value;
 }
 
@@ -872,10 +876,420 @@ const Value *apply_value(Machine *m, const Value *fn, const Value *arg) {
 
 static const Value *kan_apply(Machine *m, const Value *k, const Value *r);
 
+/* The CLOS_NATIVE arm (S6 Q-S6-0 (a), Q-S6-5 (a)): one native closure call
+   is one level of EVAL_DEPTH and one step of EVAL_FUEL. FIELD is the
+   lambda id and ARGS holds the captured free variables. */
+static const Value *native_apply(Machine *m, const Value *k, const Value *arg) {
+  const Value *out;
+  if (m->native_apply == NULL)
+    return internal(m, "a native closure with no native module");
+  if (!enter(m))
+    return NULL;
+  out = spend(m, 1u) ? m->native_apply(m, k->field, k->args, k->argc, arg) : NULL;
+  m->depth--;
+  return out;
+}
+
+static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, const Value *const *a, uint32_t n);
+
+int rt_install(Machine *m, RtApplyFn apply) {
+  if (m == NULL || apply == NULL)
+    return 0;
+  m->native_apply = apply;
+  return 1;
+}
+
+int rt_install_meta(Machine *m, const char *const *names, uint32_t fn_count, const uint32_t *defs, uint32_t def_count) {
+  uint32_t i;
+  if (m == NULL)
+    return 0;
+  if ((fn_count > 0u && names == NULL) || (def_count > 0u && defs == NULL))
+    return 0;
+  for (i = 0u; i < def_count; i++) {
+    if (defs[i] >= m->def_count || defs[i] >= RT_DEF_BIT) {
+      internal(m, "an unknown native definition");
+      return 0;
+    }
+  }
+  for (i = 0u; i < m->def_count; i++)
+    m->defs[i].native = 0;
+  m->native_names = names;
+  m->native_fn_count = fn_count;
+  for (i = 0u; i < def_count; i++) {
+    m->defs[defs[i]].native = 1;
+    m->defs[defs[i]].value = NULL;
+  }
+  return 1;
+}
+
+const Value *rt_closure(Machine *m, uint32_t fn_id, const Value *const *env, uint32_t env_count) {
+  Value *v;
+  const Value **copy = NULL;
+  const char *name = "x";
+  uint32_t i;
+  if (m == NULL)
+    return NULL;
+  if (env_count > 0u && env == NULL)
+    return NULL;
+  for (i = 0; i < env_count; i++) {
+    if (env[i] == NULL)
+      return NULL;
+  }
+  if (env_count > 0u) {
+    copy = arena_alloc(m->arena, (size_t)env_count * sizeof *copy);
+    if (copy == NULL)
+      return oom(m);
+    memcpy(copy, env, (size_t)env_count * sizeof *copy);
+  }
+  v = new_value(m, VAL_LAM);
+  if (v == NULL)
+    return NULL;
+  if (fn_id < m->native_fn_count && m->native_names != NULL && m->native_names[fn_id] != NULL)
+    name = m->native_names[fn_id];
+  v->name = name;
+  v->tag = CLOS_NATIVE;
+  v->field = fn_id;
+  v->args = copy;
+  v->argc = env_count;
+  return v;
+}
+
+const Value *rt_apply(Machine *m, const Value *fn, const Value *arg) {
+  if (m == NULL || fn == NULL || arg == NULL)
+    return NULL;
+  return apply_value(m, fn, arg);
+}
+
+uint32_t rt_spend(Machine *m, uint64_t steps) {
+  if (m == NULL)
+    return 0u;
+  return spend(m, steps) ? 1u : 0u;
+}
+
+uint32_t rt_enter(Machine *m) {
+  if (m == NULL)
+    return 0u;
+  return enter(m) ? 1u : 0u;
+}
+
+void rt_leave(Machine *m) {
+  if (m != NULL && m->depth > 0u)
+    m->depth--;
+}
+
+const Value *rt_none(Machine *m) {
+  (void)m;
+  return NULL;
+}
+
+const Value *rt_global(Machine *m, uint32_t def) {
+  if (m == NULL)
+    return NULL;
+  return def_value(m, def);
+}
+
+const Value *rt_nat(Machine *m, uint64_t n) {
+  if (m == NULL)
+    return NULL;
+  return val_nat(m, n);
+}
+
+const Value *rt_int_limbs(Machine *m, uint32_t neg, const uint32_t *limbs, uint32_t len) {
+  BigInt bi;
+  if (m == NULL || (len > 0u && limbs == NULL))
+    return NULL;
+  if (!bigint_from_limbs(m->arena, neg != 0u ? 1 : 0, limbs, len, &bi))
+    return oom(m);
+  return val_int(m, bi);
+}
+
+static unsigned char *rt_unpack_words(Machine *m, const uint32_t *words, uint32_t byte_len) {
+  unsigned char *buf;
+  uint32_t k;
+  if (m == NULL || (byte_len > 0u && words == NULL))
+    return NULL;
+  buf = arena_alloc(m->arena, (size_t)byte_len + 1u);
+  if (buf == NULL) {
+    oom(m);
+    return NULL;
+  }
+  for (k = 0u; k < byte_len; k++)
+    buf[k] = (unsigned char)((words[k / 4u] >> (8u * (k % 4u))) & 0xffu);
+  return buf;
+}
+
+const Value *rt_text(Machine *m, const uint32_t *words, uint32_t byte_len) {
+  unsigned char *buf = rt_unpack_words(m, words, byte_len);
+  if (buf == NULL)
+    return NULL;
+  if (!utf8_valid(buf, (size_t)byte_len))
+    return internal(m, "invalid UTF-8 in a native text literal");
+  return val_text(m, buf, (size_t)byte_len);
+}
+
+const Value *rt_bytes(Machine *m, const uint32_t *words, uint32_t byte_len) {
+  unsigned char *buf = rt_unpack_words(m, words, byte_len);
+  if (buf == NULL)
+    return NULL;
+  return val_bytes(m, buf, (size_t)byte_len);
+}
+
+const Value *rt_univ(Machine *m, uint64_t level) {
+  if (m == NULL)
+    return NULL;
+  return val_univ(m, level);
+}
+
+const Value *rt_op(Machine *m, uint32_t op, uint32_t inst, uint32_t field, const Value *const *args, uint32_t argc) {
+  uint32_t i;
+  if (m == NULL || (argc > 0u && args == NULL))
+    return NULL;
+  for (i = 0u; i < argc; i++) {
+    if (args[i] == NULL)
+      return NULL;
+  }
+  if (op > (uint32_t)OP_TRUST_ANCHORS_COUNT)
+    return internal(m, "an unknown native operation");
+  return reduce_op(m, (Op)op, inst, field, args, argc);
+}
+
+uint32_t rt_fin_pick(Machine *m, const Value *scrutinee, uint32_t ncases) {
+  uint32_t err = ncases < UINT32_MAX ? ncases + 1u : UINT32_MAX;
+  if (m == NULL || scrutinee == NULL)
+    return err;
+  if (scrutinee->kind != VAL_NAT)
+    return ncases;
+  if (scrutinee->nat < (uint64_t)ncases)
+    return (uint32_t)scrutinee->nat;
+  internal(m, "a Fin case on a value out of range");
+  return err;
+}
+
+static uint32_t block_ctors(const Machine *m, const FamilyInfo *f);
+static uint32_t field_sort(const FieldInfo *field, uint32_t family);
+static const Value *fold_fun_field(Machine *m, uint32_t family, const Value *const *cases, uint32_t ncases, const FieldInfo *info, const Value *k);
+static const Value *fold_family(Machine *m, uint32_t family, const Value *const *cases, uint32_t ncases, const Value *x);
+static int unfold_end(Machine *m, const Value *g, uint64_t left, const Value *seed, const Value *r, const Value **tail);
+
+uint32_t rt_nat_get(Machine *m, const Value *v, uint64_t *out) {
+  if (m == NULL || v == NULL || out == NULL || v->kind != VAL_NAT)
+    return 0u;
+  *out = v->nat;
+  return 1u;
+}
+
+const Value *const *rt_list_heads(Machine *m, const Value *f, const Value *z, const Value *xs, uint64_t *count, const Value **base) {
+  Spine s;
+  const Value **heads;
+  uint32_t slots;
+  uint32_t i;
+  if (m == NULL || f == NULL || z == NULL || xs == NULL || count == NULL || base == NULL)
+    return NULL;
+  *count = 0u;
+  *base = NULL;
+  if (!spine_of(m, xs, &s))
+    return NULL;
+  switch (scrut_of(s.tail)) {
+  case SCRUT_NEUTRAL:
+    *base = make(m, VAL_STUCK, OP_FOLD_LIST, 0, 3, f, z, s.tail);
+    break;
+  case SCRUT_VALUE:
+    *base = val_is(s.tail, OP_NIL) ? z : internal(m, "a list that does not end in nil");
+    break;
+  }
+  if (*base == NULL)
+    return NULL;
+  slots = s.count > 0u ? s.count : 1u;
+  heads = arena_alloc(m->arena, (size_t)slots * sizeof *heads);
+  if (heads == NULL) {
+    *base = NULL;
+    oom(m);
+    return NULL;
+  }
+  heads[0] = NULL;
+  for (i = 0u; i < s.count; i++)
+    heads[i] = s.cells[i]->args[0];
+  *count = (uint64_t)s.count;
+  return heads;
+}
+
+const Value *const *rt_map_view(Machine *m, const Value *mp, uint64_t *count) {
+  static const Value *const EMPTY_MAP[1] = { NULL };
+  uint32_t entries;
+  if (m == NULL || mp == NULL || count == NULL)
+    return NULL;
+  *count = 0u;
+  if (scrut_of(mp) != SCRUT_VALUE || !val_is(mp, OP_GMAP_OF) || mp->argc % 2u != 0u)
+    return NULL;
+  entries = mp->argc / 2u;
+  if (entries == 0u)
+    return EMPTY_MAP;
+  if (mp->args == NULL)
+    return NULL;
+  *count = (uint64_t)entries;
+  return mp->args;
+}
+
+uint32_t rt_unfold_step(Machine *m, const Value *g, uint64_t left, const Value *seed, const Value *r, const Value **item, const Value **next, const Value **tail) {
+  if (m == NULL || g == NULL || seed == NULL || r == NULL || item == NULL || next == NULL || tail == NULL)
+    return 2u;
+  *item = NULL;
+  *next = NULL;
+  *tail = NULL;
+  if (unfold_end(m, g, left, seed, r, tail))
+    return *tail != NULL ? 1u : 2u;
+  if (!val_is(r, OP_SOME) || r->argc < 1u || r->args[0] == NULL
+      || !val_is(r->args[0], OP_PAIR) || r->args[0]->argc < 2u
+      || r->args[0]->args[0] == NULL || r->args[0]->args[1] == NULL) {
+    internal(m, "an unfold step that is not an Option of a pair");
+    return 2u;
+  }
+  *item = r->args[0]->args[0];
+  *next = r->args[0]->args[1];
+  return 0u;
+}
+
+const Value *rt_list_build(Machine *m, const Value *const *items, uint64_t count, const Value *tail) {
+  uint32_t i;
+  if (m == NULL || tail == NULL)
+    return NULL;
+  if (count > 0u && items == NULL)
+    return NULL;
+  if (count > (uint64_t)UINT32_MAX)
+    return oom(m);
+  for (i = 0u; i < (uint32_t)count; i++) {
+    if (items[i] == NULL)
+      return NULL;
+  }
+  return build_list(m, items, (uint32_t)count, tail);
+}
+
+const Value *rt_nil(Machine *m) {
+  if (m == NULL)
+    return NULL;
+  return constant(m, OP_NIL);
+}
+
+uint32_t rt_ctor_plain(Machine *m, const Value *x, uint32_t family, uint32_t base, uint32_t ncases, uint32_t *inst) {
+  const FamilyInfo *fam;
+  const CtorInfo *ctor;
+  uint32_t bctors;
+  uint32_t i;
+  if (m == NULL || x == NULL || inst == NULL)
+    return 0u;
+  if (scrut_of(x) != SCRUT_VALUE || !val_is(x, OP_CTOR))
+    return 0u;
+  if (x->inst >= m->ctor_count || family >= m->family_count)
+    return 0u;
+  fam = &m->families[family];
+  ctor = &m->ctors[x->inst];
+  if (fam->block_first >= m->family_count || fam->block_count == 0u
+      || fam->block_first + fam->block_count > m->family_count)
+    return 0u;
+  if (m->families[fam->block_first].first_ctor != base)
+    return 0u;
+  bctors = block_ctors(m, fam);
+  if (ctor->family != family || x->inst < base || x->inst - base >= ncases || x->inst - base >= bctors)
+    return 0u;
+  if (ctor->interval_count != 0u || x->argc != fam->param_count + ctor->field_count)
+    return 0u;
+  for (i = 0u; i < ctor->field_count; i++) {
+    if (!ctor->fields[i].recursive && !ctor->fields[i].fun && ctor->fields[i].path)
+      return 0u;
+  }
+  *inst = x->inst;
+  return 1u;
+}
+
+const Value *rt_arg(Machine *m, const Value *x, uint32_t k) {
+  if (m == NULL || x == NULL)
+    return NULL;
+  if (x->args == NULL || k >= x->argc)
+    return internal(m, "a native argument index out of range");
+  return x->args[k];
+}
+
+const Value *rt_fold_node(Machine *m, uint32_t family, const Value *const *cases, uint32_t ncases, const Value *x) {
+  uint32_t i;
+  if (m == NULL || cases == NULL || x == NULL)
+    return NULL;
+  if (family >= m->family_count)
+    return internal(m, "a fold of a value that is not in the family");
+  if (ncases == UINT32_MAX || (m->families[family].block_count > 1u && ncases < m->families[family].block_count))
+    return internal(m, "a fold with invalid case count");
+  for (i = 0u; i <= ncases; i++) {
+    if (cases[i] == NULL)
+      return NULL;
+  }
+  return fold_family(m, family, cases, ncases, x);
+}
+
+const Value *rt_fold_fun(Machine *m, uint32_t family, const Value *const *cases, uint32_t ncases, uint32_t inst, uint32_t field, const Value *k) {
+  const CtorInfo *ctor;
+  uint32_t target;
+  uint32_t i;
+  if (m == NULL || cases == NULL || k == NULL)
+    return NULL;
+  if (family >= m->family_count || inst >= m->ctor_count)
+    return internal(m, "an out-of-range native fold field");
+  ctor = &m->ctors[inst];
+  if (ctor->family != family || field >= ctor->field_count || !ctor->fields[field].fun)
+    return internal(m, "an out-of-range native fold field");
+  target = field_sort(&ctor->fields[field], family);
+  if (target >= m->family_count || ncases == UINT32_MAX
+      || (m->families[target].block_count > 1u && ncases < m->families[target].block_count))
+    return internal(m, "a fold with invalid case count");
+  for (i = 0u; i <= ncases; i++) {
+    if (cases[i] == NULL)
+      return NULL;
+  }
+  return fold_fun_field(m, family, cases, ncases, &ctor->fields[field], k);
+}
+
+const Value **rt_slots(Machine *m, uint32_t n) {
+  uint32_t want;
+  const Value **arr;
+  if (m == NULL)
+    return NULL;
+  want = n > 0u ? n : 1u;
+  if ((size_t)want > SIZE_MAX / sizeof *arr) {
+    oom(m);
+    return NULL;
+  }
+  arr = arena_alloc(m->arena, (size_t)want * sizeof *arr);
+  if (arr == NULL) {
+    oom(m);
+    return NULL;
+  }
+  memset(arr, 0, (size_t)want * sizeof *arr);
+  return arr;
+}
+
+uint32_t *rt_words(Machine *m, uint32_t n) {
+  uint32_t want;
+  uint32_t *arr;
+  if (m == NULL)
+    return NULL;
+  want = n > 0u ? n : 1u;
+  if ((size_t)want > SIZE_MAX / sizeof *arr) {
+    oom(m);
+    return NULL;
+  }
+  arr = arena_alloc(m->arena, (size_t)want * sizeof *arr);
+  if (arr == NULL) {
+    oom(m);
+    return NULL;
+  }
+  memset(arr, 0, (size_t)want * sizeof *arr);
+  return arr;
+}
+
 const Value *closure_apply(Machine *m, const Value *binder, const Value *arg) {
   const Env *env;
   if (binder == NULL || arg == NULL)
     return NULL;
+  if (binder->tag == CLOS_NATIVE)
+    return native_apply(m, binder, arg);
   if (binder->tag != CLOS_CORE)
     return kan_apply(m, binder, arg);
   if (binder->body == NULL)
@@ -1105,7 +1519,12 @@ static Core *new_core(Machine *m, CoreKind kind);
 /* The sort of the recursive or function field FIELD of a constructor of
    FAMILY: the head of its type (or Pi codomain), a sort of the block (S6). */
 static uint32_t field_sort(const FieldInfo *field, uint32_t family) {
-  const Core *t = field->path ? field->type->b : field->type;
+  const Core *t;
+  if (field->has_sort)
+    return field->sort;
+  if (field->type == NULL)
+    return family;
+  t = field->path ? field->type->b : field->type;
   while (field->fun && t != NULL && t->kind == CORE_PI)
     t = t->b;
   return t != NULL && t->kind == CORE_OP && t->op == OP_FAMILY ? t->inst : family;
@@ -1785,60 +2204,6 @@ static const Value *bool_val(Machine *m, int yes) {
   return constant(m, yes ? OP_BOOL_TRUE : OP_BOOL_FALSE);
 }
 
-static const Value *reduce_bool_not(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  if (blocked(m, a[0], OP_BOOL_NOT, 0, 0, a, n, &out))
-    return out;
-  if (val_is(a[0], OP_BOOL_TRUE))
-    return bool_val(m, 0);
-  if (val_is(a[0], OP_BOOL_FALSE))
-    return bool_val(m, 1);
-  return internal(m, "boolNot of a value that is not a Bool");
-}
-
-static const Value *reduce_bool_and(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  if (blocked(m, a[0], OP_BOOL_AND, 0, 0, a, n, &out))
-    return out;
-  if (val_is(a[0], OP_BOOL_FALSE))
-    return bool_val(m, 0);
-  if (val_is(a[0], OP_BOOL_TRUE))
-    return a[1];
-  return internal(m, "boolAnd of a value that is not a Bool");
-}
-
-static const Value *reduce_bool_or(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  if (blocked(m, a[0], OP_BOOL_OR, 0, 0, a, n, &out))
-    return out;
-  if (val_is(a[0], OP_BOOL_TRUE))
-    return bool_val(m, 1);
-  if (val_is(a[0], OP_BOOL_FALSE))
-    return a[1];
-  return internal(m, "boolOr of a value that is not a Bool");
-}
-
-static const Value *reduce_bool_eq(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  if (blocked(m, a[0], OP_BOOL_EQ, 0, 0, a, n, &out) || blocked(m, a[1], OP_BOOL_EQ, 0, 0, a, n, &out))
-    return out;
-  if ((!val_is(a[0], OP_BOOL_TRUE) && !val_is(a[0], OP_BOOL_FALSE)) ||
-      (!val_is(a[1], OP_BOOL_TRUE) && !val_is(a[1], OP_BOOL_FALSE)))
-    return internal(m, "boolEq of a value that is not a Bool");
-  return bool_val(m, a[0]->op == a[1]->op);
-}
-
-static const Value *reduce_bool_if(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  if (blocked(m, a[0], OP_BOOL_IF, 0, 0, a, n, &out))
-    return out;
-  if (val_is(a[0], OP_BOOL_TRUE))
-    return a[1];
-  if (val_is(a[0], OP_BOOL_FALSE))
-    return a[2];
-  return internal(m, "boolIf of a value that is not a Bool");
-}
-
 static const Value *reduce_int_neg(Machine *m, const Value *const *a, uint32_t n) {
   const Value *out;
   if (blocked(m, a[0], OP_INT_NEG, 0, 0, a, n, &out))
@@ -1942,46 +2307,6 @@ static int list_closed(Machine *m, Op op, const Value *xs, const Value *const *a
   return 0;
 }
 
-/* listLen xs: the cell count of XS. */
-static const Value *reduce_list_len(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  Spine s;
-  return list_closed(m, OP_LIST_LEN, a[0], a, n, &s, &out) ? val_nat(m, s.count) : out;
-}
-
-/* listAppend xs ys: the cells of XS, then YS. */
-static const Value *reduce_list_append(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *acc = a[1];
-  Spine s;
-  uint32_t i;
-  if (!list_closed(m, OP_LIST_APPEND, a[0], a, n, &s, &acc))
-    return acc;
-  acc = a[1];
-  for (i = s.count; i > 0 && acc != NULL; i--)
-    acc = make(m, VAL_OP, OP_CONS, 0, 2, s.cells[i - 1u]->args[0], acc, NULL);
-  return acc;
-}
-
-/* listGet xs i: some of the item at the index I (from 0), or none when I
-   is not below the length (E-4). One fuel step for each cell passed. */
-static const Value *reduce_list_get(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *xs = a[0];
-  const Value *out;
-  uint64_t i;
-  if (blocked(m, xs, OP_LIST_GET, 0, 0, a, n, &out) || blocked(m, a[1], OP_LIST_GET, 0, 0, a, n, &out))
-    return out;
-  for (i = a[1]->nat; i > 0 && val_is(xs, OP_CONS); i--) {
-    if (!spend(m, 1))
-      return NULL;
-    xs = xs->args[1];
-  }
-  if (val_is(xs, OP_CONS))
-    return make(m, VAL_OP, OP_SOME, 0, 1, xs->args[0], NULL, NULL);
-  if (blocked(m, xs, OP_LIST_GET, 0, 0, a, n, &out))
-    return out;
-  return val_is(xs, OP_NIL) ? constant(m, OP_NONE) : internal(m, "a list that does not end in nil");
-}
-
 /* S4 B1 Bytes ops and B3 Text ops (U4). Each op is total. Fuel: one step
    for the call and one step for each 16 bytes that the op reads or writes. */
 static int spend_bytes(Machine *m, uint64_t len) {
@@ -2002,51 +2327,9 @@ static void bytes_copy(unsigned char *dst, const unsigned char *src, size_t len)
     memcpy(dst, src, len);
 }
 
-static int bytes_same(const unsigned char *x, const unsigned char *y, size_t len) {
-  return len == 0 || memcmp(x, y, len) == 0;
-}
-
 /* The bytes of V from the offset POS (POS is not above the length). */
 static const unsigned char *bytes_at(const Value *v, size_t pos) {
   return pos == 0 ? v->bytes : v->bytes + pos;
-}
-
-/* Unsigned byte order, then the length: the order of the Map keys. For
-   Text it is the code point order. */
-static int bytes_order(const Value *x, const Value *y) {
-  size_t min = x->byte_len < y->byte_len ? x->byte_len : y->byte_len;
-  int c = min == 0 ? 0 : memcmp(x->bytes, y->bytes, min);
-  if (c != 0)
-    return c;
-  if (x->byte_len == y->byte_len)
-    return 0;
-  return x->byte_len < y->byte_len ? -1 : 1;
-}
-
-/* The width of the code point of the Text S at POS. A Text is valid
-   UTF-8; the width 1 for a bad byte keeps each loop finite. */
-static size_t text_width(const unsigned char *s, size_t len, size_t pos) {
-  uint32_t cp = 0;
-  size_t w = utf8_step(s, len, pos, &cp);
-  return w == 0 ? 1u : w;
-}
-
-/* The code point count of S[0..LEN). */
-static uint64_t text_count(const unsigned char *s, size_t len) {
-  uint64_t count = 0;
-  size_t pos;
-  for (pos = 0; pos < len; pos += text_width(s, len, pos))
-    count++;
-  return count;
-}
-
-/* The byte offset of the code point index CP in S[0..LEN): LEN when CP is
-   not below the code point count. */
-static size_t text_offset(const unsigned char *s, size_t len, uint64_t cp) {
-  size_t pos = 0;
-  for (; cp > 0 && pos < len; cp--)
-    pos += text_width(s, len, pos);
-  return pos;
 }
 
 /* 1 when one of the N arguments stops the op OP: OUT is the stuck op. */
@@ -2058,355 +2341,8 @@ static int text_blocked(Machine *m, Op op, const Value *const *a, uint32_t n, co
   return 0;
 }
 
-/* The first offset AT at or after FROM where the not-empty NEEDLE is in
-   HAY. 1 = found, 0 = not found, -1 = a fuel refusal. A match of valid
-   UTF-8 in valid UTF-8 starts at a code point: the first byte of NEEDLE
-   is not a continuation byte. */
-static int text_search(Machine *m, const Value *hay, const Value *needle, size_t from, size_t *at) {
-  size_t i;
-  for (i = from; i <= hay->byte_len && needle->byte_len <= hay->byte_len - i; i++) {
-    if (hay->bytes[i] != needle->bytes[0])
-      continue;
-    if (!spend_bytes(m, needle->byte_len))
-      return -1;
-    if (bytes_same(hay->bytes + i, needle->bytes, needle->byte_len)) {
-      *at = i;
-      return 1;
-    }
-  }
-  return 0;
-}
-
 static const Value *some_val(Machine *m, const Value *x) {
   return x == NULL ? NULL : make(m, VAL_OP, OP_SOME, 0, 1, x, NULL, NULL);
-}
-
-/* bytesLen b, textByteLen s, textLen s (the code point count). */
-static const Value *reduce_text_len(Machine *m, Op op, const Value *const *a, uint32_t n) {
-  const Value *out;
-  if (text_blocked(m, op, a, n, &out))
-    return out;
-  if (a[0]->kind != (op == OP_BYTES_LEN ? VAL_BYTES : VAL_TEXT))
-    return internal(m, "a length of a value that is not a Text or a Bytes");
-  if (op != OP_TEXT_LEN)
-    return val_nat(m, a[0]->byte_len);
-  if (!spend_bytes(m, a[0]->byte_len))
-    return NULL;
-  return val_nat(m, text_count(a[0]->bytes, a[0]->byte_len));
-}
-
-/* bytesSlice b start end, textSlice s start end: the range [start, end),
-   clamped to the length. textSlice counts code points, so it does not
-   split one. The result shares the bytes of the subject. */
-static const Value *reduce_text_slice(Machine *m, Op op, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *s = a[0];
-  size_t lo;
-  size_t hi;
-  if (text_blocked(m, op, a, n, &out))
-    return out;
-  if (s->kind != (op == OP_BYTES_SLICE ? VAL_BYTES : VAL_TEXT) || a[1]->kind != VAL_NAT || a[2]->kind != VAL_NAT)
-    return internal(m, "a slice with a wrong argument");
-  if (op == OP_TEXT_SLICE) {
-    if (!spend_bytes(m, s->byte_len))
-      return NULL;
-    lo = text_offset(s->bytes, s->byte_len, a[1]->nat);
-    hi = a[2]->nat <= a[1]->nat ? lo : lo + text_offset(bytes_at(s, lo), s->byte_len - lo, a[2]->nat - a[1]->nat);
-    return val_text(m, bytes_at(s, lo), hi - lo);
-  }
-  lo = a[1]->nat < s->byte_len ? (size_t)a[1]->nat : s->byte_len;
-  hi = a[2]->nat < s->byte_len ? (size_t)a[2]->nat : s->byte_len;
-  return val_bytes(m, bytes_at(s, lo), hi < lo ? 0u : hi - lo);
-}
-
-/* bytesConcat x y, textConcat x y. */
-static const Value *reduce_text_concat(Machine *m, Op op, const Value *const *a, uint32_t n) {
-  const Value *out;
-  ValKind want = op == OP_BYTES_CONCAT ? VAL_BYTES : VAL_TEXT;
-  unsigned char *p;
-  size_t len;
-  if (text_blocked(m, op, a, n, &out))
-    return out;
-  if (a[0]->kind != want || a[1]->kind != want)
-    return internal(m, "a concatenation of a value that is not a Text or a Bytes");
-  if (a[0]->byte_len == 0)
-    return a[1];
-  if (a[1]->byte_len == 0)
-    return a[0];
-  if (a[0]->byte_len > SIZE_MAX - a[1]->byte_len)
-    return oom(m);
-  len = a[0]->byte_len + a[1]->byte_len;
-  if (!spend_bytes(m, len))
-    return NULL;
-  p = text_buf(m, len);
-  if (p == NULL)
-    return NULL;
-  bytes_copy(p, a[0]->bytes, a[0]->byte_len);
-  bytes_copy(p + a[0]->byte_len, a[1]->bytes, a[1]->byte_len);
-  return want == VAL_TEXT ? val_text(m, p, len) : val_bytes(m, p, len);
-}
-
-/* bytesEq, bytesLt, textEq, textLt, textStartsWith prefix s,
-   textEndsWith suffix s. */
-static const Value *reduce_text_test(Machine *m, Op op, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *x = a[0];
-  const Value *y = a[1];
-  ValKind want = op == OP_BYTES_EQ || op == OP_BYTES_LT ? VAL_BYTES : VAL_TEXT;
-  if (text_blocked(m, op, a, n, &out))
-    return out;
-  if (x->kind != want || y->kind != want)
-    return internal(m, "a comparison of a value that is not a Text or a Bytes");
-  if (!spend_bytes(m, x->byte_len < y->byte_len ? x->byte_len : y->byte_len))
-    return NULL;
-  if (op == OP_BYTES_EQ || op == OP_TEXT_EQ)
-    return bool_val(m, bytes_order(x, y) == 0);
-  if (op == OP_BYTES_LT || op == OP_TEXT_LT)
-    return bool_val(m, bytes_order(x, y) < 0);
-  if (x->byte_len > y->byte_len)
-    return bool_val(m, 0);
-  if (op == OP_TEXT_STARTS_WITH)
-    return bool_val(m, bytes_same(y->bytes, x->bytes, x->byte_len));
-  return bool_val(m, bytes_same(bytes_at(y, y->byte_len - x->byte_len), x->bytes, x->byte_len));
-}
-
-/* textToBytes s. bytesToText b: some when B is valid UTF-8, else none (E-5).
-   bytesUtf8Error b: none when valid, else some (pair offset truncated). */
-static const Value *reduce_text_bytes(Machine *m, Op op, const Value *const *a, uint32_t n) {
-  const Value *out;
-  if (text_blocked(m, op, a, n, &out))
-    return out;
-  if (a[0]->kind != (op == OP_TEXT_TO_BYTES ? VAL_TEXT : VAL_BYTES))
-    return internal(m, "a Text and Bytes bridge on a wrong value");
-  if (op == OP_TEXT_TO_BYTES)
-    return val_bytes(m, a[0]->bytes, a[0]->byte_len);
-  if (!spend_bytes(m, a[0]->byte_len))
-    return NULL;
-  if (op == OP_BYTES_UTF8_ERROR) {
-    size_t off = 0u;
-    int trunc = 0;
-    if (utf8_check(a[0]->bytes, a[0]->byte_len, &off, &trunc))
-      return constant(m, OP_NONE);
-    return some_val(m, make(m, VAL_OP, OP_PAIR, 0, 2, val_nat(m, (uint64_t)off), bool_val(m, trunc), NULL));
-  }
-  if (!utf8_valid(a[0]->bytes, a[0]->byte_len))
-    return constant(m, OP_NONE);
-  return some_val(m, val_text(m, a[0]->bytes, a[0]->byte_len));
-}
-
-/* The ASCII white space of textTrim: space, \t, \n, \v, \f, \r. */
-static int ascii_space(unsigned char b) {
-  return b == ' ' || (b >= '\t' && b <= '\r');
-}
-
-/* textTrim s (ASCII white space at the 2 ends), textUpper s, textLower s
-   (ASCII letters only; each other byte stays, so the UTF-8 stays valid). */
-static const Value *reduce_text_map(Machine *m, Op op, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *s = a[0];
-  unsigned char *p;
-  size_t lo = 0;
-  size_t hi;
-  size_t i;
-  if (text_blocked(m, op, a, n, &out))
-    return out;
-  if (s->kind != VAL_TEXT)
-    return internal(m, "a Text operation on a value that is not a Text");
-  if (!spend_bytes(m, s->byte_len))
-    return NULL;
-  if (op == OP_TEXT_TRIM) {
-    hi = s->byte_len;
-    while (lo < hi && ascii_space(s->bytes[lo]))
-      lo++;
-    while (hi > lo && ascii_space(s->bytes[hi - 1u]))
-      hi--;
-    return val_text(m, bytes_at(s, lo), hi - lo);
-  }
-  p = text_buf(m, s->byte_len);
-  if (p == NULL)
-    return NULL;
-  for (i = 0; i < s->byte_len; i++) {
-    unsigned char b = s->bytes[i];
-    int up = op == OP_TEXT_UPPER && b >= 'a' && b <= 'z';
-    int down = op == OP_TEXT_LOWER && b >= 'A' && b <= 'Z';
-    p[i] = up ? (unsigned char)(b - 32u) : down ? (unsigned char)(b + 32u) : b;
-  }
-  return val_text(m, p, s->byte_len);
-}
-
-/* textFind needle s: some of the code point index of the first NEEDLE in
-   S, or none (E-4). An empty NEEDLE is at the index 0. */
-static const Value *reduce_text_find(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  size_t at = 0;
-  int hit;
-  if (text_blocked(m, OP_TEXT_FIND, a, n, &out))
-    return out;
-  if (a[0]->kind != VAL_TEXT || a[1]->kind != VAL_TEXT)
-    return internal(m, "textFind on a value that is not a Text");
-  if (!spend_bytes(m, a[1]->byte_len))
-    return NULL;
-  hit = a[0]->byte_len == 0 ? 1 : text_search(m, a[1], a[0], 0, &at);
-  if (hit < 0)
-    return NULL;
-  return hit == 0 ? constant(m, OP_NONE) : some_val(m, val_nat(m, text_count(a[1]->bytes, at)));
-}
-
-/* textReplace needle new s: S with each NEEDLE replaced by NEW, from the
-   left, with no overlap. An empty NEEDLE gives S. */
-static const Value *reduce_text_replace(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *nd = a[0];
-  const Value *rp = a[1];
-  const Value *s = a[2];
-  unsigned char *p;
-  size_t count = 0;
-  size_t pos = 0;
-  size_t at = 0;
-  size_t w = 0;
-  size_t total;
-  int hit;
-  if (text_blocked(m, OP_TEXT_REPLACE, a, n, &out))
-    return out;
-  if (nd->kind != VAL_TEXT || rp->kind != VAL_TEXT || s->kind != VAL_TEXT)
-    return internal(m, "textReplace on a value that is not a Text");
-  if (nd->byte_len == 0)
-    return s;
-  if (!spend_bytes(m, s->byte_len))
-    return NULL;
-  for (hit = text_search(m, s, nd, 0, &at); hit > 0; hit = text_search(m, s, nd, at + nd->byte_len, &at))
-    count++;
-  if (hit < 0)
-    return NULL;
-  if (count == 0)
-    return s;
-  if (rp->byte_len != 0 && count > (SIZE_MAX - s->byte_len) / rp->byte_len)
-    return oom(m);
-  total = s->byte_len - count * nd->byte_len + count * rp->byte_len;
-  if (!spend_bytes(m, total))
-    return NULL;
-  p = text_buf(m, total);
-  if (p == NULL)
-    return NULL;
-  for (hit = text_search(m, s, nd, 0, &at); hit > 0; hit = text_search(m, s, nd, pos, &at)) {
-    bytes_copy(p + w, bytes_at(s, pos), at - pos);
-    w += at - pos;
-    bytes_copy(p + w, rp->bytes, rp->byte_len);
-    w += rp->byte_len;
-    pos = at + nd->byte_len;
-  }
-  if (hit < 0)
-    return NULL;
-  bytes_copy(p + w, bytes_at(s, pos), s->byte_len - pos);
-  return val_text(m, p, total);
-}
-
-/* textSplit sep s: the parts of S between each SEP, so
-   textJoin sep (textSplit sep s) is S. An empty SEP gives the code points
-   of S (the empty list for an empty S). A not-empty SEP gives 1 part or
-   more ([""] for an empty S). Each part shares the bytes of S. */
-static const Value *reduce_text_split(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *sep = a[0];
-  const Value *s = a[1];
-  ValBuf items;
-  size_t pos = 0;
-  size_t at = 0;
-  int hit = 0;
-  if (text_blocked(m, OP_TEXT_SPLIT, a, n, &out))
-    return out;
-  if (sep->kind != VAL_TEXT || s->kind != VAL_TEXT)
-    return internal(m, "textSplit on a value that is not a Text");
-  if (!spend_bytes(m, s->byte_len))
-    return NULL;
-  buf_init(&items);
-  if (sep->byte_len == 0) {
-    while (pos < s->byte_len) {
-      size_t w = text_width(s->bytes, s->byte_len, pos);
-      if (!spend(m, 1) || !buf_push(m, &items, val_text(m, s->bytes + pos, w)))
-        return NULL;
-      pos += w;
-    }
-    return build_list(m, items.items, items.count, constant(m, OP_NIL));
-  }
-  for (hit = text_search(m, s, sep, 0, &at); hit > 0; hit = text_search(m, s, sep, pos, &at)) {
-    if (!spend(m, 1) || !buf_push(m, &items, val_text(m, bytes_at(s, pos), at - pos)))
-      return NULL;
-    pos = at + sep->byte_len;
-  }
-  if (hit < 0 || !buf_push(m, &items, val_text(m, bytes_at(s, pos), s->byte_len - pos)))
-    return NULL;
-  return build_list(m, items.items, items.count, constant(m, OP_NIL));
-}
-
-/* textLines s: the lines of S. A line ends at \n; the \r of a \r\n end is
-   not in the line. A last line with no \n is a line; an empty S has no
-   line, and a \n at the end adds no empty line. */
-static const Value *reduce_text_lines(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *s = a[0];
-  ValBuf items;
-  size_t pos = 0;
-  if (text_blocked(m, OP_TEXT_LINES, a, n, &out))
-    return out;
-  if (s->kind != VAL_TEXT)
-    return internal(m, "textLines on a value that is not a Text");
-  if (!spend_bytes(m, s->byte_len))
-    return NULL;
-  buf_init(&items);
-  while (pos < s->byte_len) {
-    size_t end = pos;
-    size_t stop;
-    while (end < s->byte_len && s->bytes[end] != '\n')
-      end++;
-    stop = end < s->byte_len && end > pos && s->bytes[end - 1u] == '\r' ? end - 1u : end;
-    if (!spend(m, 1) || !buf_push(m, &items, val_text(m, s->bytes + pos, stop - pos)))
-      return NULL;
-    pos = end < s->byte_len ? end + 1u : end;
-  }
-  return build_list(m, items.items, items.count, constant(m, OP_NIL));
-}
-
-/* textJoin sep xs: the items of XS with SEP between them. */
-static const Value *reduce_text_join(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *sep = a[0];
-  Spine sp;
-  unsigned char *p;
-  size_t total = 0;
-  size_t w = 0;
-  uint32_t i;
-  if (blocked(m, sep, OP_TEXT_JOIN, 0, 0, a, n, &out) || !list_closed(m, OP_TEXT_JOIN, a[1], a, n, &sp, &out))
-    return out;
-  if (sep->kind != VAL_TEXT)
-    return internal(m, "textJoin with a separator that is not a Text");
-  for (i = 0; i < sp.count; i++) {
-    const Value *item = sp.cells[i]->args[0];
-    size_t add;
-    if (blocked(m, item, OP_TEXT_JOIN, 0, 0, a, n, &out))
-      return out;
-    if (item->kind != VAL_TEXT)
-      return internal(m, "textJoin with an item that is not a Text");
-    add = i == 0 ? 0u : sep->byte_len;
-    if (item->byte_len > SIZE_MAX - add || total > SIZE_MAX - (item->byte_len + add))
-      return oom(m);
-    total += item->byte_len + add;
-  }
-  if (!spend(m, sp.count) || !spend_bytes(m, total))
-    return NULL;
-  p = text_buf(m, total);
-  if (p == NULL)
-    return NULL;
-  for (i = 0; i < sp.count; i++) {
-    const Value *item = sp.cells[i]->args[0];
-    if (i != 0) {
-      bytes_copy(p + w, sep->bytes, sep->byte_len);
-      w += sep->byte_len;
-    }
-    bytes_copy(p + w, item->bytes, item->byte_len);
-    w += item->byte_len;
-  }
-  return val_text(m, p, total);
 }
 
 /* The fuel of a decimal conversion of LEN digits or limbs: it is
@@ -2414,48 +2350,6 @@ static const Value *reduce_text_join(Machine *m, const Value *const *a, uint32_t
 static int spend_square(Machine *m, uint64_t len) {
   uint64_t cost = len > 4096u ? EVAL_FUEL_STEPS : len * len + 1u;
   return spend(m, cost > EVAL_FUEL_STEPS ? EVAL_FUEL_STEPS : cost);
-}
-
-/* intToText x: the canonical decimal of X ("-" then digits for x < 0). */
-static const Value *reduce_int_to_text(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  char *dec = NULL;
-  size_t len = 0;
-  if (text_blocked(m, OP_INT_TO_TEXT, a, n, &out))
-    return out;
-  if (a[0]->kind != VAL_INT)
-    return internal(m, "intToText on a value that is not an Int");
-  if (!spend_square(m, a[0]->bigint.len))
-    return NULL;
-  if (!bigint_to_dec(m->arena, &a[0]->bigint, &dec, &len))
-    return oom(m);
-  return val_text(m, (const unsigned char *)dec, len);
-}
-
-/* textToInt s: some of the Int for a strict decimal S (an optional "-",
-   then 1 ASCII digit or more; no "+", no white space), else none (E-5). */
-static const Value *reduce_text_to_int(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  const Value *s = a[0];
-  BigInt bi;
-  size_t i;
-  size_t first;
-  int no_mem = 0;
-  if (text_blocked(m, OP_TEXT_TO_INT, a, n, &out))
-    return out;
-  if (s->kind != VAL_TEXT)
-    return internal(m, "textToInt on a value that is not a Text");
-  first = s->byte_len != 0 && s->bytes[0] == '-' ? 1u : 0u;
-  if (s->byte_len == first)
-    return constant(m, OP_NONE);
-  for (i = first; i < s->byte_len; i++)
-    if (s->bytes[i] < '0' || s->bytes[i] > '9')
-      return constant(m, OP_NONE);
-  if (!spend_square(m, s->byte_len / 9u + 1u))
-    return NULL;
-  if (!bigint_parse_dec(m->arena, (const char *)s->bytes, s->byte_len, &bi, &no_mem))
-    return no_mem ? oom(m) : constant(m, OP_NONE);
-  return some_val(m, val_int(m, bi));
 }
 
 /* S4 B10 (U6, Q-S4-1 (a)): SHA-256, hex and base64. */
@@ -2900,250 +2794,6 @@ static const Value *reduce_proj(Machine *m, uint32_t inst, uint32_t field, const
   return at < x->argc ? x->args[at] : internal(m, "a projection of a missing field");
 }
 
-/* Slice K4a0. The zero value of the word type V: a key with no value gives it. */
-static const Value *kmap_zero(Machine *m, const Value *v) {
-  if (val_is(v, OP_FLAG))
-    return flag(m, 0);
-  return val_is(v, OP_NAT) ? val_nat(m, 0) : internal(m, "a map value type that is not Nat or Flag");
-}
-
-static int kmap_is_zero(const Value *v) {
-  return (v->kind == VAL_NAT && v->nat == 0u) || val_is(v, OP_FLAG_NO);
-}
-
-/* -1, 0 or 1. A key is a Nat. */
-static int kmap_cmp(const Value *a, const Value *b) {
-  return a->nat < b->nat ? -1 : a->nat > b->nat ? 1 : 0;
-}
-
-/* mapGet V m k: the value at K, or the zero value of V. */
-static const Value *reduce_kmap_get(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  uint32_t i;
-  if (blocked(m, a[1], OP_KMAP_GET, 0, 0, a, n, &out) || blocked(m, a[2], OP_KMAP_GET, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(a[1], OP_KMAP_OF))
-    return internal(m, "a mapGet of a value that is not a map");
-  for (i = 0; i + 1u < a[1]->argc; i += 2u) {
-    if (kmap_cmp(a[1]->args[i], a[2]) == 0)
-      return a[1]->args[i + 1u];
-  }
-  return kmap_zero(m, a[0]);
-}
-
-/* mapSet V m k v: the map with V at K. The keys stay in order and a zero
-   value removes the key, so the form is canonical and conversion is
-   structural. */
-static const Value *reduce_kmap_set(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *map = a[1];
-  const Value **items;
-  const Value *out;
-  uint32_t count = 0;
-  uint32_t i;
-  int placed;
-  if (blocked(m, map, OP_KMAP_SET, 0, 0, a, n, &out) || blocked(m, a[2], OP_KMAP_SET, 0, 0, a, n, &out) || blocked(m, a[3], OP_KMAP_SET, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(map, OP_KMAP_OF))
-    return internal(m, "a mapSet of a value that is not a map");
-  items = arena_alloc(m->arena, ((size_t)map->argc + 2u) * sizeof *items);
-  if (items == NULL)
-    return oom(m);
-  placed = kmap_is_zero(a[3]);
-  for (i = 0; i + 1u < map->argc; i += 2u) {
-    int order = kmap_cmp(map->args[i], a[2]);
-    if (order > 0 && !placed) {
-      items[count++] = a[2];
-      items[count++] = a[3];
-      placed = 1;
-    }
-    if (order != 0) {
-      items[count++] = map->args[i];
-      items[count++] = map->args[i + 1u];
-    }
-  }
-  if (!placed) {
-    items[count++] = a[2];
-    items[count++] = a[3];
-  }
-  return val_op(m, VAL_OP, OP_KMAP_OF, 0, 0, items, count);
-}
-
-/* Total order on guest Map keys (S4 B2, Q-S4-4 (a)): Nat by u64, Int by
-   bigint_cmp, Text and Bytes by unsigned bytes then length. */
-static int gmap_cmp(const Value *a, const Value *b, int *out) {
-  if (a->kind != b->kind)
-    return 0;
-  if (a->kind == VAL_NAT) {
-    *out = a->nat < b->nat ? -1 : a->nat > b->nat ? 1 : 0;
-    return 1;
-  }
-  if (a->kind == VAL_INT) {
-    *out = bigint_cmp(&a->bigint, &b->bigint);
-    return 1;
-  }
-  if (a->kind == VAL_TEXT || a->kind == VAL_BYTES) {
-    size_t min_len = a->byte_len < b->byte_len ? a->byte_len : b->byte_len;
-    int cmp = min_len == 0u ? 0 : memcmp(a->bytes, b->bytes, min_len);
-    if (cmp != 0)
-      *out = cmp < 0 ? -1 : 1;
-    else
-      *out = a->byte_len < b->byte_len ? -1 : a->byte_len > b->byte_len ? 1 : 0;
-    return 1;
-  }
-  return 0;
-}
-
-/* Binary search for KEY in a sorted OP_GMAP_OF pair array. */
-static int gmap_find(const Value *map, const Value *key, uint32_t *pos, int *found) {
-  uint32_t lo = 0;
-  uint32_t hi = map->argc / 2u;
-  *found = 0;
-  while (lo < hi) {
-    uint32_t mid = lo + (hi - lo) / 2u;
-    int ord = 0;
-    if (!gmap_cmp(map->args[mid * 2u], key, &ord))
-      return 0;
-    if (ord == 0) {
-      *pos = mid;
-      *found = 1;
-      return 1;
-    }
-    if (ord < 0)
-      lo = mid + 1u;
-    else
-      hi = mid;
-  }
-  *pos = lo;
-  return 1;
-}
-
-/* mapInsert m k v: inserts or replaces K with V, keeping sorted order. */
-static const Value *reduce_map_insert(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *map = a[0];
-  const Value *out;
-  const Value **items;
-  uint32_t pos = 0;
-  uint32_t new_argc;
-  int found = 0;
-  if (blocked(m, map, OP_MAP_INSERT, 0, 0, a, n, &out) || blocked(m, a[1], OP_MAP_INSERT, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
-    return internal(m, "a mapInsert of a value that is not a map");
-  if (!spend(m, 1))
-    return NULL;
-  if (!gmap_find(map, a[1], &pos, &found))
-    return internal(m, "a mapInsert with an invalid key");
-  new_argc = found ? map->argc : map->argc + 2u;
-  items = arena_alloc(m->arena, (size_t)new_argc * sizeof *items);
-  if (items == NULL)
-    return oom(m);
-  if (found) {
-    memcpy(items, map->args, (size_t)map->argc * sizeof *items);
-    items[pos * 2u] = a[1];
-    items[pos * 2u + 1u] = a[2];
-  } else {
-    uint32_t before = pos * 2u;
-    uint32_t after = map->argc - before;
-    if (before > 0u)
-      memcpy(items, map->args, (size_t)before * sizeof *items);
-    items[before] = a[1];
-    items[before + 1u] = a[2];
-    if (after > 0u)
-      memcpy(items + before + 2u, map->args + before, (size_t)after * sizeof *items);
-  }
-  return val_op(m, VAL_OP, OP_GMAP_OF, 0, 0, items, new_argc);
-}
-
-/* mapDelete m k: removes K if present; absent key is a no-op. */
-static const Value *reduce_map_delete(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *map = a[0];
-  const Value *out;
-  const Value **items;
-  uint32_t pos = 0;
-  uint32_t new_argc;
-  uint32_t before;
-  uint32_t after;
-  int found = 0;
-  if (blocked(m, map, OP_MAP_DELETE, 0, 0, a, n, &out) || blocked(m, a[1], OP_MAP_DELETE, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
-    return internal(m, "a mapDelete of a value that is not a map");
-  if (!spend(m, 1))
-    return NULL;
-  if (!gmap_find(map, a[1], &pos, &found))
-    return internal(m, "a mapDelete with an invalid key");
-  if (!found)
-    return map;
-  new_argc = map->argc - 2u;
-  if (new_argc == 0u)
-    return val_op(m, VAL_OP, OP_GMAP_OF, 0, 0, NULL, 0u);
-  items = arena_alloc(m->arena, (size_t)new_argc * sizeof *items);
-  if (items == NULL)
-    return oom(m);
-  before = pos * 2u;
-  after = new_argc - before;
-  if (before > 0u)
-    memcpy(items, map->args, (size_t)before * sizeof *items);
-  if (after > 0u)
-    memcpy(items + before, map->args + before + 2u, (size_t)after * sizeof *items);
-  return val_op(m, VAL_OP, OP_GMAP_OF, 0, 0, items, new_argc);
-}
-
-/* mapLookup m k: some v if found, else none (E-4). */
-static const Value *reduce_map_lookup(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *map = a[0];
-  const Value *out;
-  uint32_t pos = 0;
-  int found = 0;
-  if (blocked(m, map, OP_MAP_LOOKUP, 0, 0, a, n, &out) || blocked(m, a[1], OP_MAP_LOOKUP, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
-    return internal(m, "a mapLookup of a value that is not a map");
-  if (!spend(m, 1))
-    return NULL;
-  if (!gmap_find(map, a[1], &pos, &found))
-    return internal(m, "a mapLookup with an invalid key");
-  return found ? make(m, VAL_OP, OP_SOME, 0, 1, map->args[pos * 2u + 1u], NULL, NULL) : constant(m, OP_NONE);
-}
-
-/* mapFold f z m: right fold over ascending keys, f k0 v0 (f k1 v1 (... z)),
-   matching fold on List so cons k acc yields ascending keys in O(n). */
-static const Value *reduce_map_fold(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *map = a[2];
-  const Value *out;
-  const Value *acc;
-  uint32_t i;
-  if (blocked(m, map, OP_MAP_FOLD, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
-    return internal(m, "a mapFold of a value that is not a map");
-  acc = a[1];
-  for (i = map->argc; i >= 2u && acc != NULL; i -= 2u) {
-    const Value *step;
-    if (!spend(m, 1))
-      return NULL;
-    step = apply_value(m, a[0], map->args[i - 2u]);
-    if (step == NULL)
-      return NULL;
-    step = apply_value(m, step, map->args[i - 1u]);
-    if (step == NULL)
-      return NULL;
-    acc = apply_value(m, step, acc);
-  }
-  return acc;
-}
-
-/* mapSize m: number of entries as Nat. */
-static const Value *reduce_map_size(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *map = a[0];
-  const Value *out;
-  if (blocked(m, map, OP_MAP_SIZE, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
-    return internal(m, "a mapSize of a value that is not a map");
-  return val_nat(m, map->argc / 2u);
-}
-
 /* S4 B5 (U6, Q-S4-1 (a), Q-S4-7 (a)): strict RFC 8259 JSON ops, sink and
    canonical printer. */
 static int is_json_val(const Value *v) {
@@ -3228,7 +2878,7 @@ static const Value *reduce_json_field(Machine *m, const Value *const *a, uint32_
     return internal(m, "jsonField on an object that is not a Map");
   if (!spend(m, 1))
     return NULL;
-  if (!gmap_find(map, a[1], &pos, &found))
+  if (!ev_gmap_find(map, a[1], &pos, &found))
     return internal(m, "jsonField with an invalid key");
   return found ? some_val(m, map->args[pos * 2u + 1u]) : constant(m, OP_NONE);
 }
@@ -3456,7 +3106,7 @@ static int jsink_obj_find(const JsonObj *o, const Value *key, uint32_t *pos) {
   while (lo < hi) {
     uint32_t mid = lo + (hi - lo) / 2u;
     int ord = 0;
-    gmap_cmp(o->items[mid * 2u], key, &ord);
+    ev_gmap_cmp(o->items[mid * 2u], key, &ord);
     if (ord == 0) {
       *pos = mid;
       return 1;
@@ -4878,6 +4528,7 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
     return apply_value(m, apply_value(m, domain_def(m, "Equiv"), a[1]), closure_apply(m, a[0], ival_neg(m, r)));
   case CLOS_SCRIPT_BIND:
     return script_bind_apply(m, a[0], a[1], a[2], r);
+  case CLOS_NATIVE:
   case CLOS_CORE:
     break;
   }
@@ -6292,9 +5943,9 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_SYSTEM:
     return system_value(m, a, n);
   case OP_KMAP_GET:
-    return reduce_kmap_get(m, a, n);
+    return ops_kmap_get(m, a, n);
   case OP_KMAP_SET:
-    return reduce_kmap_set(m, a, n);
+    return ops_kmap_set(m, a, n);
   case OP_FIRST:
     return reduce_part(m, op, a, n, OP_PAIR, 0);
   case OP_SECOND:
@@ -6366,15 +6017,15 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_UNGLUE:
     return reduce_unglue(m, a, n);
   case OP_BOOL_NOT:
-    return reduce_bool_not(m, a, n);
+    return ops_bool_not(m, a, n);
   case OP_BOOL_AND:
-    return reduce_bool_and(m, a, n);
+    return ops_bool_and(m, a, n);
   case OP_BOOL_OR:
-    return reduce_bool_or(m, a, n);
+    return ops_bool_or(m, a, n);
   case OP_BOOL_EQ:
-    return reduce_bool_eq(m, a, n);
+    return ops_bool_eq(m, a, n);
   case OP_BOOL_IF:
-    return reduce_bool_if(m, a, n);
+    return ops_bool_if(m, a, n);
   case OP_INT_NEG:
     return reduce_int_neg(m, a, n);
   case OP_INT_ADD:
@@ -6392,60 +6043,60 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_INT_TO_NAT:
     return reduce_int_to_nat(m, a, n);
   case OP_LIST_LEN:
-    return reduce_list_len(m, a, n);
+    return ops_list_len(m, a, n);
   case OP_LIST_APPEND:
-    return reduce_list_append(m, a, n);
+    return ops_list_append(m, a, n);
   case OP_LIST_GET:
-    return reduce_list_get(m, a, n);
+    return ops_list_get(m, a, n);
   case OP_MAP_INSERT:
-    return reduce_map_insert(m, a, n);
+    return ops_map_insert(m, a, n);
   case OP_MAP_DELETE:
-    return reduce_map_delete(m, a, n);
+    return ops_map_delete(m, a, n);
   case OP_MAP_LOOKUP:
-    return reduce_map_lookup(m, a, n);
+    return ops_map_lookup(m, a, n);
   case OP_MAP_FOLD:
-    return reduce_map_fold(m, a, n);
+    return ops_map_fold(m, a, n);
   case OP_MAP_SIZE:
-    return reduce_map_size(m, a, n);
+    return ops_map_size(m, a, n);
   case OP_BYTES_LEN:
   case OP_TEXT_LEN:
   case OP_TEXT_BYTE_LEN:
-    return reduce_text_len(m, op, a, n);
+    return ops_text_len(m, op, a, n);
   case OP_BYTES_SLICE:
   case OP_TEXT_SLICE:
-    return reduce_text_slice(m, op, a, n);
+    return ops_text_slice(m, op, a, n);
   case OP_BYTES_CONCAT:
   case OP_TEXT_CONCAT:
-    return reduce_text_concat(m, op, a, n);
+    return ops_text_concat(m, op, a, n);
   case OP_BYTES_EQ:
   case OP_BYTES_LT:
   case OP_TEXT_EQ:
   case OP_TEXT_LT:
   case OP_TEXT_STARTS_WITH:
   case OP_TEXT_ENDS_WITH:
-    return reduce_text_test(m, op, a, n);
+    return ops_text_test(m, op, a, n);
   case OP_TEXT_TO_BYTES:
   case OP_BYTES_TO_TEXT:
   case OP_BYTES_UTF8_ERROR:
-    return reduce_text_bytes(m, op, a, n);
+    return ops_text_bytes(m, op, a, n);
   case OP_TEXT_TRIM:
   case OP_TEXT_UPPER:
   case OP_TEXT_LOWER:
-    return reduce_text_map(m, op, a, n);
+    return ops_text_map(m, op, a, n);
   case OP_TEXT_FIND:
-    return reduce_text_find(m, a, n);
+    return ops_text_find(m, a, n);
   case OP_TEXT_REPLACE:
-    return reduce_text_replace(m, a, n);
+    return ops_text_replace(m, a, n);
   case OP_TEXT_SPLIT:
-    return reduce_text_split(m, a, n);
+    return ops_text_split(m, a, n);
   case OP_TEXT_LINES:
-    return reduce_text_lines(m, a, n);
+    return ops_text_lines(m, a, n);
   case OP_TEXT_JOIN:
-    return reduce_text_join(m, a, n);
+    return ops_text_join(m, a, n);
   case OP_INT_TO_TEXT:
-    return reduce_int_to_text(m, a, n);
+    return ops_int_to_text(m, a, n);
   case OP_TEXT_TO_INT:
-    return reduce_text_to_int(m, a, n);
+    return ops_text_to_int(m, a, n);
   case OP_PAT_MATCH_WHOLE:
   case OP_PAT_MATCH_PREFIX:
   case OP_PAT_FIND:
@@ -7491,3 +7142,37 @@ int value_print(Machine *m, const char *const *names, uint32_t name_count, const
   print_value(&p, v, 0);
   return !p.full && !m->diag->set;
 }
+
+/* Private helper exports for front/ops.c (front/eval_int.h, S6 U4). */
+const Value *ev_oom(Machine *m) { return oom(m); }
+const Value *ev_internal(Machine *m, const char *what) { return internal(m, what); }
+int ev_spend(Machine *m, uint64_t steps) { return spend(m, steps); }
+int ev_spend_bytes(Machine *m, uint64_t len) { return spend_bytes(m, len); }
+int ev_spend_square(Machine *m, uint64_t len) { return spend_square(m, len); }
+int ev_enter(Machine *m) { return enter(m); }
+Value *ev_new_value(Machine *m, ValKind kind) { return new_value(m, kind); }
+const Value *ev_make(Machine *m, ValKind kind, Op op, uint32_t inst, uint32_t argc, const Value *a, const Value *b, const Value *c) {
+  return make(m, kind, op, inst, argc, a, b, c);
+}
+const Value *ev_constant(Machine *m, Op op) { return constant(m, op); }
+const Value *ev_flag(Machine *m, int yes) { return flag(m, yes); }
+const Value *ev_bool_val(Machine *m, int yes) { return bool_val(m, yes); }
+const Value *ev_some_val(Machine *m, const Value *x) { return some_val(m, x); }
+int ev_blocked(Machine *m, const Value *s, Op op, uint32_t inst, uint32_t field, const Value *const *a, uint32_t n, const Value **out) {
+  return blocked(m, s, op, inst, field, a, n, out);
+}
+int ev_text_blocked(Machine *m, Op op, const Value *const *a, uint32_t n, const Value **out) {
+  return text_blocked(m, op, a, n, out);
+}
+void ev_buf_init(EvValBuf *buf) { buf_init(buf); }
+int ev_buf_push(Machine *m, EvValBuf *buf, const Value *v) { return buf_push(m, buf, v); }
+int ev_spine_of(Machine *m, const Value *xs, EvSpine *out) { return spine_of(m, xs, out); }
+const Value *ev_build_list(Machine *m, const Value *const *items, uint32_t count, const Value *tail) {
+  return build_list(m, items, count, tail);
+}
+int ev_list_closed(Machine *m, Op op, const Value *xs, const Value *const *a, uint32_t n, EvSpine *s, const Value **out) {
+  return list_closed(m, op, xs, a, n, s, out);
+}
+unsigned char *ev_text_buf(Machine *m, size_t len) { return text_buf(m, len); }
+void ev_bytes_copy(unsigned char *dst, const unsigned char *src, size_t len) { bytes_copy(dst, src, len); }
+const unsigned char *ev_bytes_at(const Value *v, size_t pos) { return bytes_at(v, pos); }

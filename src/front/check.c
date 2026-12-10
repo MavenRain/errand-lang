@@ -6456,7 +6456,7 @@ static int print_result(Machine *m, const char *name, const Value *v, FILE *out,
 }
 
 /* T-5 (Q-S2-9 (b), Q-S2-11): a Flag argument of 2 or more is a typed Refused
-   result, as the Wasm entry gives it. Each argument must decode as a Nat
+   result, as the compiled entry gives it. Each argument must decode as a Nat
    first, so a bad text stays EVAL_ARGS. */
 static int refused_call(const Entry *entry, char *const *args) {
   uint32_t i;

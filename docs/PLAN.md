@@ -285,6 +285,92 @@ The S5 rulings (USER 2026-12-07 and 2026-12-08; verbatim labels in
   EOF-framed HTTPS only (R-U8-12 to R-U8-14), and fixture route `/redirect`
   in `test/http-fixture.c` (R-U8-15, awaiting USER confirmation).
 
+The S6 rulings (USER 2026-12-09; verbatim labels in
+`errand-lang-work/USER-ASK.md`, sha256 `9f77414d`; all 21 RULED (a)):
+
+- Q-S6-0 (engine seam and lowering model). RULED (a): closure-converted
+  Core to first-order C99 over the shared evaluator `Value` heap model
+  (`src/front/gen_lower.c`); `Nat` and `Flag` inline `uint64_t`; heap types
+  and S4/S5 ops call the op library through a fixed runtime ABI; a
+  `CLOS_NATIVE` arm in `apply_value` calls native continuations, so
+  `src/run/` stays unchanged.
+- Q-S6-1 (closure form). RULED (a): defunctionalized `Value` records
+  `[lambda id, free vars]` and one generated `apply` switch per module;
+  emitted C has no function pointers.
+- Q-S6-2 (O17 host build). RULED (a): `$(CC)` links `build/langc` and
+  `build/langc-fault` with `libtcc.a`, `build/probe/sqlite3-cc.o` and
+  `build/bearssl-cc/libbearssl.a` (same no-OS-call flags, `nm` check);
+  tools and probes stay on `$(TCC)`.
+- Q-S6-3 (runtime linkage). RULED (a): one runtime source set compiled
+  twice: by `$(CC)` into `langc` and bound into libtcc with `-nostdlib` and
+  an explicit symbol table (runtime ABI plus `memcpy`, `memmove`, `memset`);
+  by `$(TCC)` into an ELF runtime archive linked by `langc build` via
+  `tcc_add_file` (`TCC_OUTPUT_EXE`).
+- Q-S6-4 (libtcc memory and peak). RULED (a): libtcc compiles and relocates
+  before `run_reserve`; `RUN_TCC_BYTES` (`4194304`, 4 MiB) fits inside
+  `RUN_BASE_BYTES` headroom, so `RUN_FIXED_BYTES` (`572208258`) and all
+  `peak=` lines stay unchanged.
+- Q-S6-5 (fuel and depth in native code). RULED (a): native code charges
+  the same per-command `run_grant` at closure calls and loop iterations (at
+  most evaluator work) and checks a depth counter at native closure calls
+  (`EVAL_DEPTH`); limit rows compare by code class.
+- Q-S6-6 (folds and static stack). RULED (a): all folds and unfold compile
+  to loops; tree and mutual-block folds use an explicit post-order work
+  stack in the arena inside one loop; C recursion only at guarded closure
+  calls.
+- Q-S6-7 (oracle and grid scope). RULED (a): evaluator stays selectable as
+  hidden `--engine eval` (`native` default for `run` only); native grid
+  covers the 2114 baseline, `langc run` in memory, all 141 run vectors
+  under both engines, and the 290 B-group vectors natively; 0 mismatches.
+- Q-S6-8 (UB scan). RULED (a): port notary `test/ubtool.c` with marker
+  rename, 21 bad rows, plus narrow-unsigned (`uint8_t`/`uint16_t`) rule and
+  bad row (22 bad rows total); UB scan on every emitted C file; strict
+  UBSan column (`-std=c99 -fsanitize=undefined,integer
+  -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base
+  -fno-sanitize-recover=all`) scoped to emitted C plus `src/` runtime (not
+  `vendor/`).
+- Q-S6-9 (staging and the old IR). RULED (a): stage U3 to port `src/c99.c`
+  and `src/native.c`, switch the 2114 grid to native, and drop Wasm (14
+  paths); u64 IR stays as the fast path (`langc ir`, 2-arg `langc build`)
+  alongside Value-model lowering.
+- Q-S6-10 (CLI forms). RULED (a): both file and `--db PATH` forms for
+  `langc run` and `langc build` in S6.
+- Q-S6-11 (proof and cubical forms). RULED (a): types, proofs and cubical
+  values erase; computational `KMap`, `Fin`, `elim` and `FreeMon` `len`
+  lower through runtime ops; a residual Kan operation on run-time data
+  gives `NATIVE_REFUSE_KAN` (counted; `--engine eval` still runs it).
+- Q-S6-12 (`runStuck` in the two-engine run gate). RULED (a):
+  `test/run/limits.lang runStuck` is an eval-only `RUN_STUCK` row (native
+  exits 126 `NATIVE_REFUSE_KAN`); the other 140 vectors run on both engines
+  with byte-equal stdout, stderr and exit.
+- Q-S6-13 (single-entry `langc build` scope and 2-arg IR form). RULED (a):
+  keep 2-arg `build FILE -o OUT [--c99]` for the 37-file IR grid;
+  single-entry `build FILE ENTRY -o OUT [--c99]` and `--db P build NAME -o
+  OUT [--c99]` accept only program `Entry` defs (`RUN_ENTRY` exit 1).
+- Q-S6-14 (fault-injected run vectors in built-exe gate). RULED (a): build
+  both `build/rt/librt.a` (clean, linked by `langc`) and
+  `build/rt/librt-fault.a` (7 fault-shim `src/run/*.o` plus shared
+  front/BearSSL objects, linked only by `langc-fault`); gate builds and
+  runs 139 runnable vectors plus 2 refusals (141/141) and checks 0
+  fault-shim symbols in `librt.a`.
+- Q-S6-15 (DB `NAME` resolution and closure export). RULED (a): match exact
+  name in `names(namespace='program')` first; else case-insensitive hex
+  prefix of length >= 4 matching 1 `term` row in `defs` (0 not found, >1
+  ambiguous); export transitive dependency closure with synthetic internal
+  names (`dbHashN`) for unnamed historical hashes.
+- Q-S6-16 (`foldNat` and `foldList` in `src/db/export.c`). RULED (a):
+  render `foldNat` and `foldList` as `fold` in `src/db/export.c`; update S3
+  gate Rows 19 and 24 accordingly.
+- Q-S6-17 (U6 red-gate gap, row 2). RULED (a): add U8 gate row `deepFold`
+  (family fold deeper than 2000 expecting `EVAL_DEPTH`) killing `r2-drop-enter`.
+- Q-S6-18 (U6 red-gate gap, row 3). RULED (a): add U8 gate row `fieldOrder`
+  (family ctor with >= 2 fields) killing `r3-field-order`.
+- Q-S6-19 (U6 red-gate gaps, rows 1 and 7). RULED (a): add U8 gate rows
+  `spin` and bounded-alarm `burnOn` killing `r1-drop-spend` and
+  `r7-drop-null-guard`.
+- Q-S6-20 (U7 red controls R1..R8 in U8). RULED (a): promote U7 detectors
+  R1..R8 into the unified `W/s6/u8` mutation runner (24 mutants total).
+
 ## 2. The reading of R1 for a scripting language
 
 A script touches the world, and the world fails. R1 does not forbid that.
@@ -295,14 +381,14 @@ refuses a program that does not handle each arm (ruled in S1):
 | # | Runtime error class | Removal |
 |---|---|---|
 | E-1 | The ten trap sites of the kit (T-1 to T-10 of bylaw-lang and notary-lang `docs/PLAN.md` section 2) | The notary-lang S2 removal, ported (Q-S1-8 (a)). Done in S2: the T-1 to T-10 table below |
-| E-2 | Undefined behavior in the emitted C (signed overflow, shifts out of range, aliasing) | Fixed-width unsigned types only; each shift count is a literal or masked; a UB scan of the emitted C is a gate row |
+| E-2 | Undefined behavior in the emitted C (signed overflow, shifts out of range, aliasing) | Fixed-width unsigned types only; each shift count is a literal or masked; `test/ubtool.c` UB scan over all emitted C plus strict UBSan column in the gate (done in S6, Q-S6-8 (a)) |
 | E-3 | Integer overflow, division by zero | `Int` has arbitrary precision (Q-S1-5 (a)). Division takes a `NonZero` divisor, or the program handles the `Option` result |
 | E-4 | Index out of range, key not found, head of an empty list | Each lookup is total and gives `Option`. There is no partial `head`, `tail` or index |
 | E-5 | Decode failure (UTF-8, JSON, number text) | Each decode gives a sum. For B4 text patterns, a `Pattern A` is a total value, thus there is no pattern text to refuse (Q-S4-8) |
 | E-6 | File system faults (missing, permission, not a directory, disk full, a race with another process) | Each file command gives a sum with one arm for each fault. The checker refuses a match that does not handle each arm |
 | E-7 | Process faults (spawn failure, nonzero exit, signal, time-out, output too large) | `procRun` and `procPipe` (Q-S5-8 (a)) take a `CmdSpec` argument vector (no shell text, so no quoting errors and no injection), a time-out and output caps, with guest `Bytes` stdin. They give `ProcResult`: `procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver` |
 | E-8 | Divergence | Recursion is structural only. Each loop is a fold over finite data or over a `Nat` fuel. A poll loop has a fuel and a deadline. The B4 text pattern engine is linear in time (no backtracking, Q-S4-8), so each match ends. A server is a cocell (section 3): each step ends |
-| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read or list, process output, `readStdin` per Q-S5-6 (a), HTTP response, system trust bundle; HTTP server request body stays S10 per C3) has a byte cap in the call and an `Over` arm (`capOver` or `procOver`). B11 client request body and `procRun`/`procPipe` stdin are guest `Bytes`. The checker prints `peak = budget + RUN_FIXED_BYTES` (`572208258`), and the runner reserves it before the first effect (Q-S1-6 (a), Q-S5-4 (a); Darwin `mmap` reserves address space and faults pages on write). Folds compile to loops in S6, so the stack depth is static |
+| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read or list, process output, `readStdin` per Q-S5-6 (a), HTTP response, system trust bundle; HTTP server request body stays S10 per C3) has a byte cap in the call and an `Over` arm (`capOver` or `procOver`). B11 client request body and `procRun`/`procPipe` stdin are guest `Bytes`. The checker prints `peak = budget + RUN_FIXED_BYTES` (`572208258`), and the runner reserves it before the first effect (Q-S1-6 (a), Q-S5-4 (a), Q-S6-4 (a); Darwin `mmap` reserves address space and faults pages on write). Folds and unfold compile to loops in S6 (arena post-order stack for trees and mutual blocks; guarded C recursion only at closure calls with `EVAL_DEPTH`, Q-S6-5 (a), Q-S6-6 (a)) |
 | E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each `Entry` declares `entryOnInterrupt : Interrupt -> Script ExitCode` (`sigInt`, `sigTerm`, C1) and `entryCleanupFuel` (C2, Q-S1-7 (b), Q-S5-2 (a)); the runner dispatches `SIGINT` and `SIGTERM` to that arm under `RUN_CLEANUP_FUEL_MAX = 256` and `RUN_CLEANUP_WALL_MS = 5000` ms. `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives `stdioClosed` |
 | E-11 | Database faults (busy, full, corrupt) | Each database call gives a sum (`Ok`, `Busy`, `Full`, `Corrupt`), as notary-lang E-3 |
 | E-12 | Missing environment variable, text that is not UTF-8 in arguments or the environment | `env` gives `Option`. Arguments and environment values are `Bytes`, with a decode sum to `Text` |
@@ -330,7 +416,10 @@ The other mutants of the run verify the structural recursion refusal
 `REFUSE_REC` (M11), the three ported kernel fixes of Q-S2-4 (S4-1, S4-2a,
 S4-2b, S4-3, S4-4a, S4-4b) and the strict W-type rule of Q-S2-1 (W-1,
 W-2a, W-2b, W-3a, W-3b, W-3c, W-4a, W-4b, W-5, W-6a, W-6b, W-6c, W-7,
-W-7a, W-7b, W-7c).
+W-7a, W-7b, W-7c). In S6, `src/c99.c`, `src/front/gen_lower.c`,
+`src/native.c`, `test/ubtool.c` and strict UBSan replaced `src/wasm.c`,
+`test/notraptool.c` and `test/run-wasm.mjs` while keeping all ten trap
+removals (the table above stays as the S2 baseline record).
 
 ## 3. The reading of R4: scripts are a cell monad, servers are its dual
 
@@ -455,19 +544,36 @@ Confirmed groups (`docs/CORPUS.md` section 4):
 
 ## 6. Run targets and the runner
 
-Ruled (Q-S1-9 (a), Q-S5-5 (a)):
+Ruled (Q-S1-9 (a), Q-S5-5 (a), Q-S6-0 to Q-S6-16 (a)):
 
-- S5 adds `langc run FILE NAME [ARGS]` on the evaluator with the `Script`
+- S5 added `langc run FILE NAME [ARGS]` on the evaluator with the `Script`
   runner (`src/run/`, 34-call OS shim table, `sh_mmap` peak reservation,
   world ledger, `SIGINT`/`SIGTERM` handler dispatch, tempdir sweep) and
   `build/langc-fault` (`-DERRAND_FAULT_SHIM=1`).
-- In S6, `langc run FILE|NAME [ARGS]` replaces the evaluator engine below
-  the same verb with Core lowered to C99 compiled and relocated in memory
-  with libtcc, and measures the start time.
-- `langc build NAME -o FILE` writes one executable file through tcc in S6.
-- The kit evaluator (`src/front/eval.c`) is the oracle. The gate runs each
-  grid case on the evaluator and on the native code: 0 mismatches.
-- The kit Wasm writer stays until S6, and S6 removes it (Q-S1-9 (a)).
+- S6 makes native libtcc execution (`TCC_OUTPUT_MEMORY`, `-nostdlib` +
+  explicit runtime symbol table) the default engine of `langc run PROG NAME
+  [ARGS...]` and adds `langc --db PATH run NAME [ARGS...]` (Q-S6-7 (a),
+  Q-S6-10 (a)). Passing `--engine eval` before `run` selects the S5
+  evaluator runner; native start faults and `--db` load errors exit 126
+  with no fallback. `RUN_TCC_BYTES` (`4194304`) comes out of
+  `RUN_BASE_BYTES`, leaving `RUN_FIXED_BYTES` (`572208258`) and `peak=`
+  unchanged (Q-S6-4 (a)).
+- S6 adds standalone native executable builds: `langc build PROG NAME -o
+  OUT [--c99]` and `langc --db PATH build NAME -o OUT [--c99]` link a
+  program `Entry` with `build/rt/librt.a` (or `build/rt/librt-fault.a` for
+  `langc-fault`; `RT_ABI_VERSION 3u`), or emit standalone C99 with `--c99`
+  (Q-S6-3 (a), Q-S6-13 (a), Q-S6-14 (a)). The 2-arg IR form `langc [--kit]
+  build PROG -o OUT [--c99]` stays for the 37-file IR grid (Q-S6-9 (a),
+  Q-S6-13 (a)).
+- DB `NAME` resolution (`--db PATH run` and `--db PATH build`) matches
+  exact name in `names(namespace='program')` first, else a case-insensitive
+  hex prefix of at least 4 hex digits matching 1 `term` row in `defs`,
+  exporting the transitive closure with synthetic internal names for
+  unnamed hashes (Q-S6-15 (a)).
+- The kit evaluator (`src/front/eval.c`) is the oracle. The gate checks
+  evaluator and native parity across the 2114 IR grid, 449 native evals and
+  140 both-engine run rows with 0 mismatches.
+- S6 removed the kit Wasm writer and its tools (14 paths; Q-S1-9 (a)).
 
 ## 7. The agent surface
 
@@ -511,30 +617,63 @@ R2 is met only when agents use the language. The plan (S9):
 | S3 | The codebase database port, the hash of Q-S1-4, `callers`, `type`, `find-by-signature` | export then add gives the same hashes; a rename is one row; the mutants turn rows red |
 | S4 | Base groups B1 to B5 and B10 (check and eval) | the vectors of each group pass in eval |
 | S5 | `Script` (the cell monad), the runner, B6 to B9 and B11, E-5 to E-10 | each fault arm is reached by a test; the peak bound holds; TinyCC builds the TLS library |
-| S6 | Core to C, libtcc in memory, `langc run` and `langc build`; E-2 | UB scan; evaluator and native grid, 0 mismatches |
+| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm removed; E-2 (DONE, staged 2026-12-10) | UB scan, strict UBSan, evaluator and native grid (0 mismatches), 24/24 mutants killed |
 | S7 | The dual: cocells, stdin streams, `langc mcp` | MCP calls answer; each server step ends |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` | `fmt` fixed point; the token table is reproducible |
 | S9 | Adoption (section 8): ports of the top corpus scripts, the agent rules | each port agrees with its old script on the same inputs |
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
-Status 2026-12-08: S0, S1, S2, S3, S4 and S5 are DONE (S5 staged, pending
-commit). S5 gate (`make check` outside the sandbox): exit 0 with 0 failures
-and 0 warnings on `tcc` and strict `cc` (regular and `-DERRAND_FAULT_SHIM=1`;
-check-clang 11 targets, 34 examples, 32 parse refusals, 240 check refusals,
-14 kit-only refusals, 1 time hint, 110 evals, 19 B-group files / 290 vectors
-/ 12 ABI checks, 34 IR lowerings, 48 IR refusals, 4 no-trap modules with 9
-bad rows, 37 valid Wasm modules, 2114 differential cases with 0 mismatches,
-4 probes `PROBE OK` including BearSSL 0.6 built by TinyCC with 0 OS calls in
-`build/bearssl-run/libbearssl.a` verified via `nm`, `db rows: 37 checked`,
-`arm table: 54 checked (36 arms, 5 capOver, 13 codes)`, `run vectors: 141
-checked (15 files, 4 peak)`, 3 regression suites passed, 0 dash hits, peak
-RSS below 4 GB). S5 verification also passed 7 of 7 arm-table red controls,
-37 of 37 S5 mutants killed (0 survivors, 0 buildfail, 0 miss), and the U10
-scratch red control. S4 gate history: 41 of 41 S4 mutants killed; mutants
-`p02` and `p04`, killed by `test/eval/b4-laws.lang t_derived_laws`, cover
-the greedy order and lower count bound of `REP_CS`. Remaining OPEN items
-(wait on a USER decision; do not start without USER instruction):
+Status 2026-12-10: S0, S1, S2, S3, S4, S5 and S6 are DONE (S6 staged,
+pending commit). S6 U8 timed full gate (`make check` outside the sandbox
+under `guard.py --rss-mb 4096 --timeout 1800`,
+`errand-lang-work/s6/u8/gate-u8.log`): exit 0 with `gate: 0 failures` and
+0 compiler warnings (`check-clang` 13 targets, `check-bearssl-nm`,
+`check-rt-nm`) in `440.799 s` wall at `663.8 MB` peak child RSS (`662.6 MB`
+polled): 34 examples, 32 parse refusals, 240 check refusals, 14 kit-only
+refusals, 1 time hint, 110 evals, 19 B-group files / 290 vectors / 12 ABI
+checks, 449 native evals (403 parity, 46 kan, 0 defer, 0 mismatches), 375
+native UB modules (0 violations), 375 native UBSan modules (0 reports), 1
+build check, 34 IR lowerings, 48 IR refusals, 2 IR golden lowerings, 22 UB
+bad rows, 10 spine evals, 37 native IR executables, 41 UB modules, 37 IR
+UBSan modules (0 reports), 2114 differential cases (0 mismatches), 18 irrun
+smoke rows (0 mismatches), `irrun start` median `1032 us`, 4 `PROBE OK`,
+37 DB rows, 54 arm-table rows, 141 run vectors (15 files, 8 peak), 140
+both-engine run rows (0 mismatches, 1 eval-only kan row), 139 built exes (2
+refusals, 0 mismatches, 4 peak), 139/139 C99 UB scans, 139/139 UBSan run
+exes (0 reports, 0 mismatches), `run start` median `1719 us`
+(`fsGlobStar`), `librt.a + librt-fault.a ok`, 28/28 DB run/build checks, 3
+regression suites passed, 0 dash hits, 0 leftover `http-fixture`. S6 U8
+unified mutation pass (`errand-lang-work/s6/u8/red-u8.log`): baseline 23/23
+pass, 24/24 mutants KILLED (0 survived, `u8-m6 check: OK`), `189 s` wall,
+`205 MB` peak. Prior gate history: S5 killed 37/37 mutants plus 7/7
+arm-table red controls; S4 killed 41/41 mutants (`p02` and `p04` cover
+`REP_CS` greedy order and lower count bound).
+
+Residual risks recorded at S6 close (`errand-lang-work/s6/u8/u8-close.md`
+section 5):
+
+1. Gate wall time: `440.799 s` in U8 (`636.9 s` in U7, host-load sensitive,
+   well above S5's `88.6 s` because of 139 built exes, 139 UBSan exes and
+   375 native UBSan modules); keep `--timeout 1800` on `guard.py`.
+2. Mach-O `tcc_error` `exit(1)` paths inside `langc build` (for example
+   codesign failure) are not covered in the gate.
+3. `--db P run` footprint is `+1.9%` (`+4.3 MB`, 225 MiB vs 221 MiB on
+   `peakArena`, far below the 545.7 MiB `peak=` bound); the "equal" claim
+   is near-equal, not exact.
+4. Every Darwin UBSan standalone run link prints `ld: warning: reducing
+   alignment of section __DATA,__common from 0x8000 to 0x4000 because it
+   exceeds segment maximum alignment` (not a gate failure; do not fix
+   without a USER instruction).
+5. `test/ubtool.c` named function pointer declarators (U5 r3b gap):
+   `is_ptr_cast` accepts named function pointer declarators (mitigated
+   because neither `src/c99.c` nor `src/front/gen_lower.c` emits function
+   pointers and `test/fronttool.c` rejects `(*` on `gen_lower.c` output).
+
+Remaining OPEN items (wait on a USER decision; do not start without USER
+instruction):
+
+- `test/ubtool.c` named function pointer declarators (S6 U5 r3b gap).
 - `REP_CS` multi-entry check (S4 U5b/U7 note: 1 start with many entry
   positions into the same `REP_CS`): OPEN, NOT done (the U7 verifier agent
   was stopped by model safeguards).
@@ -543,7 +682,8 @@ the greedy order and lower count bound of `REP_CS`. Remaining OPEN items
 - S5 U8 recorded choices R-U8-1 to R-U8-14 are built as (a), and R-U8-15
   (fixture route `/redirect` in `test/http-fixture.c`, built as (a)) awaits
   USER confirmation.
-The next slice is S6.
+
+The next slice is S7.
 
 ## 10. Open questions for S1
 
@@ -658,5 +798,39 @@ Open S5 item awaiting USER confirmation:
   Choices R-U8-1 to R-U8-14 are recorded as built as (a) in
   `errand-lang-work/USER-ASK.md`.
 
-Open questions for later slices: none new; S6 carries forward O17 (`$(CC)`
-linking `build/langc` with `libtcc.a` and `sqlite3-cc.o`).
+All 21 S6 design questions Q-S6-0 to Q-S6-20 are RULED (a) (2026-12-09,
+USER; details in section 1 and verbatim labels in
+`errand-lang-work/USER-ASK.md`), closing O17 (`$(CC)` linking `build/langc`
+and `build/langc-fault` with `libtcc.a`, `build/probe/sqlite3-cc.o` and
+`build/bearssl-cc/libbearssl.a`):
+
+- Q-S6-0 to Q-S6-11: Value-model C99 over shared `Value` heap with
+  `CLOS_NATIVE` arm; defunctionalized closures (no function pointers); O17
+  `$(CC)` link; dual runtime compilation (`-nostdlib` explicit symbol table
+  for `run`, ELF `librt.a` for `build`); `RUN_TCC_BYTES` within
+  `RUN_BASE_BYTES`; native `run_grant` fuel and `EVAL_DEPTH` guard; loops
+  with arena post-order stack for folds/unfold; hidden `--engine eval`
+  oracle; `test/ubtool.c` + strict UBSan; staged U3 Wasm removal + u64 IR
+  fast path; file and `--db PATH` forms; type/proof/cubical erasure with
+  `NATIVE_REFUSE_KAN` for residual Kan ops.
+- Q-S6-12: `runStuck` eval-only `RUN_STUCK` row (native exits 126
+  `NATIVE_REFUSE_KAN`); other 140 vectors run on both engines.
+- Q-S6-13 to Q-S6-16: 2-arg IR `build` kept and single-entry / `--db`
+  `build` restricted to `Entry` (`RUN_ENTRY` exit 1); `librt.a` +
+  `librt-fault.a` archives with `check-rt-nm`; DB exact-name-first then
+  >= 4 hex prefix lookup with transitive closure export; `foldNat`/`foldList`
+  exported as `fold`.
+- Q-S6-17 to Q-S6-20: U8 gate rows `deepFold`, `fieldOrder`, `spin`,
+  bounded-alarm `burnOn`, and U7 R1..R8 promoted into the unified 24-mutant
+  runner.
+
+Carried OPEN items (wait on a USER decision; do not start without USER
+instruction):
+
+- `test/ubtool.c` named function pointer declarators (S6 U5 r3b gap).
+- `REP_CS` multi-entry check (S4 U5b/U7 note).
+- Q-S4-21 (a), Q-S4-22 (a) and Q-S4-23 (a) (S4 working answers).
+- R-U8-15 (S5 U8 fixture route `/redirect`).
+
+Open questions for later slices: none new; S7 carries dual cocells, stdin
+streams and `langc mcp`.

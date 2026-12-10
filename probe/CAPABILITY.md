@@ -7,6 +7,18 @@ sources and `vendor/sqlite/` were not committed. Driver: `build/langc`
 machine (load average 23.28 at the start, 21.05 at the end), so each wall
 time is an upper bound.
 
+Status 2026-12-10 (S6 complete, staged): S6 removed the seeded Wasm writer
+and its tools (14 paths; `node`, `wasm-validate`, `wasm-objdump` and
+`wat2wasm` removed from `PIN` and `test/gate.sh`; Q-S1-9 (a)), linked
+`build/langc` and `build/langc-fault` with `$(CC)` plus `libtcc.a`,
+`build/probe/sqlite3-cc.o` and `build/bearssl-cc/libbearssl.a` (O17,
+Q-S6-2 (a)), added UB-free C99 lowering (`src/c99.c`,
+`src/front/gen_lower.c`), libtcc execution (`src/native.c`), ELF runtime
+archives (`build/rt/librt.a`, `build/rt/librt-fault.a`,
+`RT_ABI_VERSION 3u`), and `test/ubtool.c` plus strict UBSan (section 13).
+U8 timed full gate: `440.799 s` wall, `663.8 MB` child peak RSS, 0 failures,
+0 warnings. Sections 1 to 10 stay as the S1 seed baseline.
+
 Status 2026-12-07 (S5 U2 complete): S5 U2 pinned and vendored the portable C
 subset of BearSSL 0.6 (`vendor/bearssl/`, 255 `.c` files, 15 headers and
 `LICENSE.txt`, 0 source patches, `PIN`), ran the BearSSL X.509 and crypto
@@ -408,6 +420,107 @@ trust anchor and wrong host name) plus a 1-byte CA mutation red control.
   without forcing RSS to equal the full bound on every run (`SPEC.md`
   section 6.2).
 
+## 13. Slice S6 native backend, runtime archives and gate measurements
+
+Slice S6 (USER rulings Q-S6-0 to Q-S6-20, all (a)) removes Wasm and builds
+the C99/libtcc native backend (`SPEC.md` section 7).
+
+### 13.1 O17 host build and Wasm removal (Q-S6-2 (a), Q-S6-9 (a))
+
+- **O17 `$(CC)` link**: because `libtcc.a` holds Mach-O arm64 objects
+  (section 11.1), `$(CC)` links `build/langc` and `build/langc-fault` with
+  `libtcc.a`, `build/probe/sqlite3-cc.o`, and `build/bearssl-cc/libbearssl.a`
+  (255 portable C files compiled with the same `-DBR_USE_URANDOM=0
+  -DBR_USE_UNIX_TIME=0` flags as `build/bearssl-run/libbearssl.a`).
+- **`check-bearssl-nm`**: `Makefile` verifies 0 OS calls in both
+  `build/bearssl-run/libbearssl.a` (external symbols limited to `_memcmp`,
+  `_memcpy`, `_memmove`, `_memset`, `_strlen`) and
+  `build/bearssl-cc/libbearssl.a` (same 5 plus Darwin `___memcpy_chk`,
+  `___memmove_chk`, `___memset_chk`, `___stack_chk_fail`,
+  `___stack_chk_guard`).
+- **TinyCC targets**: standalone tools (`fronttool`, `pathtool`, `ubtool`,
+  `dbtool`, `http-fixture`), the ELF runtime archives (`librt.a`,
+  `librt-fault.a`) and the `sqlite`, `hash` and `tls` probes stay on
+  `$(TCC)` (with `build/probe/sqlite3.o` and
+  `build/bearssl-run/libbearssl.a`); `libtcc-probe` stays on `$(CC)`.
+- **Wasm removal**: S6 deletes 14 Wasm paths (`src/wasm.c`, `src/wasmop.h`,
+  `test/notraptool.c`, `test/run-wasm.mjs` and the 10 files under
+  `test/notrap/bad/`) and removes `node`, `wasm-validate`, `wasm-objdump`
+  and `wat2wasm` from `PIN` and `test/gate.sh`.
+
+### 13.2 `RUN_TCC_BYTES` and start-time measurements (Q-S6-4 (a))
+
+- **`RUN_TCC_BYTES`**: `langc run` compiles and relocates its C99 module in
+  memory (`TCC_OUTPUT_MEMORY`, `-nostdlib`, explicit runtime symbol table)
+  before `run_reserve`. `src/run/run.h` sets `RUN_TCC_BYTES = 4194304` (4
+  MiB) inside `RUN_BASE_BYTES = RUN_PROC_BYTES (29360128) + RUN_TCC_BYTES
+  (4194304) = 33554432`, so `RUN_FIXED_BYTES = 572208258` and all `peak=`
+  lines stay unchanged.
+- **Measured libtcc delta**: for the largest `test/run` entry
+  (`test/run/fs.lang` `fsGlobStar`, 88,899 bytes of emitted C), the
+  in-process libtcc compile and relocate delta is approximately 1.8 MB
+  (below the 4 MiB cap).
+- **Start-time medians (U8 gate, `errand-lang-work/s6/u8/gate-u8.log`)**:
+  `irrun start` over 37 IR files: median `1032 us`. `run start` for
+  `test/run/fs.lang fsGlobStar` (9 reps): median `1719 us`.
+
+### 13.3 ELF runtime archives, binary sizes and peak RSS / DB footprint (U7, Q-S6-3 (a), Q-S6-14 (a))
+
+Measurements from `errand-lang-work/s6/u7/u7-close.md` section 3
+(`/usr/bin/time -l` on macOS):
+
+- **Runtime archives**: `$(TCC)` builds `build/rt/librt.a` (clean, linked by
+  `langc`, 1,590,054 B) and `build/rt/librt-fault.a` (7 fault-shim
+  `src/run/*.o` plus shared front/BearSSL objects, linked only by
+  `langc-fault`). `make check-rt-nm` checks `rt_run_standalone`,
+  `run_entry`, `U rt_module_apply(rt_main.o)`, 0 fault-shim symbols in
+  `librt.a`, and 0 compiler/SQLite/libtcc/domain symbols in either archive.
+  `src/run/rt_main.c` checks `RT_ABI_VERSION 3u` (`meta[8]`).
+- **Binary sizes**: `env.lang:hello` exe `818992 B`; `fs.lang:fsGlobStar`
+  exe `873952 B`; `build/langc` `2672920 B`; `build/rt/librt.a` `1590054 B`.
+- **`langc build` compile peak**: 14 to 20 MiB (`hello` 14 MiB max RSS;
+  `fsGlobStar` 16 MiB max RSS / 15 MiB footprint; peak vectors 14 to 20
+  MiB).
+- **Peak vectors (built exe vs `langc run` vs `peak=`)**:
+
+| Vector | `peak=` (B) | Built exe footprint | `langc run` native footprint | `langc run` eval footprint |
+|---|---|---|---|---|
+| `peakEmpty` | 572208258 | 1 MiB | 9 MiB | 8 MiB |
+| `peakFull` | 1243296898 | 653 MiB | 667 MiB | 663 MiB |
+| `peakArena` | 572208258 | 209 MiB | 221 MiB | 220 MiB |
+| `peakOver` | 572212354 | 1 MiB | 10 MiB | 8 MiB |
+
+  On all 4 peak vectors the built executable footprint stays below
+  `langc run` and below `peak=`.
+- **`--db P run` footprint vs file mode**: on `peakArena`,
+  `langc --db P run peakArena` measured 225 MiB footprint (140 MiB max RSS)
+  against 221 MiB footprint (203 MiB max RSS) in file mode: `+4.3 MB`
+  (`+1.9%`, near-equal, well below the 545.7 MiB `peak=` bound). The SQLite
+  handle and export arena are freed before `front_load`, but freed heap
+  pages stay counted in macOS footprint.
+
+### 13.4 U8 full gate wall/RSS, UBSan column and Darwin alignment warning (`errand-lang-work/s6/u8/gate-u8.log`)
+
+- **Full timed gate**: `make check` outside the sandbox under
+  `guard.py --rss-mb 4096 --timeout 1800` exited 0 with `gate: 0 failures`
+  and 0 compiler warnings in `440.799 s` wall (host-load sensitive; U7
+  baseline was `636.9 s`, S5 baseline `88.6 s`), peak RSS `663.8 MB` child
+  (`662.6 MB` polled).
+- **UB scan (`test/ubtool.c`) and strict UBSan (Q-S6-8 (a))**: strict
+  UBSan flags `-std=c99 -fsanitize=undefined,integer
+  -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base
+  -fno-sanitize-recover=all` run over emitted C plus `src/` runtime with
+  unsanitized `build/bearssl-cc/libbearssl.a`: `ub modules: 41 checked`,
+  `ub bad rows: 22 checked`, `ubsan: 37 modules, 0 reports`,
+  `native ub: 375 modules, 0 violations`, `native ubsan: 375 modules, 0
+  reports`, `build c99 ub: 139/139 entries passed`, and
+  `run ubsan: 139/139 exes passed, 0 reports, 0 mismatches`.
+- **Darwin UBSan run link alignment warning**: every UBSan standalone run
+  link on Darwin prints `ld: warning: reducing alignment of section
+  __DATA,__common from 0x8000 to 0x4000 because it exceeds segment maximum
+  alignment`. This is a known Darwin linker warning, not a gate failure,
+  and stays untouched without a USER instruction.
+
 ## Consequences for M0
 
 1. A program is one file, and the driver takes one path (section 2). From
@@ -429,17 +542,20 @@ trust anchor and wrong host name) plus a 1-byte CA mutation red control.
 7. The S1 seed had no `add`, `export`, `rename`, `query`, `run`, `fmt`,
    `mcp` or `serve` verb (section 1). S3 added `add`, `export`, `rename`
    and `query` (8 forms). S5 added `langc run` on the evaluator (`Script`
-   runner). Slices S6, S7, S8 and S10 move `langc run` to libtcc in memory,
-   add native `langc build`, and add `mcp`, `fmt` and `serve`.
+   runner). S6 moved `langc run` to libtcc in memory (with `--db PATH` and
+   hidden `--engine eval`), added native standalone `langc build` (file and
+   `--db PATH`, `--c99`) and `irrun`, and removed Wasm. Slices S7, S8 and
+   S10 add `mcp`, `fmt` and `serve`.
 8. SQLite reports `foreign_keys 0` by default (section 11.2). Resolved in
    S3 (`SPEC.md` O16 RULED Q-S3-1): `db_open` in `src/db/db.c` runs
    `PRAGMA foreign_keys = ON` on every open and verifies it reads back 1
    (gate row (4) and mutant m4).
 9. `libtcc.a` holds Mach-O arm64 objects and TinyCC cannot link it directly
-   (section 11.1). When `build/langc` links `libtcc.a` in S6 for `langc run`,
-   `$(CC)` links `build/langc` with `libtcc.a` and a `$(CC)`-compiled
-   `sqlite3.o` (as notary-lang S5), while standalone tools stay on TinyCC
-   (`SPEC.md` O17).
+   (section 11.1). Built in S6 (`SPEC.md` O17, Q-S6-2 (a), section 13.1):
+   `$(CC)` links `build/langc` and `build/langc-fault` with `libtcc.a`,
+   `build/probe/sqlite3-cc.o` and `build/bearssl-cc/libbearssl.a`, while
+   standalone tools, ELF runtime archives and non-libtcc probes stay on
+   TinyCC.
 10. Q-S1-13 (b) admits a native HTTP/HTTPS client backed by a TLS library
     compiled by TinyCC. S5 pinned and integrated BearSSL 0.6 (Q-S5-1 (a),
     section 12): 255 portable C files compile with 0 errors and 0 warnings

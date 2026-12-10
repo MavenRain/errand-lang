@@ -19,6 +19,9 @@ int bigint_cmp(const BigInt *a, const BigInt *b);
 
 /* Returns 1 on success, 0 on OOM. */
 int bigint_from_u64(Arena *arena, uint64_t v, BigInt *out);
+/* Copies LEN little-endian u32 LIMBS into ARENA and normalizes sign and
+   leading zero limbs. Returns 1 on success, 0 on OOM or NULL input. */
+int bigint_from_limbs(Arena *arena, int neg, const uint32_t *limbs, uint32_t len, BigInt *out);
 /* Returns 1 when 0 <= a <= 2^64 - 1, else 0. */
 int bigint_to_u64(const BigInt *a, uint64_t *out);
 

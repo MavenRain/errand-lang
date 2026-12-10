@@ -1,0 +1,30 @@
+-- The red guards of S6 U8 (Q-S6-17, Q-S6-18 and Q-S6-19). Use kit mode:
+-- `langc --kit eval FILE NAME ARG` and `langc --kit --engine native eval FILE NAME ARG`.
+-- A program cannot declare a family (rule R1), so the guards use the
+-- families Size, Tree and ProcResult of domain/domain.lang.
+-- Each guard must give the same result with the two engines.
+--
+-- deepFold makes a Size of depth n with a fold on Nat. Then it folds the
+-- Size. The fold of the Size nests one level for each szS. At n = 2050 the
+-- fold nests deeper than 2000 levels, so the two engines stop with exit 1
+-- and EVAL_DEPTH. In native code, rt_enter is the only depth check in the
+-- family fold loop. If rt_enter goes away, the native fold does not stop.
+def deepFold : (n : Nat) -> Nat := fun (n : Nat) => fold 0 (fun (r : Nat) => r) (fold (fun (s : Size) => szS s) sz0 n)
+--
+-- fieldOrder folds a Tree and a ProcResult with natSub. natSub is not
+-- commutative, so the order of the fields changes the result. fork has two
+-- recursive fields and procTimedOut has two plain Bytes fields.
+-- At n = 10, the Tree is fork tip (fork tip tip) and the tip value is 10:
+--   natSub 10 (natSub 10 10) = natSub 10 0 = 10.
+--   With the field order reversed: natSub (natSub 10 10) 10 = natSub 0 10 = 0.
+-- The ProcResult is procTimedOut o e, with 7 bytes in o and 2 bytes in e:
+--   natSub 7 2 = 5. With the field order reversed: natSub 2 7 = 0.
+-- fieldOrder 10 = natSub 10 5 = 5. With the field order reversed, it is
+-- natSub 0 0 = 0. (Prod is not an entry result, so fieldOrder gives one Nat.)
+def fieldTree : (n : Nat) -> Nat := fun (n : Nat) => fold n (fun (l : Nat) (r : Nat) => natSub l r) (flagIf (natEq n 0) tip (fork tip (fork tip tip)))
+def fieldProc : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (c : Nat) (o : Bytes) (e : Bytes) => c) (fun (c : Nat) (o : Bytes) (e : Bytes) => c) (fun (f : FsErr) => 0) (fun (o : Bytes) (e : Bytes) => natSub (bytesLen o) (bytesLen e)) 0 (flagIf (natEq n 0) procOver (procTimedOut (textToBytes "abcdefg") (textToBytes "ab")))
+def fieldOrder : (n : Nat) -> Nat := fun (n : Nat) => natSub (fieldTree n) (fieldProc n)
+--
+-- spin folds over Nat with the identity step. At n = 15000000 the fold takes
+-- more than 20000000 steps, so the two engines stop with exit 1 and EVAL_FUEL.
+def spin : (n : Nat) -> Bool := fun (n : Nat) => fold (fun (b : Bool) => b) true n

@@ -1,3 +1,3 @@
--- S5 U4 L1: check accepts S5 pure ops, but Wasm IR refuses them with REFUSE_LOWER.
+-- S5 U4 L1: check accepts S5 pure ops, but the IR back end refuses them with REFUSE_LOWER.
 def bad : Nat -> Nat :=
   fun (n : Nat) => exitCodeNat (exitCodeClamp n)

@@ -1,16 +1,24 @@
 /* The langc command line. SHARED by the tcc kits.
    Exit 0: ok. Exit 1: the program is refused. Exit 2: usage or IO. */
+#define _POSIX_C_SOURCE 200809L /* S6 U5: open_memstream for the native module */
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "db/store.h"
 #include "db/export.h"
 #include "db/query.h"
 #include "front/check.h"
 #include "front/front.h"
+#include "front/gen_lower.h"
 #include "front/lower.h"
+#include "native.h"
 #include "run/run.h"
 #include "target.h"
 
@@ -27,7 +35,15 @@ typedef enum {
   CMD_RENAME, /* notary-lang S3 U4 */
   CMD_QUERY, /* notary-lang S3 U4 */
   CMD_RUN, /* errand-lang S5 U4 */
+  CMD_IRRUN, /* errand-lang S6 U3 */
 } Command;
+
+/* errand-lang S6 U4 (Q-S6-7 (a)): the hidden --engine flag. S6 U5 adds the
+   native engine for eval and ir. S6 U6 adds it for run, as the default. */
+typedef enum {
+  ENGINE_EVAL,
+  ENGINE_NATIVE,
+} Engine;
 
 typedef struct {
   Command command;
@@ -36,9 +52,11 @@ typedef struct {
   char **args;
   int arg_count;
   const char *out_path;
-  int runtime;
+  int c99;
   CheckMode mode; /* orbit-lang S3: --kit selects the kit mode */
   const char *db_path; /* notary-lang S3 U3: --db PATH, default errand.db */
+  Engine engine; /* errand-lang S6 U4: hidden --engine NAME, default eval */
+  int db_set; /* errand-lang S6 U7: 1 when --db is given; run and build then take NAME from the db */
 } Options;
 
 static const struct {
@@ -55,15 +73,19 @@ static const struct {
   {"rename", CMD_RENAME},
   {"query", CMD_QUERY},
   {"run", CMD_RUN},
+  {"irrun", CMD_IRRUN},
 };
 
 static int usage(FILE *err) {
   fputs("usage: langc [--kit] check PROG\n"
         "       langc [--kit] eval PROG NAME [ARGS...]\n"
         "       langc run PROG NAME [ARGS...]\n"
+        "       langc --db PATH run NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
-        "       langc [--kit] build PROG -o OUT [--runtime]\n"
+        "       langc [--kit] build PROG [NAME] -o OUT [--c99]\n"
+        "       langc [--kit] --db PATH build NAME -o OUT [--c99]\n"
+        "       langc [--kit] irrun PROG NAME [ARGS...] | --time REPS\n"
         "       langc [--kit] [--db PATH] add PROG\n"
         "       langc [--db PATH] export DIR\n"
         "       langc [--db PATH] rename OLD NEW\n"
@@ -84,26 +106,63 @@ static int find_command(const char *word, Command *out) {
 }
 
 static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) {
-  for (int i = 3; i < argc; i++) {
+  /* S6 U7: `--db P build NAME ...` (NAME is argv[2]), `build PROG NAME ...`
+     or the 2-arg IR form `build PROG -o OUT [--c99]` (Q-S6-13 (a)). */
+  int file_entry = !opt->db_set && argc >= 4 && strcmp(argv[3], "-o") != 0 && strcmp(argv[3], "--c99") != 0 && argv[3][0] != '-';
+  int start = file_entry ? 4 : 3;
+  opt->entry = opt->db_set ? argv[2] : (file_entry ? argv[3] : NULL);
+  for (int i = start; i < argc; i++) {
     int is_out = strcmp(argv[i], "-o") == 0 && i + 1 < argc;
-    int is_runtime = strcmp(argv[i], "--runtime") == 0;
-    if (!is_out && !is_runtime) return diag_fail(diag, "USAGE", NULL, "unknown build argument '%s'", argv[i]);
+    int is_c99 = strcmp(argv[i], "--c99") == 0;
+    if (!is_out && !is_c99) return diag_fail(diag, "USAGE", NULL, "unknown build argument '%s'", argv[i]);
     opt->out_path = is_out ? argv[i + 1] : opt->out_path;
-    opt->runtime |= is_runtime;
+    opt->c99 |= is_c99;
     i += is_out;
   }
   return opt->out_path != NULL ? 1 : diag_fail(diag, "USAGE", NULL, "build needs -o OUT");
 }
 
-static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
+/* errand-lang S6 U5: native is valid only for eval and ir. S6 U6 (Q-S6-7
+   (a)): native is also valid for run, and it is the default for run. */
+static int parse_engine(const char *name, Options *opt, Diag *diag) {
+  int is_native = strcmp(name, "native") == 0;
+  int native_ok = opt->command == CMD_EVAL || opt->command == CMD_IR || opt->command == CMD_RUN;
+  opt->engine = is_native ? ENGINE_NATIVE : ENGINE_EVAL;
+  if (strcmp(name, "eval") == 0 || (is_native && native_ok)) return 1;
+  return is_native ? diag_fail(diag, "USAGE", NULL, "engine 'native' supports only eval, ir and run")
+                   : diag_fail(diag, "USAGE", NULL, "unknown engine '%s'", name);
+}
+
+/* ENGINE is the engine that the --engine name selects (S6 U5). Only
+   `--engine native ir PROG DEF` uses it here: plain ir takes no DEF. */
+static int parse_options(int argc, char **argv, Engine engine, int db_set, Options *opt, Diag *diag) {
   memset(opt, 0, sizeof *opt);
+  opt->db_set = db_set;
   if (argc < 3 || !find_command(argv[1], &opt->command)) {
     return diag_fail(diag, "USAGE", NULL, "expected a command and a program path");
   }
   opt->prog_path = argv[2];
+  if (db_set && opt->command == CMD_RUN) {
+    /* S6 U7: `--db P run NAME [ARGS...]`. */
+    opt->entry = argv[2];
+    opt->args = argv + 3;
+    opt->arg_count = argc - 3;
+    return 1;
+  }
   switch (opt->command) {
-    case CMD_CHECK:
     case CMD_IR:
+      if (engine == ENGINE_NATIVE) {
+        /* `--engine native ir PROG DEF --time REPS` (S6 U6) gives the start
+           time of the module of DEF (native_ir_command). */
+        int timed = argc == 6 && strcmp(argv[4], "--time") == 0;
+        int one = argc == 4 || timed;
+        opt->entry = one ? argv[3] : NULL;
+        opt->args = timed ? argv + 4 : NULL;
+        opt->arg_count = timed ? 2 : 0;
+        return one ? 1 : diag_fail(diag, "USAGE", NULL, "ir with engine native needs one definition name");
+      }
+      return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
+    case CMD_CHECK:
     case CMD_ABI:
     case CMD_ADD:
     case CMD_EXPORT:
@@ -111,7 +170,10 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_EVAL:
     case CMD_RUN:
-      if (argc < 4) return diag_fail(diag, "USAGE", NULL, "%s needs a definition name", opt->command == CMD_RUN ? "run" : "eval");
+    case CMD_IRRUN:
+      if (argc < 4)
+        return diag_fail(diag, "USAGE", NULL, "%s needs a definition name",
+                         opt->command == CMD_RUN ? "run" : (opt->command == CMD_IRRUN ? "irrun" : "eval"));
       opt->entry = argv[3];
       opt->args = argv + 4;
       opt->arg_count = argc - 4;
@@ -144,7 +206,291 @@ static int read_source(Arena *arena, const char *path, char **out, size_t *len, 
   return 1;
 }
 
-/* Lowers the entries, then runs the ir, abi or build command. */
+static int parse_u64_arg(const char *text, uint64_t *out) {
+  uint64_t v = 0u;
+  if (text == NULL || *text == '\0') return 0;
+  for (; *text != '\0'; text++) {
+    uint64_t d;
+    if (*text < '0' || *text > '9') return 0;
+    d = (uint64_t)(*text - '0');
+    if (v > (UINT64_MAX - d) / 10u) return 0;
+    v = v * 10u + d;
+  }
+  *out = v;
+  return 1;
+}
+
+/* Runs one IR entry in memory via libtcc, or measures start time with
+   `--time REPS`. Unknown entry, wrong arity or bad u64 gives USAGE (2). */
+static int run_irrun(const Options *opt, const IrProgram *prog, Diag *diag) {
+  size_t idx = prog->func_count;
+  size_t i;
+  uint64_t *args = NULL;
+  uint64_t value = 0u;
+  uint64_t status = 0u;
+  int ok;
+  if (strcmp(opt->entry, "--time") == 0) {
+    uint64_t reps = 0u;
+    uint64_t median_us = 0u;
+    if (opt->arg_count != 1 || !parse_u64_arg(opt->args[0], &reps) || reps < 1u || reps > 31u) {
+      return diag_fail(diag, "USAGE", NULL, "irrun --time needs a count from 1 to 31") + 2;
+    }
+    if (!native_start_us(prog, (unsigned)reps, &median_us, stderr)) return 1;
+    printf("start_us %" PRIu64 "\n", median_us);
+    return fflush(stdout) == 0 ? 0 : 1;
+  }
+  for (i = 0; i < prog->func_count; i++) {
+    if (strcmp(prog->funcs[i].name, opt->entry) == 0) {
+      idx = i;
+      break;
+    }
+  }
+  if (idx == prog->func_count) {
+    return diag_fail(diag, "USAGE", NULL, "unknown entry '%s'", opt->entry) + 2;
+  }
+  if ((size_t)opt->arg_count != prog->funcs[idx].param_count) {
+    return diag_fail(diag, "USAGE", NULL, "entry '%s' takes %zu arguments", opt->entry, prog->funcs[idx].param_count) + 2;
+  }
+  if (opt->arg_count > 0) {
+    args = calloc((size_t)opt->arg_count, sizeof *args);
+    if (args == NULL) return diag_fail(diag, "OOM", NULL, "out of memory") + 1;
+    for (i = 0; i < (size_t)opt->arg_count; i++) {
+      if (!parse_u64_arg(opt->args[i], &args[i])) {
+        free(args);
+        return diag_fail(diag, "USAGE", NULL, "argument %zu is not a decimal u64", i + 1u) + 2;
+      }
+    }
+  }
+  ok = native_run_entry(prog, (uint64_t)idx, args, &value, &status, stderr);
+  free(args);
+  if (!ok) return 1;
+  if (status == 0u) printf("%" PRIu64 "\n", value);
+  else if (status == 1u) puts("Refused");
+  else printf("status %" PRIu64 "\n", status);
+  return fflush(stdout) == 0 ? 0 : 1;
+}
+
+/* errand-lang S6 U5 (plan section 7): the index of the definition NAME, or
+   def_count when no definition has this name. */
+static uint32_t native_find_def(const Machine *m, const char *name) {
+  uint32_t i;
+  for (i = 0u; i < m->def_count; i++)
+    if (strcmp(m->defs[i].name, name) == 0) return i;
+  return m->def_count;
+}
+
+/* Converts the definition OPT->entry and every definition it reaches, then
+   writes the Value-model C99 module to a memory buffer (*TEXT, *LEN). The
+   caller frees *TEXT. Returns 0, or the exit status after a diagnostic:
+   1 for EVAL_ENTRY, a conversion refusal, OOM, INTERNAL or IO. */
+static int native_module_at(Machine *m, uint32_t d, GlModule *mod, char **text, size_t *len);
+
+static int native_module_text(const Options *opt, Machine *m, GlModule *mod, char **text, size_t *len, Diag *diag) {
+  uint32_t d = native_find_def(m, opt->entry);
+  *text = NULL;
+  *len = 0;
+  m->def = opt->entry;
+  if (d == m->def_count) return diag_fail(diag, "EVAL_ENTRY", opt->entry, "no definition has this name") + 1;
+  return native_module_at(m, d, mod, text, len);
+}
+
+/* errand-lang S6 U6: converts the definition D and every definition it
+   reaches, then writes the module to *TEXT, *LEN (native_module_text). */
+static int native_module_at(Machine *m, uint32_t d, GlModule *mod, char **text, size_t *len) {
+  FILE *mem;
+  int ok;
+  int closed;
+  *text = NULL;
+  *len = 0;
+  if (!gl_convert(m, d, mod)) return 1;
+  mem = open_memstream(text, len);
+  ok = mem != NULL && gl_emit(mod, mem, stderr);
+  closed = mem == NULL || fclose(mem) == 0;
+  if (mem == NULL || !closed) fputs("langc: IO: -: no memory stream for the native module\n", stderr);
+  if (ok && closed && *text != NULL) return 0;
+  free(*text);
+  *text = NULL;
+  return 1;
+}
+
+/* `--engine native ir PROG DEF`: writes the Value-model C99 module of DEF to
+   stdout (plan section 7). With `--time REPS` (S6 U6, the `run start` gate
+   row), writes `start_us N`: the median native_value_load time of the
+   module, the start cost of the native engine for `langc run`. */
+static int native_ir_command(const Options *opt, Machine *m, Diag *diag) {
+  GlModule mod;
+  char *text = NULL;
+  size_t len = 0;
+  uint64_t reps = 0u;
+  uint64_t median_us = 0u;
+  int timed = opt->arg_count == 2;
+  int rc;
+  int ok;
+  if (timed && (!parse_u64_arg(opt->args[1], &reps) || reps < 1u || reps > 31u))
+    return diag_fail(diag, "USAGE", NULL, "ir --time needs a count from 1 to 31") + 2;
+  rc = native_module_text(opt, m, &mod, &text, &len, diag);
+  if (timed) {
+    ok = rc == 0 && native_value_start_us(m, text, len, (unsigned)reps, &median_us, stderr);
+    m->native_apply = NULL;
+    free(text);
+    if (rc != 0) return rc;
+    if (!ok) return 1;
+    printf("start_us %" PRIu64 "\n", median_us);
+    return fflush(stdout) == 0 ? 0 : 1;
+  }
+  ok = rc == 0 && fwrite(text, 1, len, stdout) == len && fflush(stdout) == 0;
+  free(text);
+  if (rc != 0) return rc;
+  return ok ? 0 : diag_fail(diag, "IO", NULL, "cannot write the native module") + 1;
+}
+
+/* `--engine native eval PROG DEF ARGS`: converts, emits and loads the
+   native module, then runs the same eval_command as the evaluator. */
+static int native_eval_command(const Options *opt, Machine *m, Diag *diag) {
+  GlModule mod;
+  NativeModule *native = NULL;
+  char *text = NULL;
+  size_t len = 0;
+  int rc = native_module_text(opt, m, &mod, &text, &len, diag);
+  int ok = rc == 0 && native_value_load(m, text, len, &native, stderr);
+  free(text);
+  if (rc != 0) return rc;
+  ok = ok && rt_install_meta(m, (const char *const *)mod.fn_names, mod.fn_count, mod.def_indices, mod.def_count);
+  rc = ok ? eval_command(m, opt->entry, opt->args, opt->arg_count, stdout, stderr) : 1;
+  m->native_apply = NULL;
+  native_value_free(native);
+  return rc;
+}
+
+/* errand-lang S6 U6 (plan section 7): `langc run` with engine native, the
+   default. A name that is not a program Entry goes to run_command, which
+   gives RUN_ENTRY (exit 126). The module is converted, emitted and loaded
+   before run_command, so that run_reserve counts the arena use of
+   gl_convert in a0 (Q-S6-4 (a)). A conversion refusal (NATIVE_REFUSE_KAN)
+   is a start fault with exit 126; there is no fallback to the evaluator.
+   The module stays loaded until run_command returns. */
+/* Run start step 7 (run.c init_start_streams_and_pipe) finds the closed
+   standard descriptors. The native load can open descriptors, and the
+   lowest free one can be fd 0, 1 or 2. Thus each closed standard
+   descriptor holds /dev/null during the load (HELD[fd] = 1), and
+   native_release_std closes it again before run_command. */
+static void native_hold_std(int held[3]) {
+  int fd;
+  for (fd = 0; fd < 3; fd++) {
+    held[fd] = fcntl(fd, F_GETFD) == -1 && errno == EBADF;
+    if (held[fd] && open("/dev/null", fd == 0 ? O_RDONLY : O_WRONLY) != fd) held[fd] = 0;
+  }
+}
+
+static void native_release_std(const int held[3]) {
+  int fd;
+  for (fd = 0; fd < 3; fd++)
+    if (held[fd]) close(fd);
+}
+
+static int native_run_command(const Options *opt, Machine *m) {
+  GlModule mod;
+  NativeModule *native = NULL;
+  char *text = NULL;
+  size_t len = 0;
+  uint64_t budget = 0u;
+  uint64_t cleanup = 0u;
+  uint32_t d = native_find_def(m, opt->entry);
+  const char *def = m->def;
+  int held[3];
+  int rc;
+  int ok;
+  if (d == m->def_count || m->defs[d].origin != ORIGIN_PROGRAM || !script_entry_info(m, d, &budget, &cleanup))
+    return run_command(m, opt->entry, opt->args, opt->arg_count, stderr);
+  native_hold_std(held);
+  m->def = opt->entry;
+  rc = native_module_at(m, d, &mod, &text, &len);
+  ok = rc == 0 && native_value_load(m, text, len, &native, stderr);
+  free(text);
+  ok = ok && rt_install_meta(m, (const char *const *)mod.fn_names, mod.fn_count, mod.def_indices, mod.def_count);
+  m->def = def;
+  native_release_std(held);
+  rc = ok ? run_command(m, opt->entry, opt->args, opt->arg_count, stderr) : 126;
+  m->native_apply = NULL;
+  native_value_free(native);
+  return rc;
+}
+
+/* errand-lang S6 U7 (Q-S6-13 (a)): single-entry build for a program Entry
+   definition. Lowers the Entry definition plus the 11 domain decode roots
+   needed by src/run/run.c, then emits standalone C99 (--c99) or links it
+   against ERRAND_RT_LIB into a native executable. */
+static int native_build_command(const Options *opt, Machine *m, Diag *diag) {
+  static const char *const DECODE_NAMES[11] = {
+    "respHttp", "respTrust", "respFsPath", "respFsUnit", "respFsBytes",
+    "respFsNames", "respFsStat", "procResultOf", "respStdio", "respStdin",
+    "interruptOfCode"
+  };
+  uint32_t roots[12];
+  GlModule mod;
+  uint64_t budget = 0u;
+  uint64_t cleanup = 0u;
+  uint32_t i;
+  const char *saved_def = m->def;
+
+  for (i = 0u; i < m->def_count; i++) {
+    if (m->defs[i].origin == ORIGIN_PROGRAM && strcmp(m->defs[i].name, opt->entry) == 0)
+      break;
+  }
+  if (i == m->def_count || !script_entry_info(m, i, &budget, &cleanup)) {
+    diag->set = 0;
+    return diag_fail(diag, "RUN_ENTRY", opt->entry, "no Entry definition has this name") + 1;
+  }
+  roots[0] = i;
+  for (i = 0u; i < 11u; i++) {
+    uint32_t d = native_find_def(m, DECODE_NAMES[i]);
+    if (d == m->def_count)
+      return diag_fail(diag, "INTERNAL", opt->entry, "missing Script decode definition '%s'", DECODE_NAMES[i]) + 1;
+    roots[1u + i] = d;
+  }
+  m->def = opt->entry;
+  if (!gl_convert_roots(m, roots, 12u, &mod)) {
+    m->def = saved_def;
+    return 1;
+  }
+  m->def = saved_def;
+
+  if (opt->c99) {
+    FILE *out = fopen(opt->out_path, "wb");
+    int ok;
+    int closed;
+    if (out == NULL)
+      return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 2;
+    ok = gl_emit_standalone(m, &mod, opt->entry, budget, cleanup, out, stderr);
+    closed = fclose(out) == 0;
+    if (!ok || !closed) {
+      if (ok && !closed)
+        diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path);
+      (void)unlink(opt->out_path);
+      return ok ? 2 : 1;
+    }
+    return 0;
+  }
+
+  {
+    char *text = NULL;
+    size_t len = 0;
+    FILE *mem = open_memstream(&text, &len);
+    int ok = mem != NULL && gl_emit_standalone(m, &mod, opt->entry, budget, cleanup, mem, stderr);
+    int closed = mem == NULL || fclose(mem) == 0;
+    if (mem == NULL || !closed)
+      fputs("langc: IO: -: no memory stream for the standalone source\n", stderr);
+    if (!ok || !closed || text == NULL) {
+      free(text);
+      return 1;
+    }
+    ok = native_value_write(text, len, opt->out_path, stderr);
+    free(text);
+    return ok ? 0 : 1;
+  }
+}
+
+/* Lowers the entries, then runs the ir, abi, irrun or build command. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
   FILE *out;
@@ -158,6 +504,8 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_ABI:
       for (i = 0; i < prog.func_count && ok; i++) ok = target_abi_line(&prog.funcs[i], stdout, stderr);
       return ok ? 0 : 1;
+    case CMD_IRRUN:
+      return run_irrun(opt, &prog, diag);
     case CMD_RENAME:
     case CMD_QUERY:
     case CMD_CHECK:
@@ -168,9 +516,10 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_EXPORT:
       break;
   }
+  if (!opt->c99) return native_write(&prog, opt->out_path, stderr) ? 0 : 1;
   out = fopen(opt->out_path, "wb");
   if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
-  ok = target_write(&prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, out, stderr);
+  ok = target_write(&prog, out, stderr);
   return fclose(out) == 0 && ok ? 0 : 1;
 }
 
@@ -353,12 +702,58 @@ static int query_command(const Options *opt, const Machine *machine, Arena *aren
   return rc;
 }
 
-static int run(const Options *opt, Arena *arena, Diag *diag) {
+/* errand-lang S6 U7 (plan section 4, Q-S6-15 (a)): `--db P run NAME` and
+   `--db P build NAME`. A temporary arena holds the domain Machine and the
+   export of NAME from a read-only handle. TEXT and the entry name are copied
+   into ARENA, and the handle and the temporary arena are released before
+   front_load, so the db adds 0 bytes to the run. For run, the std fds are
+   held, so that SQLite cannot take a closed fd 0, 1 or 2. Gives 0, or the
+   exit code: run 126; build 2 (db_open) or 1 (resolve, export). */
+static int db_load_target(Options *opt, Arena *arena, char **text, size_t *len, Diag *diag) {
+  Arena tmp;
+  DeclList decls;
+  Machine domain;
+  sqlite3 *db = NULL;
+  char *printed = NULL;
+  size_t printed_len = 0;
+  const char *entry = NULL;
+  int held[3];
+  int is_run = opt->command == CMD_RUN;
+  arena_init(&tmp, ARENA_LIMIT_BYTES);
+  int ok = front_load(&tmp, opt->db_path, "", 0, &decls, diag) && check_program(&tmp, &decls, &domain, diag, opt->mode);
+  int rc = ok ? 0 : 1;
+  if (ok) {
+    if (is_run) native_hold_std(held);
+    DbStatus status = db_open(&db, opt->db_path, DB_OPEN_READ);
+    rc = status == DB_OK ? 0 : diag_fail(diag, "DB", NULL, "%s: %s", opt->db_path, db_status_text(status)) + 2;
+    ok = rc == 0 && db_export_target(db, &domain, &tmp, opt->entry, &printed, &printed_len, &entry, diag);
+    rc = rc == 0 && !ok ? 1 : rc;
+    if (status == DB_OK) db_close(db);
+    if (is_run) native_release_std(held);
+  }
+  *text = ok ? arena_strndup(arena, printed == NULL ? "" : printed, printed_len) : NULL;
+  *len = ok ? printed_len : 0u;
+  opt->entry = ok ? arena_strndup(arena, entry, strlen(entry)) : opt->entry;
+  ok = ok && *text != NULL && opt->entry != NULL;
+  rc = rc == 0 && !ok ? diag_fail(diag, "DB", NULL, "no memory") + 1 : rc;
+  free(printed);
+  arena_release(&tmp);
+  opt->prog_path = opt->db_path;
+  return is_run && rc != 0 ? 126 : rc;
+}
+
+static int run(const Options *opt_in, Arena *arena, Diag *diag) {
+  Options local = *opt_in;
+  const Options *opt = &local;
   char *text = NULL;
   size_t len = 0;
+  /* S6 U7: run and build with --db read the closure text of NAME, not a file. */
+  int db_mode = local.db_set && (local.command == CMD_RUN || local.command == CMD_BUILD);
+  int db_rc = db_mode ? db_load_target(&local, arena, &text, &len, diag) : 0;
+  if (db_rc != 0) return db_rc;
   /* export, rename and query read no file: the Machine holds the domain only. */
   int no_source = opt->command == CMD_EXPORT || opt->command == CMD_RENAME || opt->command == CMD_QUERY;
-  if (!no_source && !read_source(arena, opt->prog_path, &text, &len, diag)) return opt->command == CMD_RUN ? 126 : 2;
+  if (!no_source && !db_mode && !read_source(arena, opt->prog_path, &text, &len, diag)) return opt->command == CMD_RUN ? 126 : 2;
   DeclList decls;
   Machine machine;
   /* S3 U3 (ruling Q-S3-4 (a)): a parse or check failure of add also gives
@@ -387,8 +782,10 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       return 0;
     }
     case CMD_EVAL:
+      if (opt->engine == ENGINE_NATIVE) return native_eval_command(opt, &machine, diag);
       return eval_command(&machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
     case CMD_RUN:
+      if (opt->engine == ENGINE_NATIVE) return native_run_command(opt, &machine);
       return run_command(&machine, opt->entry, opt->args, opt->arg_count, stderr);
     case CMD_ADD:
       return add_command(opt, arena, text, len, &machine, diag);
@@ -399,27 +796,70 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_QUERY:
       return query_command(opt, &machine, arena, diag);
     case CMD_IR:
-    case CMD_ABI:
+      if (opt->engine == ENGINE_NATIVE) return native_ir_command(opt, &machine, diag);
+      break;
     case CMD_BUILD:
+      if (opt->entry != NULL) return native_build_command(opt, &machine, diag);
+      break;
+    case CMD_ABI:
+    case CMD_IRRUN:
       break;
   }
   return run_target(opt, &machine, diag);
+}
+
+/* errand-lang S6 U7 (plan section 4): the prefix flags --kit, --db PATH and
+   --engine NAME, in any order before the command, each at most once. BAD is
+   the first flag that is repeated or has no argument. PRE is the count of
+   prefix words. */
+typedef struct {
+  int kit;
+  int db_set;
+  const char *db_path;
+  const char *engine;
+  int pre;
+  const char *bad;
+} Prefix;
+
+static void parse_prefix(int argc, char **argv, Prefix *p) {
+  int i = 1;
+  memset(p, 0, sizeof *p);
+  p->db_path = "errand.db";
+  while (i < argc && (strcmp(argv[i], "--kit") == 0 || strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--engine") == 0)) {
+    int is_kit = strcmp(argv[i], "--kit") == 0;
+    int is_db = strcmp(argv[i], "--db") == 0;
+    int dup = (is_kit && p->kit) || (is_db && p->db_set) || (!is_kit && !is_db && p->engine != NULL);
+    int missing = !is_kit && i + 1 >= argc;
+    p->bad = p->bad == NULL && (dup || missing) ? argv[i] : p->bad;
+    p->kit |= is_kit;
+    p->db_set |= is_db;
+    p->db_path = is_db && !missing ? argv[i + 1] : p->db_path;
+    p->engine = !is_kit && !is_db && !missing ? argv[i + 1] : p->engine;
+    i += is_kit || missing ? 1 : 2;
+  }
+  p->pre = i - 1;
 }
 
 int main(int argc, char **argv) {
   Diag diag;
   diag_init(&diag);
   Options opt;
-  int kit = argc > 1 && strcmp(argv[1], "--kit") == 0;
-  int dbarg = argc > kit + 2 && strcmp(argv[kit + 1], "--db") == 0 ? 2 : 0;
-  int is_run = argc > kit + dbarg + 1 && strcmp(argv[kit + dbarg + 1], "run") == 0;
-  if (!parse_options(argc - kit - dbarg, argv + kit + dbarg, &opt, &diag)) {
+  Prefix pf;
+  parse_prefix(argc, argv, &pf);
+  int pre = pf.pre;
+  int is_run = argc > pre + 1 && strcmp(argv[pre + 1], "run") == 0;
+  /* S6 U6 (Q-S6-7 (a)): native is the default engine for run only. */
+  const char *engine_name = pf.engine != NULL ? pf.engine : (is_run ? "native" : "eval");
+  Engine engine = strcmp(engine_name, "native") == 0 ? ENGINE_NATIVE : ENGINE_EVAL;
+  int prefix_ok = pf.bad == NULL ? 1 : diag_fail(&diag, "USAGE", NULL, "flag '%s' is repeated or has no argument", pf.bad);
+  if (!prefix_ok || !parse_options(argc - pre, argv + pre, engine, pf.db_set, &opt, &diag)
+      || !parse_engine(engine_name, &opt, &diag)) {
     diag_print(&diag, stderr);
     usage(stderr);
     return is_run ? 126 : 2;
   }
-  opt.mode = kit ? CHECK_KIT : CHECK_GUEST;
-  opt.db_path = dbarg != 0 ? argv[kit + 2] : "errand.db";
+  opt.mode = pf.kit ? CHECK_KIT : CHECK_GUEST;
+  opt.db_path = pf.db_path;
   Arena arena;
   arena_init(&arena, opt.command == CMD_RUN ? (size_t)RUN_ARENA_BYTES : ARENA_LIMIT_BYTES);
   int status = run(&opt, &arena, &diag);

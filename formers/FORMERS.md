@@ -19,7 +19,8 @@ realization matrix.
 This file is a copy of `formers/FORMERS.md` of lang-template. Its `hosts/`
 paths and the words "this repository" refer to lang-template, not to this
 language. `formers/tcc-wasm.md` gives the status of each former in this
-language.
+language (slice S6 replaced the seeded Wasm writer with UB-free C99 and
+libtcc native execution while keeping the `formers/tcc-wasm.md` file name).
 
 ## 1. Notation
 

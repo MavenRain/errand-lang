@@ -4,7 +4,6 @@
 
 #include "run/run.h"
 #include "run/shim.h"
-#include "front/check.h"
 #include "front/script.h"
 
 #include <errno.h>
@@ -449,11 +448,9 @@ static const Value *enter_handler(RunState *r, const Value *entry_val) {
   return next;
 }
 
-int run_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *err) {
+int run_entry(Machine *m, uint32_t entry_idx, const char *name, uint64_t budget, uint64_t cleanup,
+              char *const *args, int arg_count, FILE *err) {
   RunState r;
-  uint32_t entry_idx;
-  uint64_t budget = 0u;
-  uint64_t cleanup = 0u;
   const Value *entry_val;
   const Value *cur;
   int rc = 0;
@@ -470,9 +467,11 @@ int run_command(Machine *m, const char *name, char *const *args, int arg_count, 
   r.wake_pipe[0] = -1;
   r.wake_pipe[1] = -1;
 
-  /* Start step 3: locate NAME and verify it is a program Entry def. */
-  entry_idx = scan_def(m, name, 1);
-  if (entry_idx == NO_INDEX || !script_entry_info(m, entry_idx, &budget, &cleanup))
+  /* Start step 3: the caller (run_command in src/run/run_host.c, or
+     rt_run_standalone in src/run/rt_main.c) found NAME as a program Entry
+     def. Check the index again; the standalone tables come from the
+     emitted C. */
+  if (entry_idx >= m->def_count || m->defs[entry_idx].origin != ORIGIN_PROGRAM)
     return run_fail(&r, CODE_RUN_ENTRY, 126, "no Entry definition has this name");
   r.budget = budget;
   r.cleanup_left = cleanup > RUN_CLEANUP_FUEL_MAX ? RUN_CLEANUP_FUEL_MAX : (uint32_t)cleanup;

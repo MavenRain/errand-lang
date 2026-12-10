@@ -4,9 +4,9 @@
    Each value is one unsigned 64-bit word: a Nat, a Flag (0 or 1), a
    constructor tag, or a heap address. Locals are numbered from 0. The
    parameters of an entry are locals 0 to param_count - 1. A heap block is a
-   run of words. A target sets its own word width in memory (Wasm: 8 bytes,
-   EVM: 32 bytes) and resets its bump allocator at each call. An entry has a
-   static heap bound (heap_words); the lowering refuses an entry without one.
+   run of words. A target sets its own word width in memory (8 bytes in C99)
+   and resets its bump allocator at each call. An entry has a static heap
+   bound (heap_words); the lowering refuses an entry without one.
 
    Each op is total (S3): no expression traps, and a value has no trap
    flag. ADD and MUL wrap; ADD_CARRY gives 1 on an overflow. A heap block is

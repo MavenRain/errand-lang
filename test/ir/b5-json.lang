@@ -1,3 +1,3 @@
--- S4 U6: check accepts guest B5 JSON ops, but Wasm IR refuses them with REFUSE_LOWER.
+-- S4 U6: check accepts guest B5 JSON ops, but the IR back end refuses them with REFUSE_LOWER.
 def bad : Nat -> Nat :=
   fun (n : Nat) => option 0 (fun (_ : Json) => 1) (jsonIndex (jsonArray (cons jsonNull nil)) n)

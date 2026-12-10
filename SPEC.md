@@ -1,6 +1,6 @@
 # errand-lang specification
 
-Status: S5 complete (2026-12-08, before milestone S6). `errand-lang` is a
+Status: S6 complete (2026-12-10, staged, before milestone S7). `errand-lang` is a
 working name.
 
 ## 1. Purpose
@@ -22,11 +22,11 @@ Poseidon2 hash over the BN254 scalar field Fr of its canonical resolved
 syntax tree (Q-S1-4 (c); `docs/PLAN.md` section 4). Source text is an
 input format and an export view.
 
-The host is TinyCC (`PIN`). Today the seeded kit writes a Wasm MVP module,
-and S5 runs `Script` entries on the evaluator (`langc run`). S6 removes the
-Wasm writer and replaces it with native execution in memory through libtcc
-(`langc run`) and standalone executables through TinyCC (`langc build`),
-keeping the kit evaluator as the differential oracle (Q-S1-9 (a)).
+The host is TinyCC (`PIN`). S6 removed the seeded Wasm writer (Q-S1-9
+(a)). The compiler lowers Core to UB-free C99. `langc run` compiles that C99
+in memory through libtcc and runs it, and `langc build` writes one
+standalone executable through TinyCC (section 7). The kit evaluator stays
+as the differential oracle.
 
 Its type formers are F1 to F15 of `formers/FORMERS.md`, read as cell
 monads (extended to general W-types with strictly positive function
@@ -91,7 +91,8 @@ For S5 script entries (`def NAME : Entry := entryOf BUDGET FUEL BODY HANDLER`;
 check refusals `ENTRY_FORM` and `ENTRY_BUDGET`), `langc check FILE` prints
 one `entry NAME budget=N cleanup=N peak=N` line for each entry in source
 order before `ok`, and `langc run FILE NAME [ARG ...]` runs the named entry
-on the evaluator runner (section 6.2). A program cannot add an unproved
+on the native engine (section 7; the default since S6) or on the evaluator
+runner (`--engine eval`; section 6.2). A program cannot add an unproved
 axiom or general recursion. Recursion comes only from structural `fold` and guarded `unfold`
 (F6, F7). The compiler writes the target; a program cannot.
 
@@ -132,12 +133,12 @@ The type formers are F1 to F15 of `formers/FORMERS.md`. This language
 seeds from the tcc-wasm column of the realization matrix.
 `formers/tcc-wasm.md` gives the host form of each former.
 
-| ID | Status on tcc-wasm | Effect on this language | Open item |
+| ID | Status on host (`formers/tcc-wasm.md`) | Effect on this language | Open item |
 |---|---|---|---|
-| F15 | PARTIAL: only the domain file declares a family (kit rule R1); a family can have indices, and each constructor gives its result index (`family Pos : Size -> Type 0`); the index erases on Wasm | Base types and `Script` are core in C or domain families; a domain family can have strict W-type function fields (RULED Q-S2-1; section 3.3) | none (O14 RULED) |
-| F6 | DONE with a host limit: a fold over a run-time tree refuses with `REFUSE_RUNTIME_TREE` | `Script` trees interpret in the S5 runner (`scriptBind` is C op `OP_SCRIPT_BIND`, Q-S5-9 (a)); pure folds compile to loops in S6 with static stack depth (E-9) | none (O14 RULED) |
-| F9 | DONE with a host limit: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | `Script` continuations (`Resp c -> Script A`) and W-type function fields check, fold and eliminate in the checker and in `langc eval`; `langc ir` and `langc build` refuse a family that has a function field until S6 (Q-S2-1) | none (O18 RULED) |
-| F12, F13 | DONE on `Path`: the S2 kernel has `I`, `Path`, `PathP`, `hcomp`, `transp` and `Glue`; `Path` replaces `Eq` (RULED Q-S2-3) | `refl`, `sym`, `cong` and `funExt` are builtins; `trans` and `transport` are guest definitions of `domain/domain.lang`; a path erases on Wasm | none (O19 RULED) |
+| F15 | PARTIAL: only the domain file declares a family (kit rule R1); a family can have indices, and each constructor gives its result index (`family Pos : Size -> Type 0`); the index erases at lowering | Base types and `Script` are core in C or domain families; a domain family can have strict W-type function fields (RULED Q-S2-1; section 3.3) | none (O14 RULED) |
+| F6 | DONE in Value-model C99 (Q-S6-6 (a): folds and unfold compile to loops with an arena post-order stack for trees and mutual blocks); first-order IR (`langc ir`, 2-arg `langc build`) still refuses a run-time tree with `REFUSE_RUNTIME_TREE` | `Script` trees run natively in `langc run` and `langc build` (`scriptBind` is C op `OP_SCRIPT_BIND`, Q-S5-9 (a)); pure folds compile to loops with static C stack depth (E-9) | none (O14 RULED) |
+| F9 | DONE in Value-model C99 (Q-S6-1 (a): defunctionalized closures with one `apply` switch, no function pointers); first-order IR (`langc ir`, 2-arg `langc build`) still refuses a run-time closure with `REFUSE_RUNTIME_CLOSURE` | `Script` continuations (`Resp c -> Script A`) and W-type function fields check, fold, eliminate and run natively in `langc eval`, `langc run` and single-entry `langc build`; `langc ir` and 2-arg `langc build` keep `REFUSE_RUNTIME_CLOSURE` (Q-S2-1, Q-S6-9 (a)) | none (O18 RULED) |
+| F12, F13 | DONE on `Path`: the S2 kernel has `I`, `Path`, `PathP`, `hcomp`, `transp` and `Glue`; `Path` replaces `Eq` (RULED Q-S2-3) | `refl`, `sym`, `cong` and `funExt` are builtins; `trans` and `transport` are guest definitions of `domain/domain.lang`; a path erases at lowering and a residual Kan operation on run-time data gives `NATIVE_REFUSE_KAN` (Q-S6-11 (a)) | none (O19 RULED) |
 
 PLAN R4 reads the formers as cell monads and their duals (`docs/PLAN.md`
 section 3). Q-S1-3 (b) extends cell families beyond first-order
@@ -176,15 +177,16 @@ value.
 - `natDiv a d` and `natMod a d` take a divisor `d` of type `NonZero Nat`.
   `nonZero k` gives `Option (NonZero Nat)`. The literal 0 is not a value of
   `NonZero Nat`: the checker gives `REFUSE_PARTIAL`.
-- A Wasm entry decodes each argument totally. A `Flag` argument of 2 or
-  more gives the typed result `Refused` (status 1, value 0), not a trap
-  (`docs/host/README.md`).
-- The IR has no trap statement and no trap flag words. The Wasm memory is
-  fixed (no `memory.grow`), and the writer guards each `i64.div_u` so that
-  the divisor is not 0.
-- `test/notraptool.c` scans each built module. It refuses `unreachable`,
-  `memory.grow`, each opcode outside its list and each `call` outside the
-  static depth bound (gate rows `notrap`: 4 modules, 9 bad rows).
+- The IR has no trap statement and no trap flag words. S6 removed the Wasm
+  writer, its no-trap scanner `test/notraptool.c` and its 9 bad rows.
+- `test/ubtool.c` scans each C99 module that the writer `src/c99.c` emits
+  (section 7). Outside the driver markers it refuses an unmasked shift, a
+  signed type, a narrow unsigned type (Q-S6-8 (a)), a `/` or `%` outside
+  the guard form `d == 0u ? 0u : x / d`, an integer literal without a `u`
+  suffix, a pointer cast, `union`, `goto`, `malloc` and `setjmp` (gate
+  rows `ub bad rows`: 22; `ub modules`: 41; `native ub`: 375 modules, 0
+  violations; `build c99 ub`: 139/139). The UBSan rows (`native ubsan`,
+  `ubsan`, `run ubsan`) give 0 reports.
 - `EVAL_FUEL` (20000000 steps) and `EVAL_DEPTH` (2000) are host tool limits
   of `langc eval` (RULED Q-S2-2). PLAN R1 applies to the checked program
   and its targets.
@@ -269,10 +271,13 @@ usage; Q-S1-13 (b) places B11 IN. O14 is RULED for all base groups B1 to B11
 Each group below follows `docs/PLAN.md` section 5 and `docs/CORPUS.md`.
 S4 fixes all operations for B1 to B5 and B10, and S5 fixes all operations and
 exact function signatures for B6 to B9, B11, `Script`, `Entry`, `Capped`,
-`Interrupt` and response decoders (section 6.1). All S4 and S5 C ops refuse
-Wasm lowering with `REFUSE_LOWER`, and `Script` and `Entry` definitions refuse
-with `REFUSE_RUNTIME_CLOSURE` until S6. All guest ops export as plain names in
-the database.
+`Interrupt` and response decoders (section 6.1). In S4 and S5 these C ops
+refused Wasm lowering (`REFUSE_LOWER`), and `Script` and `Entry` definitions
+refused with `REFUSE_RUNTIME_CLOSURE`. S6 runs them on the native engine
+(section 7): the gate runs 290 B-group vectors and 140 `Script` entry rows
+natively with 0 mismatches against the evaluator. All guest ops export as
+plain names in the database, but `foldNat` and `foldList` export as `fold`
+(Q-S6-16 (a)).
 
 | Group | Operations | Meaning and R1 obligation (`docs/PLAN.md` sections 2 and 5) | Slice |
 |---|---|---|---|
@@ -474,8 +479,13 @@ Before the first effect, `langc run FILE NAME [ARG ...]` makes one
 reservation (failure stops with `RUN_RESERVE` and exit 126 with no effect).
 World-sized commands check `cap <= budget - ledger_used` before the OS call
 (returning `capOver` or `procOver` with no side effect when short) and commit
-kept bytes into the world region; kept bytes remain debited for the run until
-S6 linear memory.
+kept bytes into the world region; kept bytes remain debited for the run.
+On the native engine, libtcc compiles and relocates the C99 module before
+the reservation. `RUN_TCC_BYTES` (4194304) is a part of `RUN_BASE_BYTES`
+(`RUN_PROC_BYTES` + `RUN_TCC_BYTES`), thus `RUN_FIXED_BYTES` and each
+`peak=` line do not change (Q-S6-4 (a)). The measured delta for the largest
+`test/run` entry (`fs.lang` `fsGlobStar`, 88,899 bytes of C) is
+approximately 1.8 MB.
 
 Darwin anonymous `mmap` reservation limit: on Darwin, anonymous `mmap`
 reserves virtual address space and the OS faults physical pages on first
@@ -511,36 +521,59 @@ server request body caps stay in S10; B11 client request body and
 
 ## 7. Target and instance encoding
 
-Today the seeded compiler writes one Wasm MVP module (`docs/host/README.md`;
-`probe/CAPABILITY.md` sections 1 and 5). An entry is exported by name; each
-`Nat` or `Flag` parameter and result is an i64. Types and universes erase.
-S2 removed the trap opcodes and the proof trap flags on Wasm (section 3.2).
-
-In S6, Q-S1-9 (a) removes the Wasm writer and moves to two native run
-targets generated from one UB-free C99 lowering (E-2):
+S6 removed the seeded Wasm writer and its tools (`src/wasm.c`,
+`src/wasmop.h`, `test/notraptool.c`, `test/run-wasm.mjs` and
+`test/notrap/bad/`; Q-S1-9 (a)). Types and universes erase. One UB-free
+C99 lowering (E-2; writer `src/c99.c`, Value-model writer
+`src/front/gen_lower.c`) feeds two native run targets:
 
 | Target | Form | Slice |
 |---|---|---|
-| Wasm (temporary seed) | Kit Wasm writer; trap-free in S2, removed in S6 (Q-S1-9 (a)) | S0, S2 |
-| Evaluator runner (`langc run`, S5) | S5 `Script` runner (`src/run/`) on the evaluator with BearSSL 0.6 and OS shim table (`build/langc-fault` with `-DERRAND_FAULT_SHIM=1`) | S5 |
-| Native in memory (`langc run`, S6) | Core lowered to C99 (unsigned fixed-width words, static memory reservation per Q-S1-6 (a), UB scan in gate), compiled and relocated in process by libtcc (`TCC_OUTPUT_MEMORY`) | S6 |
-| Native executable (`langc build`) | Same C99 lowering compiled to one executable file through TinyCC | S6 |
+| Wasm (seed, removed) | Kit Wasm writer; trap-free in S2, removed in S6 (Q-S1-9 (a)) | S0 to S5 |
+| Evaluator runner (`langc --engine eval run`) | S5 `Script` runner (`src/run/`) on the evaluator with BearSSL 0.6 and OS shim table (`build/langc-fault` with `-DERRAND_FAULT_SHIM=1`) | S5 |
+| Native in memory (`langc run`, default engine) | Core lowered to C99 (unsigned fixed-width words, static memory reservation per Q-S1-6 (a), UB scan in gate), compiled and relocated in process by libtcc (`TCC_OUTPUT_MEMORY`) | S6 |
+| Native executable (`langc build`) | Same C99 lowering, linked with the runtime archive `build/rt/librt.a` (or `build/rt/librt-fault.a`, with the fault shims) into one executable; `src/run/rt_main.c` checks `RT_ABI_VERSION 3u` | S6 |
 | Evaluator (`src/front/eval.c`) | Reference oracle for the differential gate (0 mismatches against native) | S0 to S11 |
+
+The CLI forms of the S6 targets (`src/main.c` usage text):
+
+| Form | Effect | Exit on a fault |
+|---|---|---|
+| `langc run PROG NAME [ARGS...]` | Runs entry NAME of PROG on the native engine | 126 (a start fault has no fallback to the evaluator) |
+| `langc --db PATH run NAME [ARGS...]` | Exports NAME from the database, then runs it as in file mode | 126, also for a database name fault |
+| `langc [--kit] build PROG -o OUT [--c99]` | 2-arg IR form, kept (Q-S6-13 (a)) | 1 or 2 |
+| `langc [--kit] build PROG NAME -o OUT [--c99]` | Single-entry standalone executable; NAME must be a program `Entry` definition | 1 (`RUN_ENTRY`) |
+| `langc [--kit] --db PATH build NAME -o OUT [--c99]` | Single-entry build of NAME from the database | 2 (database open) or 1 (name resolve, export) |
+
+`--c99` emits the standalone C99 source in place of the executable. In
+`--db PATH` mode, NAME is the exact definition name first; otherwise it is
+a hex prefix of 4 or more digits that matches exactly 1 `term` row
+(Q-S6-15 (a)). The export takes the transitive closure of NAME, with fresh
+`dbHashN` names where needed. `--db PATH run` releases the database handle
+before the run (measured footprint: `probe/CAPABILITY.md`).
+
+Two hidden flags support the gate. `--engine eval|native` selects the
+engine: `native` is valid for `eval`, `ir` and `run`, and it is the default
+for `run` only (Q-S6-7 (a)). `--time REPS` (REPS from 1 to 31) gives a
+median start time: `langc irrun PROG --time REPS`, and `langc --engine
+native ir PROG DEF --time REPS` (prints `start_us N`). A bad count gives
+`USAGE` (exit 2).
 
 An instance is a top-level definition whose type is a data type (F14).
 
 | Type | Encoding |
 |---|---|
-| `Nat` | u64 in an i64 (seed Wasm) / `uint64_t` (S6 C99) |
+| `Nat` | `uint64_t` (C99); u64 in an i64 in the S0 to S5 Wasm seed |
 | `Flag` | 0 or 1 |
-| A data type | The heap form of `docs/host/README.md` (S0-S5); static pre-reserved arena in S6 (Q-S1-6 (a)) |
+| A data type | Static pre-reserved arena (Q-S1-6 (a)); the heap form of `docs/host/README.md` in S0 to S5 |
 | A definition hash | 32 bytes, big-endian Poseidon2 over BN254 Fr (Q-S1-4 (c)) |
-| Base types B1 to B11 and `Script` | Check, eval (S4) and evaluator `langc run` (S5); UB-free C99 and native runtime in S6 |
+| Base types B1 to B11 and `Script` | Check and eval (S4), evaluator runner (S5), UB-free C99 and native runtime (S6) |
 
 ## 8. Host and target
 
 The host is TinyCC (`PIN`): tcc 0.9.28rc 2026-09-04 mob@0fb54300 (AArch64
-Darwin), node v23.10.0, wasm-validate and wasm-objdump 1.0.39.
+Darwin). S6 removed the node, wasm-validate and wasm-objdump tools from the
+gate together with the Wasm writer.
 
 Four capability probes (`make probes`, gate rows in `test/gate.sh`,
 measurements in `probe/CAPABILITY.md` sections 11 and 12) verify the host
@@ -561,7 +594,7 @@ components:
   OK libtcc result 42 control refused`, median start time 4.39 ms over 10
   runs, 2.5 MB peak). Probe-forced linker finding (O17): `libtcc.a` holds
   Mach-O arm64 objects while `tcc -c` writes ELF objects, so `$(CC)` links
-  `libtcc-probe` (and will link `build/langc` in S6), while standalone
+  `libtcc-probe` and, since S6, `build/langc`, while standalone
   tools stay on `$(TCC)`.
 - **Poseidon2 hash (`probe/hash-probe.c`)**: TinyCC compiles the BN254 Fr
   Poseidon2 permutation and sponge (width 3, R_F 8, R_P 56, x^5, Grain
@@ -604,7 +637,7 @@ O18 and O19 are the S2 questions Q-S2-2, Q-S2-1 and Q-S2-3 (section 6). O16
 is Q-S3-1 (section 7). O14 is ruled for all base groups B1 to B11 (S4:
 Q-S4-1 (a), Q-S4-8, Q-S4-20 (a); S5: Q-S5-3 (a), Q-S5-9 (a)). O20 and O21
 are ruled in S5 (Q-S5-1 (a), Q-S5-2 (a)). All items O1 to O21 are closed
-(O17 stays recorded for the S6 linker switch).
+(O17 is built in S6: `$(CC)` links `build/langc`).
 
 - O1. Codebase definitions (Q-S1-1). RULED 2026-12-06 (USER): (a) the
   database holds errand-lang definitions; TypeScript is not part of the
@@ -676,7 +709,7 @@ are ruled in S5 (Q-S5-1 (a), Q-S5-2 (a)). All items O1 to O21 are closed
   Mach-O arm64 objects and `tcc -c` writes ELF objects, so `$(CC)` links
   binaries that embed `libtcc.a` (`build/probe/libtcc-probe` in S1 and
   `build/langc` with `sqlite3-cc.o` in S6), while standalone tools stay on
-  `$(TCC)`. Recorded for S6.
+  `$(TCC)`. Built in S6.
 - O18. Strict-positivity and finitary-signature rule for user W-type
   families with function fields `B -> F` (from Q-S1-3 (b)). RULED Q-S2-1
   2026-12-06 (USER): "Strict W form". A field can be
@@ -721,12 +754,33 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S3 | Codebase database port from notary-lang HEAD, Poseidon2 over BN254 Fr, `callers`, `type`, `find-by-signature` |
 | S4 | Base groups B1 to B5 and B10 (check and eval) |
 | S5 | `Script` cell monad, runner, B6 to B9 and B11 native HTTP/TLS client with E-5 to E-10 |
-| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm writer removed; E-2 |
+| S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm writer removed; E-2 (DONE, staged 2026-12-10) |
 | S7 | Dual cocells, stdin streams, `langc mcp` |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, README table, `docs/TOKENS.md` |
 | S9 | Adoption: top corpus script ports and global agent rules/skill/hook install |
 | S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
 | S11 | Measure agent traffic, payments and adoption |
+
+Status 2026-12-10 (S6): S6 is complete (staged, pending commit). The USER
+ruled Q-S6-0 to Q-S6-20 (all (a); `docs/PLAN.md` section 1). S6 removes the
+Wasm writer (14 paths) and adds the C99 writer `src/c99.c`, the Value-model
+writer `src/front/gen_lower.c`, the libtcc engine `src/native.c`, the
+runtime archives `build/rt/librt.a` and `build/rt/librt-fault.a`
+(`RT_ABI_VERSION 3u`), the CLI forms of section 7 and the UB scanner
+`test/ubtool.c`. `langc run` uses the native engine by default (Q-S6-7
+(a)). Open items: `test/ubtool.c` named function pointer declarators (U5
+r3b gap), the `REP_CS` multi-entry check, Q-S4-21 to Q-S4-23 and R-U8-15.
+Verification: 24 of 24 U8 mutants killed (0 survivors), and the U8 timed
+full gate (`make check` outside the sandbox) exits 0 with 0 failures and 0
+warnings in 440.8 s at a 663.8 MB peak (34 examples, 32 parse refusals, 240
+check refusals, 14 kit-only refusals, 110 evals, 19 B-group files / 290
+vectors / 12 ABI checks, 449 native evals with 403 parity rows, 46 kan rows
+and 0 mismatches, 375 native modules with 0 UB violations and 0 UBSan
+reports, 22 UB bad rows, 41 UB modules, 2114 differential cases with 0
+mismatches, 37 DB rows, 54 arm-table rows, 141 run vectors, 140
+both-engine rows with 0 mismatches, 139 built executables with 0
+mismatches, 139/139 C99 UB scans, 139/139 UBSan executables with 0 reports,
+28/28 DB run/build checks, 4 `PROBE OK`, 3 regression suites passed).
 
 Status 2026-12-08 (S5): S5 is complete (staged, pending commit). The USER
 ruled Q-S5-0 to Q-S5-11 (all (a); `docs/PLAN.md` section 1), closing O14

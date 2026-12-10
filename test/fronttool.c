@@ -1,8 +1,11 @@
 /* Domain declaration regressions use the same parser and checker as langc. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "front/check.h"
+#include "front/core.h"
+#include "front/gen_lower.h"
 #include "front/lexer.h"
 #include "front/parser.h"
 
@@ -173,8 +176,1248 @@ static int internal_print_refused(const char *type, const char *body) {
   return ok;
 }
 
+/* errand-lang S6 U4/U5: lambda 0 adds its two captured free variables to the
+   argument; lambda 1 calls itself up to EVAL_DEPTH_LIMIT + 16u steps so a
+   missing depth guard fails cleanly; RT_DEF_BIT | 0u returns the live depth. */
+static const Value *test_native_module(Machine *m, uint32_t fn_id, const Value *const *env, uint32_t env_count, const Value *arg) {
+  if (fn_id == (RT_DEF_BIT | 0u))
+    return rt_nat(m, (uint64_t)m->depth);
+  if (fn_id == 0u && env_count == 2u)
+    return val_nat(m, env[0]->nat + env[1]->nat + arg->nat);
+  if (arg == NULL || arg->kind != VAL_NAT)
+    return NULL;
+  if (arg->nat >= (uint64_t)EVAL_DEPTH_LIMIT + 16u)
+    return val_nat(m, arg->nat);
+  return rt_apply(m, rt_closure(m, 1u, env, env_count), val_nat(m, arg->nat + 1u));
+}
+
+/* errand-lang S6 U4/U5: a CLOS_NATIVE closure with captured free variables
+   applies through apply_value; with no module it is INTERNAL; a native
+   self call and a native def_value call stop at EVAL_DEPTH, and the depth
+   comes back after a normal call. */
+static int native_closure_applies(void) {
+  const char *source = "def value : Nat := 0\n";
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  Machine machine;
+  const Value *env[2];
+  const Value *got;
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  diag_init(&diag);
+  ok = lex_source(&arena, "test-native", source, strlen(source), &tokens, &diag)
+    && parse_source(&arena, "test-native", ORIGIN_DOMAIN, &tokens, &decls, &diag)
+    && check_program(&arena, &decls, &machine, &diag, CHECK_KIT);
+  if (ok) {
+    uint32_t def_ids[1] = {0u};
+    machine.fuel = EVAL_FUEL_STEPS;
+    machine.depth = 0;
+    env[0] = val_nat(&machine, 40u);
+    env[1] = val_nat(&machine, 2u);
+    got = apply_value(&machine, rt_closure(&machine, 0u, env, 2u), val_nat(&machine, 5u));
+    ok = got == NULL && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+    diag_init(&diag);
+    ok = ok && rt_install(&machine, test_native_module);
+    got = apply_value(&machine, rt_closure(&machine, 0u, env, 2u), val_nat(&machine, 5u));
+    ok = ok && got != NULL && got->kind == VAL_NAT && got->nat == 47u && machine.depth == 0u
+      && machine.fuel == EVAL_FUEL_STEPS - 1u;
+    got = apply_value(&machine, rt_closure(&machine, 1u, env, 2u), val_nat(&machine, 0u));
+    ok = ok && got == NULL && diag.code != NULL && strcmp(diag.code, "EVAL_DEPTH") == 0 && machine.depth == 0u;
+    diag_init(&diag);
+    ok = ok && rt_install_meta(&machine, NULL, 0u, def_ids, 1u);
+    machine.depth = EVAL_DEPTH_LIMIT;
+    got = def_value(&machine, 0u);
+    ok = ok && got == NULL && diag.code != NULL && strcmp(diag.code, "EVAL_DEPTH") == 0
+      && machine.depth == EVAL_DEPTH_LIMIT;
+    diag_init(&diag);
+    machine.depth = 3u;
+    got = def_value(&machine, 0u);
+    ok = ok && got != NULL && got->kind == VAL_NAT && got->nat == 4u && machine.depth == 3u;
+  }
+  if (!ok) fputs("FAIL a CLOS_NATIVE closure must apply with depth and fuel guards\n", stderr);
+  arena_release(&arena);
+  return ok;
+}
+
+static uint32_t find_def_idx(const Machine *m, const char *name) {
+  uint32_t i;
+  for (i = 0u; i < m->def_count; i++) {
+    if (m->defs[i].name != NULL && strcmp(m->defs[i].name, name) == 0)
+      return i;
+  }
+  return UINT32_MAX;
+}
+
+static int check_kit_src(Arena *arena, Diag *diag, Machine *m, const char *src) {
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  diag_init(diag);
+  return lex_source(arena, "test-gl", src, strlen(src), &tokens, diag)
+      && parse_source(arena, "test-gl", ORIGIN_DOMAIN, &tokens, &decls, diag)
+      && check_program(arena, &decls, m, diag, CHECK_KIT);
+}
+
+static int emit_to_buf(const GlModule *mod, char *buf, size_t cap) {
+  FILE *f = tmpfile();
+  size_t n;
+  int ok;
+  if (f == NULL)
+    return 0;
+  ok = gl_emit(mod, f, stderr);
+  rewind(f);
+  n = fread(buf, 1u, cap - 1u, f);
+  ok = ok && !ferror(f) && fgetc(f) == EOF;
+  fclose(f);
+  buf[n] = '\0';
+  return ok;
+}
+
+static int line_equals_trimmed(const char *p, const char *want, const char **next_out) {
+  const char *eol = strchr(p, '\n');
+  const char *end = eol != NULL ? eol : p + strlen(p);
+  size_t want_len = strlen(want);
+  const char *s = p;
+  while (s < end && *s == ' ')
+    s++;
+  if (next_out != NULL)
+    *next_out = eol != NULL ? eol + 1 : end;
+  return (size_t)(end - s) == want_len && memcmp(s, want, want_len) == 0;
+}
+
+static int is_temp_copy_rhs(const char *rhs, size_t len) {
+  size_t i;
+  if (len < 3u || rhs[0] != 't' || rhs[len - 1u] != ';')
+    return 0;
+  for (i = 1u; i + 1u < len; i++) {
+    if (rhs[i] < '0' || rhs[i] > '9')
+      return 0;
+  }
+  return 1;
+}
+
+static int rhs_has_rt_ptr_call(const char *rhs, size_t len) {
+  static const char *const CALLS[] = {
+    "rt_apply(", "rt_op(", "rt_arg(", "rt_fold_node(", "rt_fold_fun(",
+    "rt_nil(", "rt_list_build(", "rt_list_heads(", "rt_map_view(",
+    "rt_slots(", "rt_words("
+  };
+  size_t i;
+  for (i = 0u; i < sizeof CALLS / sizeof CALLS[0]; i++) {
+    size_t clen = strlen(CALLS[i]);
+    size_t pos;
+    for (pos = 0u; pos + clen <= len; pos++) {
+      if (memcmp(rhs + pos, CALLS[i], clen) == 0)
+        return 1;
+    }
+  }
+  return 0;
+}
+
+static int is_ident_char(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Each lowered value temporary and loop pointer temporary from an rt_* call
+   must have its NULL guard (or rt_map_view branch) directly on the next line,
+   except the OP_FIN_CASE placeholder and branch copy lines whose shared
+   result is guarded after the fallback arm. */
+static unsigned emitted_guards(const char *code) {
+  static const char VAL_CONST_PP[] = "const struct Value *const *";
+  static const char VAL_PP[] = "const struct Value **";
+  static const char VAL_DECL[] = "const struct Value *";
+  static const char U32_PTR[] = "uint32_t *";
+  static const char U32_DECL[] = "uint32_t ";
+  static const char EMPTY_SLOT[] = "gl_empty_vals[0u];";
+  static const char RT_OP_CALL[] = "rt_op(";
+  static const char RT_MAP_CALL[] = "rt_map_view(";
+  static const char RT_UNFOLD_CALL[] = "rt_unfold_step(";
+  size_t cpp_len = sizeof VAL_CONST_PP - 1u;
+  size_t pp_len = sizeof VAL_PP - 1u;
+  size_t decl_len = sizeof VAL_DECL - 1u;
+  size_t u32p_len = sizeof U32_PTR - 1u;
+  size_t u32_len = sizeof U32_DECL - 1u;
+  size_t empty_len = sizeof EMPTY_SLOT - 1u;
+  size_t rtop_len = sizeof RT_OP_CALL - 1u;
+  size_t rtmap_len = sizeof RT_MAP_CALL - 1u;
+  size_t rtunf_len = sizeof RT_UNFOLD_CALL - 1u;
+  const char *p = code;
+  unsigned checked = 0u;
+  while (*p != '\0') {
+    const char *eol = strchr(p, '\n');
+    const char *end = eol != NULL ? eol : p + strlen(p);
+    const char *next = eol != NULL ? eol + 1 : end;
+    const char *s = p;
+    int is_val_decl = 0;
+    int is_ptr_decl = 0;
+    int is_u32_decl = 0;
+    while (s < end && *s == ' ')
+      s++;
+    if ((size_t)(end - s) >= cpp_len && memcmp(s, VAL_CONST_PP, cpp_len) == 0) {
+      is_ptr_decl = 1;
+      s += cpp_len;
+    } else if ((size_t)(end - s) >= pp_len && memcmp(s, VAL_PP, pp_len) == 0) {
+      is_ptr_decl = 1;
+      s += pp_len;
+    } else if ((size_t)(end - s) >= decl_len && memcmp(s, VAL_DECL, decl_len) == 0) {
+      is_val_decl = 1;
+      is_ptr_decl = 1;
+      s += decl_len;
+    } else if ((size_t)(end - s) >= u32p_len && memcmp(s, U32_PTR, u32p_len) == 0) {
+      is_ptr_decl = 1;
+      s += u32p_len;
+    } else if ((size_t)(end - s) >= u32_len && memcmp(s, U32_DECL, u32_len) == 0) {
+      is_u32_decl = 1;
+      s += u32_len;
+    }
+    if (s < end && ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || *s == '_')) {
+      const char *id_start = s;
+      const char *id_end = s;
+      while (id_end < end && is_ident_char(*id_end))
+        id_end++;
+      if ((size_t)(end - id_end) >= 3u && memcmp(id_end, " = ", 3u) == 0) {
+        size_t id_len = (size_t)(id_end - id_start);
+        const char *rhs = id_end + 3;
+        size_t rhs_len = (size_t)(end - rhs);
+        char var[32];
+        if (id_len < sizeof var) {
+          memcpy(var, id_start, id_len);
+          var[id_len] = '\0';
+          if (var[0] == 't' && id_len >= 2u && var[1] >= '0' && var[1] <= '9') {
+            char *after = NULL;
+            unsigned long num = strtoul(var + 1, &after, 10);
+            if (after != NULL && *after == '\0') {
+              char guard[64];
+              snprintf(guard, sizeof guard, "if (!t%lu) return t%lu;", num, num);
+              if (is_val_decl && rhs_len == empty_len && memcmp(rhs, EMPTY_SLOT, empty_len) == 0) {
+                /* Placeholder; guarded after assignment or fallback arm. */
+              } else if (!is_val_decl && is_temp_copy_rhs(rhs, rhs_len)) {
+                if (!line_equals_trimmed(next, "}", NULL))
+                  return 0u;
+              } else if (!is_val_decl && rhs_len >= rtop_len && memcmp(rhs, RT_OP_CALL, rtop_len) == 0) {
+                const char *after_brace = NULL;
+                if (line_equals_trimmed(next, guard, NULL)) {
+                  checked++;
+                } else if (line_equals_trimmed(next, "}", &after_brace)
+                           && line_equals_trimmed(after_brace, guard, NULL)) {
+                  checked++;
+                } else {
+                  return 0u;
+                }
+              } else {
+                if (!line_equals_trimmed(next, guard, NULL))
+                  return 0u;
+                checked++;
+              }
+            }
+          } else if (is_u32_decl && rhs_len >= rtunf_len && memcmp(rhs, RT_UNFOLD_CALL, rtunf_len) == 0) {
+            char guard[64];
+            snprintf(guard, sizeof guard, "if (%s == 2u) return rt_none(m);", var);
+            if (!line_equals_trimmed(next, guard, NULL))
+              return 0u;
+            checked++;
+          } else if ((is_ptr_decl || !is_u32_decl) && rhs_has_rt_ptr_call(rhs, rhs_len)) {
+            if (rhs_len >= rtmap_len && memcmp(rhs, RT_MAP_CALL, rtmap_len) == 0) {
+              char guard[64];
+              snprintf(guard, sizeof guard, "if (%s) {", var);
+              if (!line_equals_trimmed(next, guard, NULL))
+                return 0u;
+              checked++;
+            } else {
+              char g_ret[64];
+              char g_none[64];
+              char g_unw[128];
+              const char *dig = var;
+              int matched = 0;
+              snprintf(g_ret, sizeof g_ret, "if (!%s) return %s;", var, var);
+              snprintf(g_none, sizeof g_none, "if (!%s) return rt_none(m);", var);
+              if (line_equals_trimmed(next, g_ret, NULL) || line_equals_trimmed(next, g_none, NULL))
+                matched = 1;
+              while (*dig != '\0' && (*dig < '0' || *dig > '9'))
+                dig++;
+              if (!matched && *dig != '\0') {
+                snprintf(g_unw, sizeof g_unw,
+                         "if (!%s) { while (sp%s > 0u) { rt_leave(m); sp%s--; } return rt_none(m); }",
+                         var, dig, dig);
+                if (line_equals_trimmed(next, g_unw, NULL))
+                  matched = 1;
+              }
+              if (!matched)
+                return 0u;
+              checked++;
+            }
+          }
+        }
+      }
+    }
+    p = next;
+  }
+  return checked;
+}
+
+static int emitted_hygiene(const char *code) {
+  return strstr(code, "rt_module_apply") != NULL
+      && strstr(code, "(*") == NULL
+      && strstr(code, "*)") == NULL
+      && strstr(code, "goto ") == NULL
+      && strstr(code, "goto;") == NULL
+      && strstr(code, "malloc(") == NULL
+      && emitted_guards(code) > 0u;
+}
+
+static int core_equal(const Core *a, const Core *b) {
+  uint32_t i;
+  if (a == NULL || b == NULL)
+    return a == b;
+  if (a->kind != b->kind)
+    return 0;
+  switch (a->kind) {
+  case CORE_VAR:
+  case CORE_GLOBAL:
+    return a->index == b->index;
+  case CORE_NAT:
+  case CORE_UNIV:
+    return a->nat == b->nat;
+  case CORE_INT:
+    return bigint_eq(&a->bigint, &b->bigint);
+  case CORE_TEXT:
+  case CORE_BYTES:
+    return a->byte_len == b->byte_len
+        && (a->byte_len == 0u || memcmp(a->bytes, b->bytes, a->byte_len) == 0);
+  case CORE_LAM:
+  case CORE_PLAM: {
+    const char *na = a->name != NULL ? a->name : "x";
+    const char *nb = b->name != NULL ? b->name : "x";
+    return strcmp(na, nb) == 0 && core_equal(a->b, b->b);
+  }
+  case CORE_PI:
+  case CORE_SIGMA: {
+    const char *na = a->name != NULL ? a->name : "x";
+    const char *nb = b->name != NULL ? b->name : "x";
+    return strcmp(na, nb) == 0 && core_equal(a->a, b->a) && core_equal(a->b, b->b);
+  }
+  case CORE_APP:
+  case CORE_IMEET:
+  case CORE_IJOIN:
+    return core_equal(a->a, b->a) && core_equal(a->b, b->b);
+  case CORE_INEG:
+    return core_equal(a->a, b->a);
+  case CORE_IZERO:
+  case CORE_IONE:
+    return 1;
+  case CORE_OP:
+    if (a->op != b->op || a->inst != b->inst || a->field != b->field || a->argc != b->argc)
+      return 0;
+    for (i = 0u; i < a->argc; i++) {
+      if (!core_equal(a->args[i], b->args[i]))
+        return 0;
+    }
+    return 1;
+  case CORE_PAPP:
+  case CORE_PATHP:
+    if (!core_equal(a->a, b->a) || !core_equal(a->b, b->b) || a->argc != b->argc)
+      return 0;
+    for (i = 0u; i < a->argc; i++) {
+      if (!core_equal(a->args[i], b->args[i]))
+        return 0;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+/* errand-lang S6 U5: hand-built native apply module matching
+   def pairFn : Nat -> Nat -> Prod Nat Nat := fun alpha => fun beta => pair alpha beta. */
+static const Value *test_pair_native(Machine *m, uint32_t fn_id, const Value *const *env, uint32_t env_count, const Value *arg) {
+  if (fn_id == (RT_DEF_BIT | 0u))
+    return rt_closure(m, 0u, NULL, 0u);
+  if (fn_id == 0u && env_count == 0u) {
+    const Value *cap[1];
+    cap[0] = arg;
+    return rt_closure(m, 1u, cap, 1u);
+  }
+  if (fn_id == 1u && env_count == 1u) {
+    const Value *args[2];
+    args[0] = env[0];
+    args[1] = arg;
+    return rt_op(m, (uint32_t)OP_PAIR, 0u, 0u, args, 2u);
+  }
+  return rt_op(m, 0xffffffffu, 0u, 0u, NULL, 0u);
+}
+
+static int native_rt_abi_entries(void) {
+  const char *source = "def zeroDef : Nat := 0\n";
+  Arena arena;
+  Diag diag;
+  Machine m;
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  ok = check_kit_src(&arena, &diag, &m, source);
+  if (ok) {
+    BigInt bi;
+    uint32_t limbs_norm[2] = {5u, 0u};
+    uint32_t limbs_big[2] = {0x12345678u, 0x9abcdef0u};
+    uint32_t zero_word[1] = {0u};
+    uint32_t hello_words[2] = {0x6c6c6568u, 0x0000006fu}; /* "hello" */
+    uint32_t bad_utf8[1] = {0x000000ffu};
+    const Value *v;
+    const Value *op_args[2];
+    uint32_t pick;
+    m.fuel = EVAL_FUEL_STEPS;
+    m.depth = 0u;
+    ok = ok && bigint_from_limbs(&arena, 1, limbs_norm, 2u, &bi)
+      && bi.neg == 1 && bi.len == 1u && bi.limbs[0] == 5u;
+    ok = ok && bigint_from_limbs(&arena, 1, zero_word, 1u, &bi)
+      && bi.neg == 0 && bi.len == 0u && bi.limbs == NULL;
+    ok = ok && !bigint_from_limbs(&arena, 0, NULL, 1u, &bi);
+    v = rt_nat(&m, 42u);
+    ok = ok && v != NULL && v->kind == VAL_NAT && v->nat == 42u;
+    v = rt_int_limbs(&m, 1u, limbs_big, 2u);
+    ok = ok && v != NULL && v->kind == VAL_INT && v->bigint.neg == 1
+      && v->bigint.len == 2u && v->bigint.limbs[0] == 0x12345678u && v->bigint.limbs[1] == 0x9abcdef0u;
+    v = rt_text(&m, hello_words, 5u);
+    ok = ok && v != NULL && v->kind == VAL_TEXT && v->byte_len == 5u
+      && memcmp(v->bytes, "hello", 5u) == 0;
+    v = rt_text(&m, zero_word, 0u);
+    ok = ok && v != NULL && v->kind == VAL_TEXT && v->byte_len == 0u;
+    v = rt_bytes(&m, bad_utf8, 1u);
+    ok = ok && v != NULL && v->kind == VAL_BYTES && v->byte_len == 1u && v->bytes[0] == 0xffu;
+    v = rt_univ(&m, 2u);
+    ok = ok && v != NULL && v->kind == VAL_UNIV && v->nat == 2u;
+    op_args[0] = rt_nat(&m, 9u);
+    op_args[1] = rt_nat(&m, 4u);
+    v = rt_op(&m, (uint32_t)OP_NAT_SUB, 0u, 0u, op_args, 2u);
+    ok = ok && v != NULL && v->kind == VAL_NAT && v->nat == 5u;
+    v = rt_global(&m, 0u);
+    ok = ok && v != NULL && v->kind == VAL_NAT && v->nat == 0u;
+    pick = rt_fin_pick(&m, rt_nat(&m, 1u), 3u);
+    ok = ok && pick == 1u;
+    pick = rt_fin_pick(&m, val_var(&m, 0u), 3u);
+    ok = ok && pick == 3u;
+    ok = ok && rt_nat(NULL, 1u) == NULL && rt_op(&m, (uint32_t)OP_NAT_SUB, 0u, 0u, NULL, 1u) == NULL;
+    /* Invalid UTF-8 in rt_text raises INTERNAL. */
+    v = rt_text(&m, bad_utf8, 1u);
+    ok = ok && v == NULL && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+    /* Out-of-range op in rt_op raises INTERNAL. */
+    diag_init(&diag);
+    v = rt_op(&m, 0xffffffffu, 0u, 0u, NULL, 0u);
+    ok = ok && v == NULL && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+    /* Out-of-range Nat in rt_fin_pick raises INTERNAL and returns ncases + 1u. */
+    diag_init(&diag);
+    pick = rt_fin_pick(&m, rt_nat(&m, 3u), 3u);
+    ok = ok && pick == 4u && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+    /* S6 U6 ABI v3 entries. */
+    diag_init(&diag);
+    {
+      uint64_t n_out = 99u;
+      uint64_t cnt = 0u;
+      const Value *base = NULL;
+      const Value *const *heads;
+      const Value *const *mview;
+      const Value *items[2];
+      const Value *xs;
+      const Value *mp;
+      const Value *nilv = rt_nil(&m);
+      const Value **slots;
+      uint32_t *words;
+      const Value *item = NULL;
+      const Value *next = NULL;
+      const Value *tail = NULL;
+      uint32_t st;
+      ok = ok && RT_ABI_VERSION == 3u;
+      ok = ok && rt_none(&m) == NULL;
+      ok = ok && rt_spend(&m, 1u) == 1u;
+      m.depth = 0u;
+      ok = ok && rt_enter(&m) == 1u && m.depth == 1u;
+      rt_leave(&m);
+      ok = ok && m.depth == 0u;
+      rt_leave(&m);
+      ok = ok && m.depth == 0u;
+      m.depth = EVAL_DEPTH_LIMIT;
+      ok = ok && rt_enter(&m) == 0u && diag.code != NULL && strcmp(diag.code, "EVAL_DEPTH") == 0
+        && m.depth == EVAL_DEPTH_LIMIT;
+      m.depth = 0u;
+      diag_init(&diag);
+      ok = ok && rt_nat_get(&m, rt_nat(&m, 77u), &n_out) == 1u && n_out == 77u;
+      ok = ok && rt_nat_get(&m, val_var(&m, 0u), &n_out) == 0u && !diag.set;
+      items[0] = rt_nat(&m, 10u);
+      items[1] = rt_nat(&m, 20u);
+      xs = rt_list_build(&m, items, 2u, nilv);
+      ok = ok && xs != NULL;
+      heads = rt_list_heads(&m, val_var(&m, 0u), rt_nat(&m, 0u), xs, &cnt, &base);
+      ok = ok && heads != NULL && cnt == 2u && base != NULL && base->kind == VAL_NAT && base->nat == 0u
+        && heads[0]->nat == 10u && heads[1]->nat == 20u;
+      mp = rt_op(&m, (uint32_t)OP_GMAP_OF, 0u, 0u, items, 2u);
+      mview = rt_map_view(&m, mp, &cnt);
+      ok = ok && mview != NULL && cnt == 1u && mview[0]->nat == 10u && mview[1]->nat == 20u;
+      ok = ok && rt_map_view(&m, rt_nat(&m, 1u), &cnt) == NULL && !diag.set;
+      {
+        const Value *pair_v = rt_op(&m, (uint32_t)OP_PAIR, 0u, 0u, items, 2u);
+        const Value *some_v = rt_op(&m, (uint32_t)OP_SOME, 0u, 0u, &pair_v, 1u);
+        const Value *none_v = rt_op(&m, (uint32_t)OP_NONE, 0u, 0u, NULL, 0u);
+        st = rt_unfold_step(&m, val_var(&m, 0u), 3u, rt_nat(&m, 1u), some_v, &item, &next, &tail);
+        ok = ok && st == 0u && item != NULL && item->nat == 10u && next != NULL && next->nat == 20u;
+        st = rt_unfold_step(&m, val_var(&m, 0u), 3u, rt_nat(&m, 1u), none_v, &item, &next, &tail);
+        ok = ok && st == 1u && tail != NULL && tail->kind == VAL_OP && tail->op == OP_NIL;
+        st = rt_unfold_step(&m, val_var(&m, 0u), 3u, rt_nat(&m, 1u), rt_nat(&m, 9u), &item, &next, &tail);
+        ok = ok && st == 2u && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+        diag_init(&diag);
+      }
+      slots = rt_slots(&m, 4u);
+      words = rt_words(&m, 4u);
+      ok = ok && slots != NULL && slots[0] == NULL && slots[3] == NULL
+        && words != NULL && words[0] == 0u && words[3] == 0u;
+      ok = ok && rt_arg(&m, xs, 0u) != NULL && rt_arg(&m, xs, 0u)->nat == 10u;
+      ok = ok && rt_arg(&m, xs, 99u) == NULL && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+    }
+  }
+  if (!ok) fputs("FAIL S6 U5/U6 runtime ABI host entries\n", stderr);
+  arena_release(&arena);
+  return ok;
+}
+
+static int native_quote_conv_parity(void) {
+  const char *source =
+    "def pairFn : Nat -> Nat -> Prod Nat Nat :=\n"
+    "  fun (alpha : Nat) => fun (beta : Nat) => pair alpha beta\n";
+  Arena arena;
+  Diag diag;
+  Machine m;
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  ok = check_kit_src(&arena, &diag, &m, source);
+  if (ok) {
+    static const char *const NAMES[2] = {"alpha", "beta"};
+    uint32_t def_ids[1] = {0u};
+    const Value *v_core;
+    const Value *v_native;
+    const Core *q_core;
+    const Core *q_native;
+    char p_core[256];
+    char p_native[256];
+    m.fuel = EVAL_FUEL_STEPS;
+    m.depth = 0u;
+    v_core = def_value(&m, 0u);
+    ok = ok && v_core != NULL && v_core->kind == VAL_LAM && v_core->tag == CLOS_CORE;
+    ok = ok && rt_install(&m, test_pair_native)
+      && rt_install_meta(&m, NAMES, 2u, def_ids, 1u);
+    v_native = def_value(&m, 0u);
+    ok = ok && v_native != NULL && v_native->kind == VAL_LAM && v_native->tag == CLOS_NATIVE
+      && v_native->name != NULL && strcmp(v_native->name, "alpha") == 0;
+    ok = ok && conv_values(&m, 0u, v_core, v_native) == 1;
+    q_core = quote_value(&m, 0u, v_core);
+    q_native = quote_value(&m, 0u, v_native);
+    ok = ok && q_core != NULL && q_native != NULL && core_equal(q_core, q_native);
+    ok = ok && value_print(&m, NULL, 0u, v_core, p_core, sizeof p_core)
+      && value_print(&m, NULL, 0u, v_native, p_native, sizeof p_native)
+      && strcmp(p_core, p_native) == 0
+      && strcmp(p_native, "fun alpha => fun beta => pair alpha beta") == 0;
+  }
+  if (!ok) fputs("FAIL CLOS_NATIVE quote, conv and print parity\n", stderr);
+  arena_release(&arena);
+  return ok;
+}
+
+static int gl_nested_captures(void) {
+  const char *source =
+    "def f : Nat -> Nat -> Nat -> Prod Nat (Prod Nat Nat) :=\n"
+    "  fun (a : Nat) => fun (b : Nat) => fun (c : Nat) => pair b (pair a c)\n";
+  Arena arena;
+  Diag diag;
+  Machine m;
+  GlModule mod;
+  char code[16384];
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  ok = check_kit_src(&arena, &diag, &m, source)
+    && gl_convert(&m, 0u, &mod);
+  if (ok) {
+    const GlExpr *b1;
+    const GlExpr *b2;
+    ok = mod.def_count == 1u && mod.defs[0].def_index == 0u && mod.fn_count == 3u;
+    ok = ok && mod.fns[0].id == 0u && strcmp(mod.fns[0].name, "a") == 0 && mod.fns[0].free_count == 0u;
+    ok = ok && mod.fns[1].id == 1u && strcmp(mod.fns[1].name, "b") == 0
+      && mod.fns[1].free_count == 1u && mod.fns[1].free_vars[0] == 0u;
+    ok = ok && mod.fns[2].id == 2u && strcmp(mod.fns[2].name, "c") == 0
+      && mod.fns[2].free_count == 2u && mod.fns[2].free_vars[0] == 0u && mod.fns[2].free_vars[1] == 1u;
+    b1 = ok ? mod.fns[1].body : NULL;
+    ok = ok && b1 != NULL && b1->kind == GL_CLOSURE && b1->index == 2u && b1->cap_count == 2u
+      && b1->caps[0].is_env == 0 && b1->caps[1].is_env == 1 && b1->caps[1].slot == 0u;
+    b2 = ok ? mod.fns[2].body : NULL;
+    ok = ok && b2 != NULL && b2->kind == GL_OP && b2->op == OP_PAIR && b2->argc == 2u
+      && b2->args[0]->kind == GL_ENV && b2->args[0]->index == 0u
+      && b2->args[1]->kind == GL_OP && b2->args[1]->op == OP_PAIR && b2->args[1]->argc == 2u
+      && b2->args[1]->args[0]->kind == GL_ENV && b2->args[1]->args[0]->index == 1u
+      && b2->args[1]->args[1]->kind == GL_ARG;
+    ok = ok && emit_to_buf(&mod, code, sizeof code)
+      && emitted_hygiene(code)
+      && strstr(code, "gl_fn0") != NULL
+      && strstr(code, "gl_fn1") != NULL
+      && strstr(code, "gl_fn2") != NULL
+      && strstr(code, "gl_def0") != NULL
+      && strstr(code, "env[0u]") != NULL
+      && strstr(code, "env[1u]") != NULL
+      && strstr(code, "case 0x80000000u:") != NULL;
+  }
+  if (!ok) fputs("FAIL gl_convert nested captures and C99 emission\n", stderr);
+  arena_release(&arena);
+  return ok;
+}
+
+static int gl_ho_and_numbering(void) {
+  const char *source =
+    "def unused : Nat := 99\n"
+    "def apply : (Nat -> Nat) -> Nat -> Nat := fun (f : Nat -> Nat) => fun (x : Nat) => f x\n"
+    "def entry : Nat := apply (fun (y : Nat) => natSub y 1) (apply (fun (z : Nat) => natSub z 0) 5)\n";
+  Arena arena;
+  Diag diag;
+  Machine m;
+  GlModule mod;
+  char code[16384];
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  ok = check_kit_src(&arena, &diag, &m, source);
+  if (ok) {
+    uint32_t d_apply = find_def_idx(&m, "apply");
+    uint32_t d_entry = find_def_idx(&m, "entry");
+    ok = d_apply != UINT32_MAX && d_entry != UINT32_MAX
+      && gl_convert(&m, d_entry, &mod)
+      && mod.def_count == 2u
+      && mod.defs[0].def_index == d_apply
+      && mod.defs[1].def_index == d_entry
+      && mod.fn_count == 4u
+      && strcmp(mod.fn_names[0], "f") == 0
+      && strcmp(mod.fn_names[1], "x") == 0
+      && mod.fns[1].free_count == 1u && mod.fns[1].free_vars[0] == 0u
+      && strcmp(mod.fn_names[2], "y") == 0
+      && strcmp(mod.fn_names[3], "z") == 0
+      && emit_to_buf(&mod, code, sizeof code)
+      && emitted_hygiene(code)
+      && strstr(code, "rt_apply(") != NULL
+      && strstr(code, "rt_global(") != NULL;
+  }
+  if (!ok) fputs("FAIL gl_convert higher-order call and pre-order numbering\n", stderr);
+  arena_release(&arena);
+  return ok;
+}
+
+static int gl_literals_and_fin_case(void) {
+  const char *source =
+    "family Tag : Fin 2 -> Type 0 := tag0 : Tag 0 | tag1 : Tag 1\n"
+    "def pickTag : (k : Fin 2) -> Tag (finAdd 2 k k) := fun (k : Fin 2) => tag0\n"
+    "def litInt : Int := -340282366920938463463374607431768211456\n"
+    "def litText : Text := \"hi\"\n"
+    "def litEmptyText : Text := \"\"\n"
+    "def litBytes : Bytes := b\"\\x01\\x02\\x03\\x04\\x05\"\n"
+    "def litEmptyBytes : Bytes := b\"\"\n"
+    "def litUniv : Type 1 := Type 0\n"
+    "def packAll : Prod (Tag 0) (Prod Int (Prod Text (Prod Text (Prod Bytes (Prod Bytes (Type 1)))))) :=\n"
+    "  pair (pickTag 1) (pair litInt (pair litText (pair litEmptyText (pair litBytes (pair litEmptyBytes litUniv)))))\n";
+  Arena arena;
+  Diag diag;
+  Machine m;
+  GlModule mod;
+  char code[32768];
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  ok = check_kit_src(&arena, &diag, &m, source);
+  if (ok) {
+    uint32_t d = find_def_idx(&m, "packAll");
+    ok = d != UINT32_MAX && gl_convert(&m, d, &mod)
+      && emit_to_buf(&mod, code, sizeof code)
+      && emitted_hygiene(code)
+      && strstr(code, "rt_int_limbs(") != NULL
+      && strstr(code, "rt_text(") != NULL
+      && strstr(code, "rt_bytes(") != NULL
+      && strstr(code, "rt_univ(") != NULL
+      && strstr(code, "rt_fin_pick(") != NULL;
+  }
+  if (!ok) fputs("FAIL gl_convert literals and OP_FIN_CASE\n", stderr);
+  arena_release(&arena);
+  return ok;
+}
+
+static int gl_expect_refuse(const char *src, const char *entry_name, const char *want_code, const char *want_def) {
+  Arena arena;
+  Diag diag;
+  Machine m;
+  GlModule mod;
+  uint32_t d;
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  ok = check_kit_src(&arena, &diag, &m, src);
+  d = ok ? find_def_idx(&m, entry_name) : UINT32_MAX;
+  ok = ok && d != UINT32_MAX && !gl_convert(&m, d, &mod)
+    && diag.code != NULL && strcmp(diag.code, want_code) == 0
+    && strcmp(diag.def, want_def) == 0;
+  if (!ok) {
+    fprintf(stderr, "FAIL gl_refuse %s: want %s/%s, got %s/%s\n",
+            entry_name, want_code, want_def,
+            diag.code != NULL ? diag.code : "ok", diag.def);
+  }
+  arena_release(&arena);
+  return ok;
+}
+
+static int check_guest_src(Arena *arena, Diag *diag, Machine *m, const char *src) {
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  diag_init(diag);
+  return lex_source(arena, "test-gl", src, strlen(src), &tokens, diag)
+      && parse_source(arena, "test-gl", ORIGIN_PROGRAM, &tokens, &decls, diag)
+      && check_program(arena, &decls, m, diag, CHECK_GUEST);
+}
+
+static int gl_refusals(void) {
+  int ok = 1;
+  ok &= gl_expect_refuse("def badPi : Type 0 := Nat -> Nat\n", "badPi", "NATIVE_REFUSE_KAN", "badPi");
+  ok &= gl_expect_refuse("def badSig : Type 0 := Sigma (x : Nat) Nat\n", "badSig", "NATIVE_REFUSE_KAN", "badSig");
+  ok &= gl_expect_refuse("def badPath : Path Nat 0 0 := fun (i : I) => 0\n", "badPath", "NATIVE_REFUSE_KAN", "badPath");
+  ok &= gl_expect_refuse("def badTransp : Nat := transp (fun (i : I) => Nat) i0 0\n", "badTransp", "NATIVE_REFUSE_KAN", "badTransp");
+  ok &= gl_expect_refuse(
+    "family Circ := cBase | cLoop (i : I) [ ~i -> cBase, i -> cBase ]\n"
+    "def badHit : Circ := cLoop i0\n",
+    "badHit", "NATIVE_REFUSE_KAN", "badHit");
+  ok &= gl_expect_refuse(
+    "def badHelper : Nat := transp (fun (i : I) => Nat) i0 0\n"
+    "def caller : Nat := natSub badHelper 0\n",
+    "caller", "NATIVE_REFUSE_KAN", "badHelper");
+  return ok;
+}
+
+static int gl_strip_line_and_check_fail(const char *code, const char *needle) {
+  const char *hit = strstr(code, needle);
+  size_t len = strlen(code);
+  const char *eol;
+  char *copy;
+  size_t pre;
+  size_t post;
+  int failed;
+  if (hit == NULL)
+    return 0;
+  while (hit > code && hit[-1] != '\n')
+    hit--;
+  eol = strchr(hit, '\n');
+  eol = eol != NULL ? eol + 1 : code + len;
+  copy = malloc(len + 1u);
+  if (copy == NULL)
+    return 0;
+  pre = (size_t)(hit - code);
+  post = (size_t)((code + len) - eol);
+  memcpy(copy, code, pre);
+  memcpy(copy + pre, eol, post + 1u);
+  failed = emitted_guards(copy) == 0u;
+  free(copy);
+  return failed;
+}
+
+static int gl_loops_and_tables(void) {
+  int ok = 1;
+  /* 1. Nat fold: loop + per-module externs (no rt_enter). */
+  {
+    const char *src = "def fNat : Nat := fold (fun (acc : Nat) => natSub acc 0) 0 3\n";
+    Arena arena;
+    Diag diag;
+    Machine m;
+    GlModule mod;
+    char code[16384];
+    int sub = 1;
+    arena_init(&arena, (size_t)1 << 24);
+    sub = check_kit_src(&arena, &diag, &m, src)
+      && gl_convert(&m, 0u, &mod)
+      && emit_to_buf(&mod, code, sizeof code)
+      && emitted_hygiene(code)
+      && strstr(code, "rt_nat_get(") != NULL
+      && strstr(code, "rt_spend(") != NULL
+      && strstr(code, "rt_none(") != NULL
+      && strstr(code, "extern uint32_t rt_enter(") == NULL
+      && gl_strip_line_and_check_fail(code, "if (!t3) return t3;");
+    if (!sub) fputs("FAIL gl_loops_and_tables case 1 (Nat fold)\n", stderr);
+    ok &= sub;
+    arena_release(&arena);
+  }
+  /* 2. List fold + unfold + mapFold (guest mode for Map/mapFold). */
+  {
+    const char *src =
+      "def fList : List Nat -> Nat := fun (xs : List Nat) => fold (fun (_ : Nat) (acc : Nat) => acc) 0 xs\n"
+      "def fUnf : List Nat := unfold (fun (_ : Nat) => none) 2 0\n"
+      "def fMap : Map Nat Int -> Int := fun (mp : Map Nat Int) => mapFold (fun (_ : Nat) (v : Int) (acc : Int) => intAdd v acc) 0 mp\n"
+      "def allLoops : Prod Nat Int := pair (fList fUnf) (fMap mapEmpty)\n";
+    Arena arena;
+    Diag diag;
+    Machine m;
+    GlModule mod;
+    char code[32768];
+    uint32_t d;
+    int sub = 1;
+    arena_init(&arena, (size_t)1 << 24);
+    sub = check_guest_src(&arena, &diag, &m, src);
+    d = sub ? find_def_idx(&m, "allLoops") : UINT32_MAX;
+    sub = sub && d != UINT32_MAX && gl_convert(&m, d, &mod)
+      && emit_to_buf(&mod, code, sizeof code)
+      && emitted_hygiene(code)
+      && strstr(code, "rt_list_heads(") != NULL
+      && strstr(code, "rt_unfold_step(") != NULL
+      && strstr(code, "rt_list_build(") != NULL
+      && strstr(code, "rt_map_view(") != NULL
+      && gl_strip_line_and_check_fail(code, "if (!u")
+      && gl_strip_line_and_check_fail(code, "if (!w")
+      && gl_strip_line_and_check_fail(code, "if (!r");
+    if (!sub) fputs("FAIL gl_loops_and_tables case 2 (List/unfold/mapFold)\n", stderr);
+    ok &= sub;
+    arena_release(&arena);
+  }
+  /* 3. Family fold (tree, mutual block, W-type fun field) + Entry ctor/proj. */
+  {
+    const char *src =
+      "family Tree := tLeaf (tVal : Nat) | tNode (tL : Tree) (tR : Tree)\n"
+      "family EvenT := evZero | evSucc (evPrev : OddT) and OddT := odSucc (odPrev : EvenT)\n"
+      "family WTree := wLeaf | wNode (wNext : Flag -> WTree)\n"
+      "family Entry := entryOf (entryBudget : Nat)\n"
+      "def foldT : Tree -> Nat := fun (t : Tree) => fold (fun (v : Nat) => v) (fun (a : Nat) (b : Nat) => natSub a 0) t\n"
+      "def foldM : EvenT -> Nat := fun (e : EvenT) => fold Nat Nat 0 (fun (n : Nat) => n) (fun (n : Nat) => n) e\n"
+      "def foldW : WTree -> Nat := fun (w : WTree) => fold 1 (fun (k : Flag -> Nat) => k flagYes) w\n"
+      "def entryUse : Nat := entryBudget (entryOf 7)\n"
+      "def bundle : Prod Nat (Prod Nat (Prod Nat Nat)) :=\n"
+      "  pair (foldT (tNode (tLeaf 1) (tLeaf 2)))\n"
+      "    (pair (foldM (evSucc (odSucc evZero)))\n"
+      "      (pair (foldW (wNode (fun (b : Flag) => wLeaf))) entryUse))\n";
+    Arena arena;
+    Diag diag;
+    Machine m;
+    GlModule mod;
+    char code[65536];
+    uint32_t d;
+    int sub = 1;
+    arena_init(&arena, (size_t)1 << 24);
+    sub = check_kit_src(&arena, &diag, &m, src);
+    d = sub ? find_def_idx(&m, "bundle") : UINT32_MAX;
+    sub = sub && d != UINT32_MAX && gl_convert(&m, d, &mod)
+      && emit_to_buf(&mod, code, sizeof code)
+      && emitted_hygiene(code)
+      && strstr(code, "gl_fs") != NULL
+      && strstr(code, "rt_ctor_plain(") != NULL
+      && strstr(code, "rt_fold_node(") != NULL
+      && strstr(code, "rt_fold_fun(") != NULL
+      && strstr(code, "rt_slots(") != NULL
+      && strstr(code, "rt_words(") != NULL
+      && strstr(code, "rt_enter(") != NULL
+      && strstr(code, "rt_leave(") != NULL
+      && gl_strip_line_and_check_fail(code, "if (!pa")
+      && gl_strip_line_and_check_fail(code, "if (!na");
+    if (!sub) fputs("FAIL gl_loops_and_tables case 3 (Family/W/Entry)\n", stderr);
+    ok &= sub;
+    arena_release(&arena);
+  }
+  if (!ok) fputs("FAIL S6 U6 loop emitters and strict guards\n", stderr);
+  return ok;
+}
+
+/* Executes the emitted post-order arena work stack for Tree (tLeaf, tNode)
+   using the exact U6 rt_* host ABI entries so fronttool can check depth
+   parity on deep trees and mid-fold failures without libtcc. */
+static const Value *run_tree_work_stack(Machine *m, uint32_t family, uint32_t base, const Value *const *cases, uint32_t ncases, const Value *root) {
+  static const uint32_t N[2] = {1u, 2u};
+  static const uint32_t OFF[2] = {0u, 1u};
+  static const uint32_t KIND[3] = {0u, 1u, 1u};
+  uint32_t ri = 0u;
+  const Value *out = NULL;
+  if (!rt_ctor_plain(m, root, family, base, ncases, &ri))
+    return rt_fold_node(m, family, cases, ncases, root);
+  {
+    uint32_t cap = 64u;
+    uint32_t sp = 0u;
+    const Value **fx = rt_slots(m, cap);
+    const Value **fa = rt_slots(m, cap);
+    uint32_t *fi = rt_words(m, cap);
+    uint32_t *fs = rt_words(m, cap);
+    if (!fx || !fa || !fi || !fs)
+      return rt_none(m);
+    if (!rt_enter(m))
+      return rt_none(m);
+    fx[0] = root;
+    fa[0] = cases[ri - base];
+    fi[0] = 0u;
+    fs[0] = ri - base;
+    sp = 1u;
+    while (sp > 0u) {
+      uint32_t top = sp - 1u;
+      uint32_t s = fs[top];
+      uint32_t idx = fi[top];
+      if (idx == N[s]) {
+        const Value *res = fa[top];
+        rt_leave(m);
+        sp--;
+        if (sp == 0u) {
+          out = res;
+        } else {
+          const Value *pa = rt_apply(m, fa[sp - 1u], res);
+          if (!pa) { while (sp > 0u) { rt_leave(m); sp--; } return rt_none(m); }
+          fa[sp - 1u] = pa;
+          fi[sp - 1u]++;
+        }
+      } else {
+        uint32_t off = OFF[s] + idx;
+        const Value *kv = rt_arg(m, fx[top], idx);
+        if (!kv) { while (sp > 0u) { rt_leave(m); sp--; } return rt_none(m); }
+        if (KIND[off] == 0u) {
+          const Value *na = rt_apply(m, fa[top], kv);
+          if (!na) { while (sp > 0u) { rt_leave(m); sp--; } return rt_none(m); }
+          fa[top] = na;
+          fi[top]++;
+        } else {
+          uint32_t ci = 0u;
+          if (!rt_ctor_plain(m, kv, family, base, ncases, &ci)) {
+            const Value *cv = rt_fold_node(m, family, cases, ncases, kv);
+            if (!cv) { while (sp > 0u) { rt_leave(m); sp--; } return rt_none(m); }
+            {
+              const Value *na = rt_apply(m, fa[top], cv);
+              if (!na) { while (sp > 0u) { rt_leave(m); sp--; } return rt_none(m); }
+              fa[top] = na;
+              fi[top]++;
+            }
+          } else {
+            if (sp == cap) {
+              uint32_t nc = cap * 2u;
+              const Value **nfx = rt_slots(m, nc);
+              const Value **nfa = rt_slots(m, nc);
+              uint32_t *nfi = rt_words(m, nc);
+              uint32_t *nfs = rt_words(m, nc);
+              uint32_t cp;
+              if (!nfx || !nfa || !nfi || !nfs) { while (sp > 0u) { rt_leave(m); sp--; } return rt_none(m); }
+              for (cp = 0u; cp < sp; cp++) {
+                nfx[cp] = fx[cp];
+                nfa[cp] = fa[cp];
+                nfi[cp] = fi[cp];
+                nfs[cp] = fs[cp];
+              }
+              fx = nfx;
+              fa = nfa;
+              fi = nfi;
+              fs = nfs;
+              cap = nc;
+            }
+            if (!rt_enter(m)) { while (sp > 0u) { rt_leave(m); sp--; } return rt_none(m); }
+            fx[sp] = kv;
+            fa[sp] = cases[ci - base];
+            fi[sp] = 0u;
+            fs[sp] = ci - base;
+            sp++;
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+static const Value *make_left_tree(Machine *m, uint32_t leaf_ctor, uint32_t node_ctor, uint32_t depth) {
+  const Value *zero = rt_nat(m, 0u);
+  const Value *one = rt_nat(m, 1u);
+  const Value *cur = val_ctor(m, leaf_ctor, &zero, 1u);
+  const Value *leaf1 = val_ctor(m, leaf_ctor, &one, 1u);
+  uint32_t i;
+  for (i = 0u; i < depth && cur != NULL; i++) {
+    const Value *args[2];
+    args[0] = cur;
+    args[1] = leaf1;
+    cur = val_ctor(m, node_ctor, args, 2u);
+  }
+  return cur;
+}
+
+static int gl_family_fold_depth_parity(void) {
+  const char *src =
+    "family Tree := tLeaf (tVal : Nat) | tNode (tL : Tree) (tR : Tree)\n"
+    "def cLeaf : Nat -> Nat := fun (v : Nat) => v\n"
+    "def cNode : Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) =>\n"
+    "  option a (fun (s : Nat) => s) (bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w)))\n"
+    "def resT : Type 0 := Nat\n";
+  Arena arena;
+  Diag diag;
+  Machine m;
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  ok = check_kit_src(&arena, &diag, &m, src);
+  if (ok) {
+    uint32_t fam = 0u;
+    uint32_t base = m.families[fam].first_ctor;
+    uint32_t d_leaf = find_def_idx(&m, "cLeaf");
+    uint32_t d_node = find_def_idx(&m, "cNode");
+    uint32_t d_res = find_def_idx(&m, "resT");
+    const Value *cases[3];
+    const Value *tree80;
+    const Value *treeDeep;
+    const Value *v_ev;
+    const Value *v_ws;
+    uint32_t d_ev;
+    uint32_t d_ws;
+    uint64_t f_ev;
+    uint64_t f_ws;
+    const char *c_ev;
+    const char *c_ws;
+    m.fuel = EVAL_FUEL_STEPS;
+    m.depth = 0u;
+    cases[0] = def_value(&m, d_leaf);
+    cases[1] = def_value(&m, d_node);
+    cases[2] = def_value(&m, d_res);
+    tree80 = make_left_tree(&m, base, base + 1u, 80u);
+    treeDeep = make_left_tree(&m, base, base + 1u, EVAL_DEPTH_LIMIT + 5u);
+    ok = ok && cases[0] != NULL && cases[1] != NULL && cases[2] != NULL
+      && tree80 != NULL && treeDeep != NULL;
+    /* 1. Deep tree (> initial stack cap 64): same value, fuel, and depth. */
+    if (ok) {
+      diag_init(&diag);
+      m.fuel = EVAL_FUEL_STEPS;
+      m.depth = 7u;
+      v_ev = rt_fold_node(&m, fam, cases, 2u, tree80);
+      d_ev = m.depth;
+      f_ev = m.fuel;
+      diag_init(&diag);
+      m.fuel = EVAL_FUEL_STEPS;
+      m.depth = 7u;
+      v_ws = run_tree_work_stack(&m, fam, base, cases, 2u, tree80);
+      d_ws = m.depth;
+      f_ws = m.fuel;
+      ok = ok && v_ev != NULL && v_ws != NULL && v_ev->kind == VAL_NAT && v_ws->kind == VAL_NAT
+        && v_ev->nat == 80u && v_ws->nat == 80u && d_ev == 7u && d_ws == d_ev && f_ws == f_ev;
+    }
+    /* 2. Tree deeper than EVAL_DEPTH_LIMIT: both hit EVAL_DEPTH and restore depth. */
+    if (ok) {
+      diag_init(&diag);
+      m.fuel = EVAL_FUEL_STEPS;
+      m.depth = 7u;
+      v_ev = rt_fold_node(&m, fam, cases, 2u, treeDeep);
+      d_ev = m.depth;
+      c_ev = diag.code;
+      diag_init(&diag);
+      m.fuel = EVAL_FUEL_STEPS;
+      m.depth = 7u;
+      v_ws = run_tree_work_stack(&m, fam, base, cases, 2u, treeDeep);
+      d_ws = m.depth;
+      c_ws = diag.code;
+      ok = ok && v_ev == NULL && v_ws == NULL
+        && c_ev != NULL && strcmp(c_ev, "EVAL_DEPTH") == 0
+        && c_ws != NULL && strcmp(c_ws, "EVAL_DEPTH") == 0
+        && d_ev == 7u && d_ws == d_ev;
+    }
+    /* 3. Mid-fold failure (EVAL_FUEL inside case closure with live frames): exact depth unwind. */
+    if (ok) {
+      diag_init(&diag);
+      m.fuel = 40u;
+      m.depth = 7u;
+      v_ev = rt_fold_node(&m, fam, cases, 2u, tree80);
+      d_ev = m.depth;
+      c_ev = diag.code;
+      diag_init(&diag);
+      m.fuel = 40u;
+      m.depth = 7u;
+      v_ws = run_tree_work_stack(&m, fam, base, cases, 2u, tree80);
+      d_ws = m.depth;
+      c_ws = diag.code;
+      ok = ok && v_ev == NULL && v_ws == NULL
+        && c_ev != NULL && strcmp(c_ev, "EVAL_FUEL") == 0
+        && c_ws != NULL && strcmp(c_ws, "EVAL_FUEL") == 0
+        && d_ev == 7u && d_ws == d_ev;
+    }
+  }
+  if (!ok) fputs("FAIL S6 U6 family fold depth parity on deep tree and mid-fold failure\n", stderr);
+  arena_release(&arena);
+  return ok;
+}
+
+/* errand-lang S6 U7: multi-root gl_convert_roots, gl_emit_standalone driver
+   block, FieldInfo.has_sort with NULL field->type on a mutual family block
+   (R4), and def_value NULL-body guard. */
+static int gl_u7_standalone_and_has_sort(void) {
+  int ok = 1;
+  /* 1. gl_convert_roots reachability and gl_emit_standalone metadata tables. */
+  {
+    const char *src =
+      "family EvenT := evZero | evSucc (evPrev : OddT) and OddT := odSucc (odPrev : EvenT)\n"
+      "family WTree := wLeaf | wNode (wNext : Flag -> WTree)\n"
+      "def helperA : Nat -> Nat := fun (x : Nat) => natSub x 1\n"
+      "def rootA : Nat := helperA 2\n"
+      "def helperB : Nat -> Nat := fun (x : Nat) => natSub x 2\n"
+      "def rootB : Nat := helperB 3\n"
+      "def unusedC : Nat := 99\n";
+    Arena arena;
+    Diag diag;
+    Machine m;
+    GlModule mod1;
+    GlModule mod2;
+    GlModule mod_dup;
+    GlModule mod_bad;
+    uint32_t dA;
+    uint32_t dB;
+    uint32_t dU;
+    uint32_t roots2[2];
+    uint32_t roots_dup[2];
+    uint32_t root_bad[1];
+    char buf[65536];
+    FILE *f;
+    size_t n = 0;
+    int sub = 1;
+    uint32_t i;
+    int has_unused = 0;
+    arena_init(&arena, (size_t)1 << 24);
+    sub = check_kit_src(&arena, &diag, &m, src);
+    dA = sub ? find_def_idx(&m, "rootA") : UINT32_MAX;
+    dB = sub ? find_def_idx(&m, "rootB") : UINT32_MAX;
+    dU = sub ? find_def_idx(&m, "unusedC") : UINT32_MAX;
+    roots2[0] = dA;
+    roots2[1] = dB;
+    roots_dup[0] = dA;
+    roots_dup[1] = dA;
+    root_bad[0] = m.def_count;
+    sub = sub && dA != UINT32_MAX && dB != UINT32_MAX && dU != UINT32_MAX
+      && gl_convert(&m, dA, &mod1) && mod1.def_count == 2u
+      && gl_convert_roots(&m, roots2, 2u, &mod2)
+      && mod2.entry_def == dA && mod2.def_count == 4u
+      && gl_convert_roots(&m, roots_dup, 2u, &mod_dup)
+      && mod_dup.def_count == 2u
+      && !gl_convert_roots(&m, root_bad, 1u, &mod_bad);
+    if (sub) {
+      for (i = 0u; i < mod2.def_count; i++) {
+        if (mod2.def_indices[i] == dU)
+          has_unused = 1;
+      }
+      sub = !has_unused;
+    }
+    if (sub) {
+      f = tmpfile();
+      sub = f != NULL && gl_emit_standalone(&m, &mod2, "rootA", 4096u, 8u, f, stderr);
+      if (f != NULL) {
+        rewind(f);
+        n = fread(buf, 1u, sizeof buf - 1u, f);
+        sub = sub && !ferror(f) && fgetc(f) == EOF;
+        fclose(f);
+      }
+      buf[n] = '\0';
+      sub = sub
+        && strstr(buf, "/* errand-c99-driver-begin */") != NULL
+        && strstr(buf, "/* errand-c99-driver-end */") != NULL
+        && strstr(buf, "static const uint64_t gl_meta[9u]") != NULL
+        && strstr(buf, "4096ULL, 8ULL,") != NULL
+        && strstr(buf, "3ULL") != NULL
+        && strstr(buf, "gl_fam_names") != NULL
+        && strstr(buf, "gl_fam_u32") != NULL
+        && strstr(buf, "gl_ctor_names") != NULL
+        && strstr(buf, "gl_ctor_u32") != NULL
+        && strstr(buf, "gl_field_u32") != NULL
+        && strstr(buf, "gl_def_names") != NULL
+        && strstr(buf, "gl_def_u32") != NULL
+        && strstr(buf, "gl_fn_names") != NULL
+        && strstr(buf, "extern int rt_run_standalone(") != NULL
+        && strstr(buf, "int main(int argc, char **argv)") != NULL
+        && strstr(buf, " int64_t") == NULL
+        && strstr(buf, " uint8_t") == NULL
+        && strstr(buf, " uint16_t") == NULL
+        && strstr(buf, "#include \"") == NULL;
+    }
+    if (!sub) fputs("FAIL S6 U7 gl_convert_roots and gl_emit_standalone\n", stderr);
+    ok &= sub;
+    arena_release(&arena);
+  }
+  /* 2. FieldInfo.has_sort with NULL field->type on a mutual-block fold (R4)
+        and def_value NULL-body guard. */
+  {
+    const char *src =
+      "family EvenT := evZero | evSucc (evPrev : OddT) and OddT := odSucc (odPrev : EvenT)\n"
+      "def foldEven : EvenT -> Nat :=\n"
+      "  fun (e : EvenT) => fold Nat Nat 200 (fun (n : Nat) => natSub n 1) (fun (n : Nat) => natSub n 10) e\n"
+      "def sampleEven : EvenT := evSucc (odSucc evZero)\n"
+      "def noBodyDef : Nat := 7\n";
+    Arena arena;
+    Diag diag;
+    Machine m;
+    uint32_t d_fold;
+    uint32_t d_sample;
+    uint32_t d_nobody;
+    uint32_t fam_even = UINT32_MAX;
+    uint32_t fam_odd = UINT32_MAX;
+    uint32_t i;
+    const Value *fn_val;
+    const Value *arg_val;
+    const Value *res;
+    const Value *bad;
+    int sub = 1;
+    arena_init(&arena, (size_t)1 << 24);
+    sub = check_kit_src(&arena, &diag, &m, src);
+    d_fold = sub ? find_def_idx(&m, "foldEven") : UINT32_MAX;
+    d_sample = sub ? find_def_idx(&m, "sampleEven") : UINT32_MAX;
+    d_nobody = sub ? find_def_idx(&m, "noBodyDef") : UINT32_MAX;
+    if (sub) {
+      for (i = 0u; i < m.family_count; i++) {
+        if (strcmp(m.families[i].name, "EvenT") == 0) fam_even = i;
+        if (strcmp(m.families[i].name, "OddT") == 0) fam_odd = i;
+      }
+      sub = fam_even != UINT32_MAX && fam_odd != UINT32_MAX
+        && d_fold != UINT32_MAX && d_sample != UINT32_MAX && d_nobody != UINT32_MAX;
+    }
+    if (sub) {
+      /* Replace ctor fields with standalone-style FieldInfo: type = NULL,
+         has_sort = 1, sort = target family in the mutual block. */
+      for (i = 0u; i < m.ctor_count; i++) {
+        CtorInfo *c = &m.ctors[i];
+        if (c->field_count > 0u) {
+          FieldInfo *copy = arena_alloc(&arena, (size_t)c->field_count * sizeof *copy);
+          uint32_t j;
+          if (copy == NULL) {
+            sub = 0;
+            break;
+          }
+          for (j = 0u; j < c->field_count; j++) {
+            copy[j] = c->fields[j];
+            copy[j].type = NULL;
+            copy[j].has_sort = 1;
+            if (c->family == fam_even)
+              copy[j].sort = fam_odd;
+            else if (c->family == fam_odd)
+              copy[j].sort = fam_even;
+            else
+              copy[j].sort = c->family;
+          }
+          c->fields = copy;
+        }
+      }
+    }
+    if (sub) {
+      m.fuel = EVAL_FUEL_STEPS;
+      fn_val = def_value(&m, d_fold);
+      arg_val = def_value(&m, d_sample);
+      res = (fn_val != NULL && arg_val != NULL) ? apply_value(&m, fn_val, arg_val) : NULL;
+      sub = res != NULL && res->kind == VAL_NAT && res->nat == 189u;
+    }
+    if (sub) {
+      diag_init(&diag);
+      m.defs[d_nobody].body = NULL;
+      m.defs[d_nobody].value = NULL;
+      m.defs[d_nobody].native = 0;
+      bad = def_value(&m, d_nobody);
+      sub = bad == NULL && diag.set && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+    }
+    if (!sub) fputs("FAIL S6 U7 FieldInfo.has_sort mutual-block fold and def_value guard\n", stderr);
+    ok &= sub;
+    arena_release(&arena);
+  }
+  return ok;
+}
+
 int main(void) {
   int ok = 1;
+  ok &= native_closure_applies();
+  ok &= native_rt_abi_entries();
+  ok &= native_quote_conv_parity();
+  ok &= gl_nested_captures();
+  ok &= gl_ho_and_numbering();
+  ok &= gl_literals_and_fin_case();
+  ok &= gl_refusals();
+  ok &= gl_loops_and_tables();
+  ok &= gl_family_fold_depth_parity();
+  ok &= gl_u7_standalone_and_has_sort();
   ok &= checked_fixture("test/ir/lazy.lang");
   ok &= checked_fixture("test/ir/proof-trap.lang");
   /* Diagnostics can print binders while constructor slots are still unnamed. */

@@ -196,16 +196,393 @@ for flipf in test/parse/string.lang test/check/kit-type-nat.lang test/check/kit-
 done
 echo "b-group evals: $b_files files, $b_vecs vectors, $b_abi abi checked"
 
-# The target (S3). The Wasm writer is in the build: `langc build
-# examples/functions.lang` must exit 0 and write a module that wasm-validate
-# accepts.
+# S6 U5 native eval grid: compare `langc eval` and `langc --engine native eval`
+# on the 110 eval rows, the 23 U5 refusal definitions, and all b-group vectors.
+# Rows listed in test/native/refuse.txt must exit 1 with that code. Every other
+# row must match stdout and exit (class compare on EVAL_FUEL and EVAL_DEPTH).
+ne_checked=0
+ne_parity=0
+ne_kan=0
+ne_defer=0
+ne_mismatches=0
+ne_mod_seq=0
+ne_alarm=""
+ne_asep=$(printf '\037')
+: >"$tmp/ne_ref_seen.txt"
+: >"$tmp/ne_seen_mods.txt"
+: >"$tmp/ne_mods.txt"
+
+ne_err_code() {
+  ne_line=$(head -n 1 "$1")
+  case "$ne_line" in
+    "langc: "*)
+      ne_rest=${ne_line#langc: }
+      echo "${ne_rest%%:*}"
+      ;;
+    *)
+      echo ""
+      ;;
+  esac
+}
+
+ne_check_row() {
+  ne_grp=$1
+  ne_kmode=$2
+  ne_file=$3
+  ne_name=$4
+  shift 4
+
+  ne_es=0
+  if [ "$ne_kmode" = "kit" ]; then
+    if [ -n "$ne_alarm" ]; then
+      perl -e 'alarm shift; exec @ARGV' "$ne_alarm" build/langc --kit eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_e.out" 2>"$tmp/ne_e.err" || ne_es=$?
+    else
+      build/langc --kit eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_e.out" 2>"$tmp/ne_e.err" || ne_es=$?
+    fi
+  else
+    if [ -n "$ne_alarm" ]; then
+      perl -e 'alarm shift; exec @ARGV' "$ne_alarm" build/langc eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_e.out" 2>"$tmp/ne_e.err" || ne_es=$?
+    else
+      build/langc eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_e.out" 2>"$tmp/ne_e.err" || ne_es=$?
+    fi
+  fi
+
+  ne_ns=0
+  if [ "$ne_kmode" = "kit" ]; then
+    if [ -n "$ne_alarm" ]; then
+      perl -e 'alarm shift; exec @ARGV' "$ne_alarm" build/langc --kit --engine native eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_n.out" 2>"$tmp/ne_n.err" || ne_ns=$?
+    else
+      build/langc --kit --engine native eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_n.out" 2>"$tmp/ne_n.err" || ne_ns=$?
+    fi
+  else
+    if [ -n "$ne_alarm" ]; then
+      perl -e 'alarm shift; exec @ARGV' "$ne_alarm" build/langc --engine native eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_n.out" 2>"$tmp/ne_n.err" || ne_ns=$?
+    else
+      build/langc --engine native eval "$ne_file" "$ne_name" "$@" >"$tmp/ne_n.out" 2>"$tmp/ne_n.err" || ne_ns=$?
+    fi
+  fi
+
+  ne_ec=$(ne_err_code "$tmp/ne_e.err")
+  ne_nc=$(ne_err_code "$tmp/ne_n.err")
+  ne_g_checked=$((ne_g_checked + 1))
+  ne_checked=$((ne_checked + 1))
+
+  ne_want_ref=$(awk -v g="$ne_grp" -v f="$ne_file" -v n="$ne_name" '$1 == g && $2 == f && $3 == n { print $4; exit }' test/native/refuse.txt)
+  if [ -n "$ne_want_ref" ]; then
+    if [ "$ne_ns" -eq 1 ] && [ "$ne_nc" = "$ne_want_ref" ]; then
+      if [ "$ne_want_ref" = "NATIVE_REFUSE_KAN" ]; then
+        ne_g_kan=$((ne_g_kan + 1))
+        ne_kan=$((ne_kan + 1))
+      # S6 U6: no row in test/native/refuse.txt and no path in src/ gives
+      # NATIVE_REFUSE_DEFER now (46 rows, all NATIVE_REFUSE_KAN). This branch
+      # and the DEFER test below stay, so that a new DEFER row is counted.
+      elif [ "$ne_want_ref" = "NATIVE_REFUSE_DEFER" ]; then
+        ne_g_defer=$((ne_g_defer + 1))
+        ne_defer=$((ne_defer + 1))
+      else
+        echo "FAIL native eval $ne_grp $ne_file $ne_name: bad refuse.txt code $ne_want_ref"
+        ne_g_mismatches=$((ne_g_mismatches + 1))
+        ne_mismatches=$((ne_mismatches + 1))
+        fail=$((fail + 1))
+        return
+      fi
+      echo "$ne_grp $ne_file $ne_name $ne_want_ref" >>"$tmp/ne_ref_seen.txt"
+    else
+      echo "FAIL native eval $ne_grp $ne_file $ne_name: want exit 1 and $ne_want_ref, got exit $ne_ns: $(head -n 1 "$tmp/ne_n.err")"
+      ne_g_mismatches=$((ne_g_mismatches + 1))
+      ne_mismatches=$((ne_mismatches + 1))
+      fail=$((fail + 1))
+    fi
+    return
+  fi
+
+  if [ "$ne_nc" = "NATIVE_REFUSE_KAN" ] || [ "$ne_nc" = "NATIVE_REFUSE_DEFER" ]; then
+    echo "FAIL native eval $ne_grp $ne_file $ne_name: unlisted refusal $ne_nc (exit $ne_ns): $(head -n 1 "$tmp/ne_n.err")"
+    ne_g_mismatches=$((ne_g_mismatches + 1))
+    ne_mismatches=$((ne_mismatches + 1))
+    fail=$((fail + 1))
+    return
+  fi
+
+  ne_ok=0
+  if [ "$ne_ec" = "EVAL_FUEL" ] || [ "$ne_ec" = "EVAL_DEPTH" ] || [ "$ne_nc" = "EVAL_FUEL" ] || [ "$ne_nc" = "EVAL_DEPTH" ]; then
+    if [ "$ne_es" -eq "$ne_ns" ] && [ "$ne_ec" = "$ne_nc" ]; then
+      ne_ok=1
+    fi
+  elif [ "$ne_es" -eq "$ne_ns" ] && cmp -s "$tmp/ne_e.out" "$tmp/ne_n.out"; then
+    if [ "$ne_es" -eq 0 ] && [ ! -s "$tmp/ne_e.err" ] && [ ! -s "$tmp/ne_n.err" ]; then
+      ne_ok=1
+    elif [ "$ne_es" -ne 0 ] && [ "$ne_ec" = "$ne_nc" ]; then
+      ne_ok=1
+    fi
+  fi
+
+  if [ "$ne_ok" -eq 1 ]; then
+    ne_g_parity=$((ne_g_parity + 1))
+    ne_parity=$((ne_parity + 1))
+    ne_mid=$(awk -F '|' -v f="$ne_file" -v n="$ne_name" '$2 == f && $3 == n { print $1; exit }' "$tmp/ne_seen_mods.txt")
+    if [ -z "$ne_mid" ]; then
+      ne_mod_seq=$((ne_mod_seq + 1))
+      ne_mid=$ne_mod_seq
+      echo "$ne_mid|$ne_file|$ne_name" >>"$tmp/ne_seen_mods.txt"
+      echo "$ne_mid|$ne_kmode|$ne_file|$ne_name" >>"$tmp/ne_mods.txt"
+      : >"$tmp/ne_calls_$ne_mid.txt"
+    fi
+    ne_cid=$(( $(wc -l <"$tmp/ne_calls_$ne_mid.txt" | tr -d ' ') + 1 ))
+    cp "$tmp/ne_n.out" "$tmp/ne_want_${ne_mid}_${ne_cid}.out"
+    ne_enc=""
+    ne_ai=0
+    for ne_arg in "$@"; do
+      if [ "$ne_ai" -eq 0 ]; then
+        ne_enc="$ne_arg"
+      else
+        ne_enc="${ne_enc}${ne_asep}${ne_arg}"
+      fi
+      ne_ai=$((ne_ai + 1))
+    done
+    printf '%s|%s|%s|%s|%s|%s\n' "$ne_cid" "$ne_kmode" "$ne_ns" "$ne_nc" "$#" "$ne_enc" >>"$tmp/ne_calls_$ne_mid.txt"
+  else
+    echo "FAIL native eval $ne_grp $ne_file $ne_name ($*): eval=($ne_es|$(head -n 1 "$tmp/ne_e.out")|$(head -n 1 "$tmp/ne_e.err")) native=($ne_ns|$(head -n 1 "$tmp/ne_n.out")|$(head -n 1 "$tmp/ne_n.err"))"
+    ne_g_mismatches=$((ne_g_mismatches + 1))
+    ne_mismatches=$((ne_mismatches + 1))
+    fail=$((fail + 1))
+  fi
+}
+
+# S6 U6 (Q-S6-7 (a)): native is valid for run and is its default engine.
+status=0
+build/langc --engine native run test/run/env.lang hello >"$tmp/nrun.out" 2>"$tmp/nrun.err" || status=$?
+if [ "$status" -ne 0 ] || [ -s "$tmp/nrun.err" ] || ! cmp -s "$tmp/nrun.out" test/run/out/hello.txt; then
+  echo "FAIL run --engine native: want exit 0 and test/run/out/hello.txt, got exit $status: $(head -n 1 "$tmp/nrun.err")"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc --engine native check examples/entries.lang >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL check --engine native exit: want 2, got $status"; fail=$((fail + 1)); }
+
+ne_g_checked=0; ne_g_parity=0; ne_g_kan=0; ne_g_defer=0; ne_g_mismatches=0
+while IFS= read -r ne_row; do
+  set -- ${ne_row%% => *}
+  ne_ef=$1
+  ne_en=$2
+  shift 2
+  if [ -n "$(kit examples/kit.txt "$ne_ef.lang")" ]; then ne_ek=kit; else ne_ek=guest; fi
+  ne_check_row eval "$ne_ek" "examples/$ne_ef.lang" "$ne_en" "$@"
+done <test/eval/expect.txt
+echo "native eval (eval): $ne_g_checked checked, $ne_g_parity parity, $ne_g_kan kan, $ne_g_defer defer, $ne_g_mismatches mismatches"
+
+ne_g_checked=0; ne_g_parity=0; ne_g_kan=0; ne_g_defer=0; ne_g_mismatches=0
+ne_check_row u5 kit test/ir/closure.lang bad 3
+ne_check_row u5 kit test/ir/kmap.lang got 3
+ne_check_row u5 kit test/ir/b1-int.lang bad 3
+ne_check_row u5 kit test/ir/b1-entry.lang bad -5
+ne_check_row u5 kit test/ir/b2-map.lang bad 3
+ne_check_row u5 kit test/ir/b3-text.lang bad 2
+ne_check_row u5 kit test/ir/b4-pattern.lang bad 2
+ne_check_row u5 kit test/ir/b5-json.lang bad 0
+ne_check_row u5 kit test/ir/b10-crypto.lang bad 10
+ne_check_row u5 kit test/ir/b10-base64.lang bad 1234
+ne_check_row u5 kit test/ir/s5-u4-ops.lang bad 300
+ne_check_row u5 kit test/ir/s5-u5-ops.lang bad 0
+ne_check_row u5 kit test/ir/s5-u6-ops.lang bad 0
+ne_check_row u5 kit test/ir/s5-u8-ops.lang bad 0
+ne_check_row u5 kit test/run/time.lang isoIsOkMicros 0 1970-01-01T00:00:00Z
+ne_check_row u5 kit test/run/limits.lang burnOn 1
+ne_check_row u5 kit test/eval/b6-path.lang t_fspath_bounds
+ne_check_row u5 kit test/run/fs.lang natSame 3 3
+ne_check_row u5 kit test/eval/b7-cmdspec.lang t_cmdspec_valid
+ne_check_row u5 kit test/run/peak/arena.lang burnOn 1
+ne_check_row u5 kit test/eval/b11-http.lang t_httpreq_valid
+ne_check_row u5 kit test/eval/b11-trust.lang natEqB 3 3
+ne_check_row u5 kit test/eval/b11-trust-pem.lang natEqB 3 4
+echo "native eval (u5): $ne_g_checked checked, $ne_g_parity parity, $ne_g_kan kan, $ne_g_defer defer, $ne_g_mismatches mismatches"
+
+ne_g_checked=0; ne_g_parity=0; ne_g_kan=0; ne_g_defer=0; ne_g_mismatches=0
+for ne_bf in test/eval/b*.lang; do
+  [ -f "$ne_bf" ] || continue
+  for ne_vn in $(rg -o '^def (t_[A-Za-z0-9_]+)\b' -r '$1' "$ne_bf"); do
+    ne_check_row b guest "$ne_bf" "$ne_vn"
+  done
+done
+echo "native eval (b): $ne_g_checked checked, $ne_g_parity parity, $ne_g_kan kan, $ne_g_defer defer, $ne_g_mismatches mismatches"
+
+# S6 U8: b-group abi native parity (12 guest rows, D2).
+ne_g_checked=0; ne_g_parity=0; ne_g_kan=0; ne_g_defer=0; ne_g_mismatches=0
+ne_check_row abi guest test/eval/b1-int.lang entryAdd 18446744073709551615 1
+ne_check_row abi guest test/eval/b1-int.lang entryAdd -17 -25
+ne_check_row abi guest test/eval/b1-int.lang entryPos -5
+ne_check_row abi guest test/eval/b1-int.lang entryPos 9
+ne_check_row abi guest test/eval/b1-bool.lang entryFlip true
+ne_check_row abi guest test/eval/b1-bool.lang entryFlip false
+ne_check_row abi guest test/eval/b1-bool.lang entryFlip 1
+ne_check_row abi guest test/eval/b1-bool.lang entryGreet true
+ne_check_row abi guest test/eval/b1-bool.lang entryGreet 0
+ne_check_row abi guest test/eval/b1-bool.lang entryEcho "hello world"
+ne_check_row abi guest test/eval/b1-int.lang entryAdd notanint 1
+ne_check_row abi guest test/eval/b1-bool.lang entryFlip 2
+echo "native eval (abi): $ne_g_checked checked, $ne_g_parity parity, $ne_g_kan kan, $ne_g_defer defer, $ne_g_mismatches mismatches"
+
+# S6 U8: spine native parity (10 kit rows at arg 4).
+ne_g_checked=0; ne_g_parity=0; ne_g_kan=0; ne_g_defer=0; ne_g_mismatches=0
+for ne_sn in foldOnes mapUp bindUp filterUp trapHead trapSum filterTrap bindTrap sizeSum sizeTrap; do
+  ne_check_row spine kit test/ir/spine.lang "$ne_sn" 4
+done
+echo "native eval (spine): $ne_g_checked checked, $ne_g_parity parity, $ne_g_kan kan, $ne_g_defer defer, $ne_g_mismatches mismatches"
+
+# S6 U8 (Q-S6-17, Q-S6-18, Q-S6-19): red-guard rows and bounded burnOn check (D1).
+status=0
+out=$(build/langc --kit check test/native/red-guards.lang 2>&1) || status=$?
+if [ "$status:$out" != "0:ok" ]; then
+  echo "FAIL check test/native/red-guards.lang: want ok, got exit $status: $out"
+  fail=$((fail + 1))
+fi
+ne_g_checked=0; ne_g_parity=0; ne_g_kan=0; ne_g_defer=0; ne_g_mismatches=0
+ne_check_row u8 kit test/native/red-guards.lang deepFold 2050
+if [ "$ne_es" -ne 1 ] || [ "$ne_ns" -ne 1 ] || [ "$ne_ec" != "EVAL_DEPTH" ] || [ "$ne_nc" != "EVAL_DEPTH" ]; then
+  echo "FAIL native eval u8 deepFold 2050 want: exit 1 EVAL_DEPTH, got eval=($ne_es|$ne_ec) native=($ne_ns|$ne_nc)"
+  fail=$((fail + 1))
+fi
+ne_check_row u8 kit test/native/red-guards.lang fieldOrder 10
+if [ "$ne_es" -ne 0 ] || [ "$ne_ns" -ne 0 ] || [ "$(cat "$tmp/ne_n.out")" != "5" ]; then
+  echo "FAIL native eval u8 fieldOrder 10 want: exit 0 stdout 5, got eval=$ne_es native=$ne_ns out=$(head -n 1 "$tmp/ne_n.out")"
+  fail=$((fail + 1))
+fi
+ne_check_row u8 kit test/native/red-guards.lang spin 15000000
+if [ "$ne_es" -ne 1 ] || [ "$ne_ns" -ne 1 ] || [ "$ne_ec" != "EVAL_FUEL" ] || [ "$ne_nc" != "EVAL_FUEL" ]; then
+  echo "FAIL native eval u8 spin 15000000 want: exit 1 EVAL_FUEL, got eval=($ne_es|$ne_ec) native=($ne_ns|$ne_nc)"
+  fail=$((fail + 1))
+fi
+ne_alarm=20
+ne_check_row u8 kit test/run/limits.lang burnOn 18446744073709551615
+ne_alarm=""
+if [ "$ne_es" -ne 1 ] || [ "$ne_ns" -ne 1 ] || [ "$ne_ns" -eq 142 ] || [ "$ne_ec" != "EVAL_FUEL" ] || [ "$ne_nc" != "EVAL_FUEL" ]; then
+  echo "FAIL native eval u8 burnOn max want: exit 1 EVAL_FUEL (no alarm), got eval=($ne_es|$ne_ec) native=($ne_ns|$ne_nc)"
+  fail=$((fail + 1))
+fi
+echo "native eval (u8): $ne_g_checked checked, $ne_g_parity parity, $ne_g_kan kan, $ne_g_defer defer, $ne_g_mismatches mismatches"
+
+echo "native eval: $ne_checked checked, $ne_parity parity, $ne_kan kan, $ne_defer defer, $ne_mismatches mismatches"
+[ "$ne_checked" -eq 449 ] || { echo "FAIL native eval count: want 449, got $ne_checked"; fail=$((fail + 1)); }
+
+sort -u "$tmp/ne_ref_seen.txt" >"$tmp/ne_ref_seen.sorted"
+sort -u test/native/refuse.txt >"$tmp/ne_ref_expect.sorted"
+if ! cmp -s "$tmp/ne_ref_seen.sorted" "$tmp/ne_ref_expect.sorted"; then
+  echo "FAIL native eval refuse.txt: stale or unmatched rows"
+  fail=$((fail + 1))
+fi
+
+# S6 U5 ubtool check on `--engine native ir` for each distinct lowered module.
+ne_ub_mods=0
+ne_ub_bad=0
+while IFS='|' read -r ne_mid ne_kmode ne_file ne_name; do
+  ne_cfile="$tmp/ne_mod_$ne_mid.c"
+  ne_irc=0
+  if [ "$ne_kmode" = "kit" ]; then
+    build/langc --kit --engine native ir "$ne_file" "$ne_name" >"$ne_cfile" 2>"$tmp/ne_ir.err" || ne_irc=$?
+  else
+    build/langc --engine native ir "$ne_file" "$ne_name" >"$ne_cfile" 2>"$tmp/ne_ir.err" || ne_irc=$?
+  fi
+  ne_ub_mods=$((ne_ub_mods + 1))
+  if [ "$ne_irc" -ne 0 ] || [ ! -s "$ne_cfile" ]; then
+    echo "FAIL native ir $ne_file $ne_name: exit $ne_irc: $(head -n 1 "$tmp/ne_ir.err")"
+    ne_ub_bad=$((ne_ub_bad + 1))
+    fail=$((fail + 1))
+    continue
+  fi
+  ne_urc=0
+  build/ubtool "$ne_cfile" >"$tmp/ne_ub.out" 2>&1 || ne_urc=$?
+  if [ "$ne_urc" -ne 0 ] || [ -s "$tmp/ne_ub.out" ]; then
+    echo "FAIL native ub $ne_file $ne_name: exit $ne_urc: $(head -n 1 "$tmp/ne_ub.out")"
+    ne_ub_bad=$((ne_ub_bad + 1))
+    fail=$((fail + 1))
+  fi
+done <"$tmp/ne_mods.txt"
+echo "native ub: $ne_ub_mods modules, $ne_ub_bad violations"
+
+# S6 U5 UBSan check on each distinct lowered module with test/nativeubsan.c.
+ne_ubsan_mods=0
+ne_ubsan_reports=0
+ne_ub_flags="-std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all"
+mkdir -p "$tmp/ne_ubobj"
+ne_ub_objs=""
+ne_ub_host_ok=1
+for ne_src in src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/gen_lower.c build/domain.c test/nativeubsan.c; do
+  ne_obj="$tmp/ne_ubobj/$(basename "$ne_src" .c).o"
+  if ! clang $ne_ub_flags -Isrc -Ivendor/bearssl/inc -c "$ne_src" -o "$ne_obj" 2>"$tmp/ne_ubh.err"; then
+    echo "FAIL native ubsan host $ne_src: $(head -n 1 "$tmp/ne_ubh.err")"
+    ne_ub_host_ok=0
+    ne_ubsan_reports=$((ne_ubsan_reports + 1))
+    fail=$((fail + 1))
+    break
+  fi
+  ne_ub_objs="$ne_ub_objs $ne_obj"
+done
+if [ "$ne_ub_host_ok" -eq 1 ]; then
+  while IFS='|' read -r ne_mid ne_kmode ne_file ne_name; do
+    ne_cfile="$tmp/ne_mod_$ne_mid.c"
+    [ -s "$ne_cfile" ] || continue
+    if ! clang $ne_ub_flags "$ne_cfile" $ne_ub_objs build/bearssl-cc/libbearssl.a -o "$tmp/ne_ub.bin" 2>"$tmp/ne_ubc.err"; then
+      echo "FAIL native ubsan build $ne_file $ne_name: $(head -n 1 "$tmp/ne_ubc.err")"
+      ne_ubsan_reports=$((ne_ubsan_reports + 1))
+      fail=$((fail + 1))
+      continue
+    fi
+    ne_ubsan_mods=$((ne_ubsan_mods + 1))
+    while IFS='|' read -r ne_cid ne_ck ne_wrc ne_wcode ne_argc ne_cargs; do
+      ne_urc=0
+      set -f
+      if [ "$ne_argc" -eq 0 ]; then
+        set --
+      else
+        ne_old_ifs=$IFS
+        IFS=$ne_asep
+        set -- $ne_cargs
+        IFS=$ne_old_ifs
+      fi
+      set +f
+      if [ "$ne_ck" = "kit" ]; then
+        "$tmp/ne_ub.bin" --kit "$ne_file" "$ne_name" "$@" >"$tmp/ne_ub.out" 2>"$tmp/ne_ub.err" || ne_urc=$?
+      else
+        "$tmp/ne_ub.bin" "$ne_file" "$ne_name" "$@" >"$tmp/ne_ub.out" 2>"$tmp/ne_ub.err" || ne_urc=$?
+      fi
+      if rg -q 'runtime error|UndefinedBehaviorSanitizer' "$tmp/ne_ub.err"; then
+        echo "FAIL native ubsan runtime $ne_file $ne_name ($*): $(head -n 1 "$tmp/ne_ub.err")"
+        ne_ubsan_reports=$((ne_ubsan_reports + 1))
+        fail=$((fail + 1))
+      elif [ "$ne_urc" -eq 0 ] && [ -s "$tmp/ne_ub.err" ]; then
+        echo "FAIL native ubsan stderr $ne_file $ne_name ($*): $(head -n 1 "$tmp/ne_ub.err")"
+        ne_ubsan_reports=$((ne_ubsan_reports + 1))
+        fail=$((fail + 1))
+      elif [ "$ne_urc" -ne "$ne_wrc" ] || ! cmp -s "$tmp/ne_ub.out" "$tmp/ne_want_${ne_mid}_${ne_cid}.out"; then
+        echo "FAIL native ubsan parity $ne_file $ne_name ($*): want exit $ne_wrc, got exit $ne_urc ($(head -n 1 "$tmp/ne_ub.err"))"
+        ne_ubsan_reports=$((ne_ubsan_reports + 1))
+        fail=$((fail + 1))
+      elif [ "$ne_urc" -ne 0 ] && [ -n "$ne_wcode" ] && [ "$(ne_err_code "$tmp/ne_ub.err")" != "$ne_wcode" ]; then
+        echo "FAIL native ubsan code $ne_file $ne_name ($*): want $ne_wcode, got $(head -n 1 "$tmp/ne_ub.err")"
+        ne_ubsan_reports=$((ne_ubsan_reports + 1))
+        fail=$((fail + 1))
+      fi
+    done <"$tmp/ne_calls_$ne_mid.txt"
+  done <"$tmp/ne_mods.txt"
+fi
+echo "native ubsan: $ne_ubsan_mods modules, $ne_ubsan_reports reports"
+
+# The target (S6 U3): `langc build examples/functions.lang -o OUT` must exit 0
+# and write a native executable whose driver answers stdin calls.
 builds=0
 status=0
-build/langc $(kit examples/kit.txt functions.lang) build examples/functions.lang -o "$tmp/functions.wasm" 2>"$tmp/err" || status=$?
+build/langc $(kit examples/kit.txt functions.lang) build examples/functions.lang -o "$tmp/functions.native" 2>"$tmp/err" || status=$?
 builds=$((builds + 1))
-if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/functions.wasm" 2>>"$tmp/err"; then
-  echo "FAIL build functions: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
+if [ "$status" -ne 0 ] || ! [ -x "$tmp/functions.native" ]; then
+  echo "FAIL build functions: want exit 0 and an executable, got exit $status: $(head -n 1 "$tmp/err")"
   fail=$((fail + 1))
+else
+  got=$(printf 'id 7\nthree\n' | "$tmp/functions.native" 2>"$tmp/err") || status=$?
+  want=$(printf '7\n3')
+  if [ "$status" -ne 0 ] || [ "$got" != "$want" ]; then
+    echo "FAIL run functions: want 7/3, got exit $status: $got"
+    fail=$((fail + 1))
+  fi
 fi
 echo "builds: $builds checked"
 
@@ -251,7 +628,7 @@ ir_refused() {
   irrefusals=$((irrefusals + 1))
 }
 ir_refused closure.lang "REFUSE_RUNTIME_CLOSURE: bad: "
-ir_refused kmap.lang "REFUSE_LOWER: got: the Wasm host does not lower an elim, KMap"
+ir_refused kmap.lang "REFUSE_LOWER: got: the IR back end does not lower an elim, KMap"
 ir_refused tree.lang "REFUSE_RUNTIME_TREE: tips: "
 ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
@@ -260,28 +637,28 @@ ir_refused wtype-closure.lang "REFUSE_RUNTIME_CLOSURE: bad: a fold over the func
 ir_refused wtype-fold.lang "REFUSE_RUNTIME_CLOSURE: bad: a fold over the function-field family WTree"
 ir_refused wtype-ctor.lang "REFUSE_RUNTIME_CLOSURE: bad: a function value must exist at run time"
 ir_refused wtype-proj.lang "REFUSE_RUNTIME_CLOSURE: bad: a function value must exist at run time"
-ir_refused b1-int.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
-ir_refused b1-entry.lang "REFUSE_LOWER: bad: the Wasm host does not lower an Int, Bool or Text entry"
-ir_refused b2-map.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
-ir_refused b3-text.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
-ir_refused b4-pattern.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
-ir_refused b5-json.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
-ir_refused b10-crypto.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
-ir_refused b10-base64.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S4 base operation"
-ir_refused s5-u4-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused b1-int.lang "REFUSE_LOWER: bad: the IR back end does not lower an S4 base operation"
+ir_refused b1-entry.lang "REFUSE_LOWER: bad: the IR back end does not lower an Int, Bool or Text entry"
+ir_refused b2-map.lang "REFUSE_LOWER: bad: the IR back end does not lower an S4 base operation"
+ir_refused b3-text.lang "REFUSE_LOWER: bad: the IR back end does not lower an S4 base operation"
+ir_refused b4-pattern.lang "REFUSE_LOWER: bad: the IR back end does not lower an S4 base operation"
+ir_refused b5-json.lang "REFUSE_LOWER: bad: the IR back end does not lower an S4 base operation"
+ir_refused b10-crypto.lang "REFUSE_LOWER: bad: the IR back end does not lower an S4 base operation"
+ir_refused b10-base64.lang "REFUSE_LOWER: bad: the IR back end does not lower an S4 base operation"
+ir_refused s5-u4-ops.lang "REFUSE_LOWER: bad: the IR back end does not lower an S5 base operation"
 ir_refused s5-u4-script.lang "REFUSE_RUNTIME_CLOSURE: bad: a fold over the function-field family Script"
 ir_refused test/run/env.lang "REFUSE_RUNTIME_CLOSURE: hello: a function value must exist at run time"
-ir_refused test/run/time.lang "REFUSE_LOWER: isoIsOkMicros: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/run/time.lang "REFUSE_LOWER: isoIsOkMicros: the IR back end does not lower an Int, Bool or Text entry"
 ir_refused test/run/law.lang "REFUSE_RUNTIME_CLOSURE: lawLeftA: a function value must exist at run time"
-ir_refused test/run/limits.lang "REFUSE_LOWER: burnOn: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/run/limits.lang "REFUSE_LOWER: burnOn: the IR back end does not lower an Int, Bool or Text entry"
 ir_refused test/db/s5-u4.lang "REFUSE_RUNTIME_CLOSURE: dbScriptEntry: a function value must exist at run time"
-ir_refused s5-u5-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused s5-u5-ops.lang "REFUSE_LOWER: bad: the IR back end does not lower an S5 base operation"
 ir_refused test/db/s5-u5.lang "REFUSE_RUNTIME_CLOSURE: dbFsEntry: a function value must exist at run time"
-ir_refused test/eval/b6-path.lang "REFUSE_LOWER: t_fspath_bounds: the Wasm host does not lower an Int, Bool or Text entry"
-ir_refused test/run/fs.lang "REFUSE_LOWER: natSame: the Wasm host does not lower an Int, Bool or Text entry"
-ir_refused test/eval/b7-cmdspec.lang "REFUSE_LOWER: t_cmdspec_valid: the Wasm host does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b6-path.lang "REFUSE_LOWER: t_fspath_bounds: the IR back end does not lower an Int, Bool or Text entry"
+ir_refused test/run/fs.lang "REFUSE_LOWER: natSame: the IR back end does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b7-cmdspec.lang "REFUSE_LOWER: t_cmdspec_valid: the IR back end does not lower an Int, Bool or Text entry"
 ir_refused test/run/proc.lang "REFUSE_RUNTIME_CLOSURE: procExit3: a function value must exist at run time"
-ir_refused s5-u6-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused s5-u6-ops.lang "REFUSE_LOWER: bad: the IR back end does not lower an S5 base operation"
 ir_refused test/db/s5-u6.lang "REFUSE_RUNTIME_CLOSURE: dbProcEntry: a function value must exist at run time"
 ir_refused test/db/s5-u7.lang "REFUSE_RUNTIME_CLOSURE: dbStdinEntry: a function value must exist at run time"
 ir_refused test/run/stdin.lang "REFUSE_RUNTIME_CLOSURE: stdinOver: a function value must exist at run time"
@@ -290,16 +667,16 @@ ir_refused test/run/peak/empty.lang "REFUSE_RUNTIME_CLOSURE: peakEmpty: a functi
 ir_refused test/run/peak/reserve.lang "REFUSE_RUNTIME_CLOSURE: peakReserve: a function value must exist at run time"
 ir_refused test/run/peak/over.lang "REFUSE_RUNTIME_CLOSURE: peakOver: a function value must exist at run time"
 ir_refused test/run/peak/full.lang "REFUSE_RUNTIME_CLOSURE: peakFull: a function value must exist at run time"
-ir_refused test/run/peak/arena.lang "REFUSE_LOWER: burnOn: the Wasm host does not lower an Int, Bool or Text entry"
-ir_refused test/eval/b11-http.lang "REFUSE_LOWER: t_httpreq_valid: the Wasm host does not lower an Int, Bool or Text entry"
-ir_refused test/eval/b11-trust.lang "REFUSE_LOWER: natEqB: the Wasm host does not lower an Int, Bool or Text entry"
-ir_refused test/eval/b11-trust-pem.lang "REFUSE_LOWER: natEqB: the Wasm host does not lower an Int, Bool or Text entry"
-ir_refused s5-u8-ops.lang "REFUSE_LOWER: bad: the Wasm host does not lower an S5 base operation"
+ir_refused test/run/peak/arena.lang "REFUSE_LOWER: burnOn: the IR back end does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b11-http.lang "REFUSE_LOWER: t_httpreq_valid: the IR back end does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b11-trust.lang "REFUSE_LOWER: natEqB: the IR back end does not lower an Int, Bool or Text entry"
+ir_refused test/eval/b11-trust-pem.lang "REFUSE_LOWER: natEqB: the IR back end does not lower an Int, Bool or Text entry"
+ir_refused s5-u8-ops.lang "REFUSE_LOWER: bad: the IR back end does not lower an S5 base operation"
 ir_refused test/db/s5-u8.lang "REFUSE_RUNTIME_CLOSURE: dbHttpEntry: a function value must exist at run time"
 ir_refused test/run/http.lang "REFUSE_RUNTIME_CLOSURE: httpDnsFail: a function value must exist at run time"
 ir_refused test/run/trust.lang "REFUSE_RUNTIME_CLOSURE: trustFileMissing: a function value must exist at run time"
 status=0
-first=$(build/langc --kit build test/ir/wtype-closure.lang -o "$tmp/wtype-closure.wasm" 2>&1) || status=$?
+first=$(build/langc --kit build test/ir/wtype-closure.lang -o "$tmp/wtype-closure.native" 2>&1) || status=$?
 case "$status:$first" in
   "1:langc: REFUSE_RUNTIME_CLOSURE: bad: a fold over the function-field family WTree"*) ;;
   *) echo "FAIL build wtype-closure.lang: want exit 1 and REFUSE_RUNTIME_CLOSURE, got exit $status: $first"; fail=$((fail + 1)) ;;
@@ -327,68 +704,56 @@ ir_lowered block.lang
 cmp -s "$tmp/block.lang.ir" test/ir/block.ir || { echo "FAIL block.lang: the IR text is not test/ir/block.ir"; fail=$((fail + 1)); }
 echo "ir lowerings: $irlowered lowered"
 
-# The writer (S3): `langc --kit build
-# test/ir/natops.lang` must exit 0 and write a module that wasm-validate
-# accepts. In `wasm-objdump -x`, memory 0 must have 1 page (minimum =
-# maximum = the pages of the largest heap bound, at least 1). The module of
-# examples/functions.lang (the builds rows) has 0 heap words: its memory 0
-# must also have 1 page. The Wasm runs and the differential lines run node:
-# they are in the Wasm block below.
-
-status=0
-build/langc --kit build test/ir/natops.lang -o "$tmp/natops.wasm" 2>"$tmp/err" || status=$?
-if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/natops.wasm" 2>>"$tmp/err"; then
-  echo "FAIL build natops: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
-  fail=$((fail + 1))
-fi
-# The module of test/ir/block.lang (S3): the same build
-# check. The notrap row below uses it.
-status=0
-build/langc --kit build test/ir/block.lang -o "$tmp/block.wasm" 2>"$tmp/err" || status=$?
-if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/block.wasm" 2>>"$tmp/err"; then
-  echo "FAIL build block: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
-  fail=$((fail + 1))
-fi
-# The module of examples/state-no-history.lang: build lowers a
-# state family as a plain family. The same build check; the notrap row
-# below uses it. Its differential row is in the Wasm block below.
-status=0
-build/langc $(kit examples/kit.txt state-no-history.lang) build examples/state-no-history.lang -o "$tmp/state-no-history.wasm" 2>"$tmp/err" || status=$?
-if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/state-no-history.wasm" 2>>"$tmp/err"; then
-  echo "FAIL build state-no-history: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
-  fail=$((fail + 1))
-fi
-for mod in natops functions; do
-  wasm-objdump -x "$tmp/$mod.wasm" 2>/dev/null | rg -q -x -F ' - memory[0] pages: initial=1 max=1' ||
-    { echo "FAIL $mod.wasm: memory 0 is not initial=1 max=1"; fail=$((fail + 1)); }
-done
-# build/notraptool (test/notraptool.c, S3) must accept the
-# modules of natops.lang, block.lang, functions.lang and
-# state-no-history.lang: exit 0 and no output. It fails a module with unreachable, memory.grow, an opcode that
-# is not in src/wasmop.h, an i64.div_u or i64.rem_u with no divisor guard,
-# or a memory with no maximum or a maximum that is not the minimum.
-notrapmods=0
-for mod in natops block functions state-no-history; do
-  notrapmods=$((notrapmods + 1))
+# The C99 and native writer (S6 U3): build and UB-scan the 4 build modules
+# (natops, block, functions, state-no-history). natops allocates a pair block,
+# so its emitted C must declare the static heap array nl_heap. ubmods counts
+# both these 4 build files and the 37 grid files below (total 41).
+ubmods=0
+check_build_c99() {
+  cb_flag="$1"
+  cb_file="$2"
+  cb_tag="$3"
   status=0
-  got=$(build/notraptool "$tmp/$mod.wasm" 2>&1) || status=$?
-  [ "$status" -eq 0 ] && [ -z "$got" ] ||
-    { echo "FAIL notrap $mod.wasm: want exit 0 and no output, got exit $status: $got"; fail=$((fail + 1)); }
-done
-echo "notrap modules: $notrapmods checked"
-# The bad rows (S3): each line of test/notrap/bad/expect.txt is
-# `NAME MESSAGE`. wat2wasm makes $tmp/NAME.wasm from test/notrap/bad/NAME.wat.
-# build/notraptool must exit 1 and print the one line
-# `notraptool: $tmp/NAME.wasm: MESSAGE`.
-notrapbad=0
+  build/langc $cb_flag build "$cb_file" -o "$tmp/build-$cb_tag.native" 2>"$tmp/err" || status=$?
+  if [ "$status" -ne 0 ] || ! [ -x "$tmp/build-$cb_tag.native" ]; then
+    echo "FAIL build native $cb_tag: want exit 0 and an executable, got exit $status: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  fi
+  status=0
+  build/langc $cb_flag build "$cb_file" -o "$tmp/build-$cb_tag.c" --c99 2>"$tmp/err" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "FAIL build c99 $cb_tag: want exit 0, got exit $status: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+    return
+  fi
+  ubmods=$((ubmods + 1))
+  status=0
+  got=$(build/ubtool "$tmp/build-$cb_tag.c" 2>&1) || status=$?
+  if [ "$status" -ne 0 ] || [ -n "$got" ]; then
+    echo "FAIL ub $cb_tag.c: want exit 0 and no output, got exit $status: $got"
+    fail=$((fail + 1))
+  fi
+}
+check_build_c99 "--kit" test/ir/natops.lang natops
+check_build_c99 "--kit" test/ir/block.lang block
+check_build_c99 "$(kit examples/kit.txt functions.lang)" examples/functions.lang functions
+check_build_c99 "$(kit examples/kit.txt state-no-history.lang)" examples/state-no-history.lang state-no-history
+if ! rg -q '^static uint64_t nl_heap\[' "$tmp/build-natops.c"; then
+  echo "FAIL build-natops.c: missing static nl_heap array"
+  fail=$((fail + 1))
+fi
+# The UB scanner bad rows (S6 U3, Q-S6-8 (a)): each line of
+# test/ub/bad/expect.txt is `NAME MESSAGE`. build/ubtool must exit 1 and print
+# the one line `ubtool: test/ub/bad/NAME.c: MESSAGE`.
+ubbad=0
 while read -r name msg; do
-  notrapbad=$((notrapbad + 1))
+  ubbad=$((ubbad + 1))
   status=0
-  got=$(wat2wasm "test/notrap/bad/$name.wat" -o "$tmp/$name.wasm" 2>&1 && build/notraptool "$tmp/$name.wasm" 2>&1) || status=$?
-  [ "$status" -eq 1 ] && [ "$got" = "notraptool: $tmp/$name.wasm: $msg" ] ||
-    { echo "FAIL notrap bad $name: want exit 1 and $msg, got exit $status: $got"; fail=$((fail + 1)); }
-done <test/notrap/bad/expect.txt
-echo "notrap bad rows: $notrapbad checked"
+  got=$(build/ubtool "test/ub/bad/$name.c" 2>&1) || status=$?
+  [ "$status" -eq 1 ] && [ "$got" = "ubtool: test/ub/bad/$name.c: $msg" ] ||
+    { echo "FAIL ub bad $name: want exit 1 and $msg, got exit $status: $got"; fail=$((fail + 1)); }
+done <test/ub/bad/expect.txt
+echo "ub bad rows: $ubbad checked"
 # The kit evals of test/ir/spine.lang at 4. Each line is `NAME VALUE`.
 spineevals=0
 while read -r name want; do
@@ -409,13 +774,19 @@ sizeTrap 4
 EOF
 echo "spine evals: $spineevals checked"
 
-# The Wasm target: each module builds and is valid. Then the differential:
-# on the grid of test/grid.awk, node and `langc eval` give the same result
-# for each entry. A trap on either side fails (Q-S2-5 (a)). The stderr of
-# eval stays separate from stdout. A file in test/ir/ takes --kit.
-wasms=0
+# The native target, UB scan, UBSan column, and in-memory libtcc smoke (S6 U3):
+# each grid file emits C99 (checked by build/ubtool), builds a native exe via
+# libtcc and a UBSan exe via clang, and runs all test/grid.awk cases against
+# `langc eval`. A file in test/ir/ takes --kit.
+natives=0
+ubsanmods=0
+ubsanreports=0
 cases=0
 mismatches=0
+irruns=0
+irrun_mismatches=0
+start_files=0
+: >"$tmp/start_us.txt"
 difkit() {
   case "$1" in
     test/ir/*) echo --kit ;;
@@ -423,15 +794,35 @@ difkit() {
   esac
 }
 for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang; do
-  w="$tmp/$(basename "$f" .lang).wasm"
-  wasms=$((wasms + 1))
-  if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
-    ! build/notraptool "$w" 2>>"$tmp/w.err" ||
-    ! wasm-objdump -x "$w" >/dev/null 2>>"$tmp/w.err"; then
-    echo "FAIL wasm $f: $(head -n 1 "$tmp/w.err")"
+  grid_base=$(basename "$f" .lang)
+  cfile="$tmp/$grid_base.c"
+  nbin="$tmp/$grid_base.native"
+  ubin="$tmp/$grid_base.ubsan"
+  if ! build/langc $(difkit "$f") build "$f" -o "$cfile" --c99 2>"$tmp/c.err"; then
+    echo "FAIL c99 emit $f: $(head -n 1 "$tmp/c.err")"
     fail=$((fail + 1))
     continue
   fi
+  ubmods=$((ubmods + 1))
+  ub_rc=0
+  ub_out=$(build/ubtool "$cfile" 2>&1) || ub_rc=$?
+  if [ "$ub_rc" -ne 0 ] || [ -n "$ub_out" ]; then
+    echo "FAIL ub $f: want exit 0 and no output, got exit $ub_rc: $ub_out"
+    fail=$((fail + 1))
+    continue
+  fi
+  if ! build/langc $(difkit "$f") build "$f" -o "$nbin" 2>"$tmp/n.err"; then
+    echo "FAIL native build $f: $(head -n 1 "$tmp/n.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  natives=$((natives + 1))
+  if ! clang -std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all "$cfile" -o "$ubin" 2>"$tmp/ub.err"; then
+    echo "FAIL ubsan build $f: $(head -n 1 "$tmp/ub.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  ubsanmods=$((ubsanmods + 1))
   if ! build/langc $(difkit "$f") ir "$f" >"$tmp/grid.ir" 2>"$tmp/ir.err"; then
     echo "FAIL differential IR $f: $(head -n 1 "$tmp/ir.err")"
     fail=$((fail + 1))
@@ -445,25 +836,93 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     [ "$status" -eq 0 ] || want="eval-exit-$status"
     echo "$want" >>"$tmp/want.txt"
   done <"$tmp/cases.txt"
-  if ! node test/run-wasm.mjs "$w" - <"$tmp/cases.txt" >"$tmp/got.txt" 2>"$tmp/w.err"; then
-    echo "FAIL node $f: $(head -n 1 "$tmp/w.err")"
+  if ! "$nbin" <"$tmp/cases.txt" >"$tmp/got.txt" 2>"$tmp/n.err"; then
+    echo "FAIL native run $f: $(head -n 1 "$tmp/n.err")"
     fail=$((fail + 1))
     continue
   fi
   cases=$((cases + $(rg -c '.' "$tmp/cases.txt" || echo 0)))
   paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" |
-    awk -F '|' '$2 == "trap" || $3 == "trap" || $2 != $3' >"$tmp/bad.txt"
+    awk -F '|' '$2 != $3' >"$tmp/bad.txt"
   bad=$(rg -c '.' "$tmp/bad.txt" || echo 0)
   mismatches=$((mismatches + bad))
-  [ "$bad" -eq 0 ] || { echo "FAIL differential $f: $bad mismatches, first $(head -n 1 "$tmp/bad.txt")"; fail=$((fail + 1)); }
+  [ "$bad" -eq 0 ] || { echo "FAIL differential native $f: $bad mismatches, first $(head -n 1 "$tmp/bad.txt")"; fail=$((fail + 1)); }
+  if ! "$ubin" <"$tmp/cases.txt" >"$tmp/got.ubsan" 2>"$tmp/ub.err" || [ -s "$tmp/ub.err" ]; then
+    ubsanreports=$((ubsanreports + 1))
+    echo "FAIL ubsan run $f: $(head -n 1 "$tmp/ub.err")"
+    fail=$((fail + 1))
+  elif ! cmp -s "$tmp/want.txt" "$tmp/got.ubsan"; then
+    paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.ubsan" |
+      awk -F '|' '$2 != $3' >"$tmp/bad.ubsan"
+    bad_u=$(rg -c '.' "$tmp/bad.ubsan" || echo 0)
+    mismatches=$((mismatches + bad_u))
+    echo "FAIL differential ubsan $f: $bad_u mismatches, first $(head -n 1 "$tmp/bad.ubsan")"
+    fail=$((fail + 1))
+  fi
+  if [ -s "$tmp/cases.txt" ]; then
+    call1=$(head -n 1 "$tmp/cases.txt")
+    want1=$(head -n 1 "$tmp/want.txt")
+    status=0
+    got1=$(build/langc $(difkit "$f") irrun "$f" $call1 2>&1) || status=$?
+    irruns=$((irruns + 1))
+    if [ "$status" -ne 0 ] || [ "$got1" != "$want1" ]; then
+      irrun_mismatches=$((irrun_mismatches + 1))
+      echo "FAIL irrun $f ($call1): want $want1, got exit $status: $got1"
+      fail=$((fail + 1))
+    fi
+  fi
+  status=0
+  tline=$(build/langc $(difkit "$f") irrun "$f" --time 3 2>"$tmp/t.err") || status=$?
+  case "$status:$tline" in
+    "0:start_us "*)
+      echo "${tline#start_us }" >>"$tmp/start_us.txt"
+      start_files=$((start_files + 1))
+      ;;
+    *)
+      echo "FAIL irrun --time $f: exit $status, $tline $(head -n 1 "$tmp/t.err")"
+      fail=$((fail + 1))
+      ;;
+  esac
 done
-echo "wasm: $wasms modules valid"
+# Extra in-memory libtcc smoke entries covering allocation, division and Refused.
+for pair in "test/ir/natops.lang|addOr 3 4|7" "test/ir/natops.lang|divBy 10 3|3" "test/ir/natops.lang|pickSecond 7 9|7" "test/ir/natops.lang|flagPick 2 4 9|Refused"; do
+  sf=${pair%%|*}
+  srest=${pair#*|}
+  scall=${srest%%|*}
+  swant=${srest#*|}
+  status=0
+  sgot=$(build/langc --kit irrun "$sf" $scall 2>&1) || status=$?
+  irruns=$((irruns + 1))
+  if [ "$status" -ne 0 ] || [ "$sgot" != "$swant" ]; then
+    irrun_mismatches=$((irrun_mismatches + 1))
+    echo "FAIL irrun extra $sf ($scall): want $swant, got exit $status: $sgot"
+    fail=$((fail + 1))
+  fi
+done
+start_med=$(sort -n "$tmp/start_us.txt" | awk '{ a[NR] = $1 } END { if (NR == 0) print 0; else if (NR % 2 == 1) print a[(NR + 1) / 2]; else print int((a[NR / 2] + a[NR / 2 + 1]) / 2) }')
+echo "native: $natives built"
+echo "ub modules: $ubmods checked"
+echo "ubsan: $ubsanmods modules, $ubsanreports reports"
 echo "differential: $cases cases, $mismatches mismatches"
+echo "irrun smoke: $irruns checked, $irrun_mismatches mismatches"
+echo "irrun start: $start_files files, median $start_med us"
 # T-5 (Q-S2-9 (b), Q-S2-11): a Flag argument of 2 or more is a typed Refused
-# result. The entry returns the status 1 and the value 0, and node prints
-# Refused, as `langc eval` does. Kill row of M7 (the status is always 0).
-got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
-[ "$got" = "Refused" ] || { echo "FAIL wasm pick 2 4 9: want Refused, got $got"; fail=$((fail + 1)); }
+# result. The entry returns the status 1 and the value 0, and each native
+# path prints Refused, as `langc eval` does.
+for t5bin in "$tmp/entries.native" "$tmp/entries.ubsan"; do
+  status=0
+  got=$(printf 'pick 2 4 9\n' | "$t5bin" 2>&1) || status=$?
+  [ "$status" -eq 0 ] && [ "$got" = "Refused" ] || { echo "FAIL $t5bin pick 2 4 9: want exit 0 and Refused, got exit $status: $got"; fail=$((fail + 1)); }
+done
+status=0
+got=$(build/langc --kit irrun examples/entries.lang pick 2 4 9 2>&1) || status=$?
+[ "$status" -eq 0 ] && [ "$got" = "Refused" ] || { echo "FAIL irrun pick 2 4 9: want exit 0 and Refused, got exit $status: $got"; fail=$((fail + 1)); }
+# irrun usage checks: unknown entry, wrong arity, bad u64, bad --time exit 2.
+for badcall in "noSuchEntry" "addOr 3" "addOr 3 nope" "--time 0" "--time 32"; do
+  status=0
+  build/langc --kit irrun test/ir/natops.lang $badcall 2>/dev/null || status=$?
+  [ "$status" -eq 2 ] || { echo "FAIL irrun usage ($badcall): want exit 2, got $status"; fail=$((fail + 1)); }
+done
 
 status=0
 build/langc 2>/dev/null || status=$?
@@ -900,8 +1359,9 @@ e18tree() {
   [ "$(e5list "$tmp/e18a.db")" = "$(e5list "$tmp/e18b.db")" ]; } ||
   { echo "FAIL elim distinct: $(head -4 "$tmp/e18.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
 # Row (19): foldNat vs foldList distinct canonical tree bytes (S3 U2, Q-S3-2
-# (a), kill row for m11). foldN and foldL share the same bare body and must
-# yield distinct canonical tree bytes; export refuses foldNat and foldList.
+# (a), kill row for m11; updated S6 U7, Q-S6-16 (a)). foldN and foldL share
+# the same bare body and must yield distinct canonical tree bytes; export
+# renders both as fold and round-trips with identical hashes.
 dbrows=$((dbrows + 1))
 mkdir -p "$tmp/f19dir"
 f19tree() {
@@ -915,8 +1375,10 @@ f19exrc=0
   f19n=$(f19tree foldN) && f19l=$(f19tree foldL) &&
   [ -n "$f19n" ] && [ -n "$f19l" ] && [ "$f19n" != "$f19l" ] &&
   { build/langc --db "$tmp/f19.db" export "$tmp/f19dir" > "$tmp/f19ex.out" 2>&1 || f19exrc=$?; } &&
-  [ "$f19exrc" = 1 ]; } ||
-  { echo "FAIL fold distinct kit: rc $f19exrc $(head -4 "$tmp/f19.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
+  [ "$f19exrc" = 0 ] &&
+  hf19b=$(build/dbtool hash "$tmp/f19dir/program.lang" 2>&1) &&
+  [ "$(printf '%s\n' "$hf19" | sort)" = "$(printf '%s\n' "$hf19b" | sort)" ]; } ||
+  { echo "FAIL fold distinct kit: rc $f19exrc $(head -4 "$tmp/f19.out" "$tmp/f19ex.out" 2>&1 | tr '\n' ' ')"; fail=$((fail + 1)); }
 # Row (20): query callers (S3 U3, Q-S3-3 (a)). Direct 1-hop callers vs
 # transitive dependents on a 3-def chain a -> b -> c; works by name and by
 # 64-hex hash; empty callers gives 0 lines exit 0; missing name or hash gives
@@ -1055,15 +1517,23 @@ else
   fail=$((fail + 1))
 fi
 # Row (24): O(1) rename with an unexportable sibling def in the DB and
-# injection refusal (S3 U3, Q-S3-5 (a)). foldN renames to foldNatRenamed even
-# though foldL cannot be exported; injection text is refused with bad name and
-# DB bytes stay unchanged. A name of 255 bytes is accepted and a name of 256
-# bytes is refused with bad name (S3 U5, RENAME_NAME_MAX = 255; also kills m16).
+# injection refusal (S3 U3, Q-S3-5 (a); updated S6 U7, Q-S6-16 (a)). foldN
+# renames to foldNatRenamed even though carrierPure (EX_OP_CARRIER) cannot be
+# exported; injection text is refused with bad name and DB bytes stay
+# unchanged. A name of 255 bytes is accepted and a name of 256 bytes is
+# refused with bad name (S3 U5, RENAME_NAME_MAX = 255; also kills m16).
 # The fault line keeps at most 199 bytes of the long name (STORE_TEXT_BYTES = 200).
 dbrows=$((dbrows + 1))
 r24f='{"fault":"rename","hash":"%s","name":"%s","kind":"definition","constraint":"bad name","hint":"use a valid non-reserved identifier"}'
+cat > "$tmp/r24-unexp.lang" <<'EOF'
+def carrierPure : Nat -> Option Nat := fun (n : Nat) => pure n
+EOF
+mkdir -p "$tmp/r24ex"
+r24exrc=0
 if command -v sqlite3 > /dev/null 2>&1 &&
-  build/langc --kit --db "$tmp/r24.db" add test/db/fold-distinct-kit.lang > "$tmp/r24.out" 2>&1; then
+  build/langc --kit --db "$tmp/r24.db" add test/db/fold-distinct-kit.lang > "$tmp/r24.out" 2>&1 &&
+  build/langc --kit --db "$tmp/r24.db" add "$tmp/r24-unexp.lang" >> "$tmp/r24.out" 2>&1; then
+  build/langc --db "$tmp/r24.db" export "$tmp/r24ex" > "$tmp/r24ex.out" 2>&1 || r24exrc=$?
   r24fn=$(sqlite3 "$tmp/r24.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'foldN'")
   r24fl=$(sqlite3 "$tmp/r24.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'foldL'")
   r24ok=$(build/langc --kit --db "$tmp/r24.db" rename foldN foldNatRenamed 2>&1) && r24okrc=0 || r24okrc=$?
@@ -1077,7 +1547,7 @@ if command -v sqlite3 > /dev/null 2>&1 &&
   r24cap=$(awk 'BEGIN { for (i = 0; i < 199; i++) printf "y" }')
   r24lng=$(build/langc --kit --db "$tmp/r24.db" rename foldL "$r24over" 2>/dev/null) && r24lngrc=0 || r24lngrc=$?
   r24want_lng=$(printf "$r24f" "$r24fl" "$r24cap")
-  { [ -n "$r24fn" ] && [ -n "$r24fl" ] &&
+  { [ "$r24exrc" = 1 ] && [ -n "$r24fn" ] && [ -n "$r24fl" ] &&
     [ "$r24okrc" = 0 ] && [ "$r24ok" = '{"defs":0,"types":0,"refs":0,"names":1,"repointed":0}' ] &&
     [ "$r24maxrc" = 0 ] && [ "$r24maxout" = '{"defs":0,"types":0,"refs":0,"names":1,"repointed":0}' ] &&
     [ "$(sqlite3 "$tmp/r24.db" "SELECT count(*) FROM names WHERE name = 'foldN'")" = 0 ] &&
@@ -1087,7 +1557,7 @@ if command -v sqlite3 > /dev/null 2>&1 &&
     [ "$r24badrc" = 1 ] && [ "$r24bad" = "$r24want_bad" ] &&
     [ "$r24lngrc" = 1 ] && [ "$r24lng" = "$r24want_lng" ] &&
     cmp -s "$tmp/r24.db" "$tmp/r24.keep"; } ||
-    { echo "FAIL o1 rename: ok=$r24okrc/$r24ok max=$r24maxrc bad=$r24badrc/$r24bad long=$r24lngrc"; fail=$((fail + 1)); }
+    { echo "FAIL o1 rename: ex=$r24exrc ok=$r24okrc/$r24ok max=$r24maxrc bad=$r24badrc/$r24bad long=$r24lngrc"; fail=$((fail + 1)); }
 else
   echo "FAIL o1 rename: no sqlite3 CLI or add failed"
   fail=$((fail + 1))
@@ -1241,6 +1711,19 @@ build/langc run test/run/no-such-file.lang foo >/dev/null 2>&1 || status=$?
 status=0
 build/langc run test/check/entry-budget-over.lang tooBig >/dev/null 2>&1 || status=$?
 [ "$status" -eq 126 ] || { echo "FAIL run check refusal exit: want 126, got $status"; fail=$((fail + 1)); }
+# Verify the hidden --engine eval flag (S6 U4, Q-S6-7 (a)) keeps run output and exit byte equal,
+# and an unknown engine is a usage fault: exit 126 for run, exit 2 for check.
+status=0
+build/langc run test/run/env.lang argvEcho one -two --three </dev/null >"$tmp/engine-default" 2>&1 || status=$?
+estatus=0
+build/langc --engine eval run test/run/env.lang argvEcho one -two --three </dev/null >"$tmp/engine-eval" 2>&1 || estatus=$?
+if [ "$status" -ne "$estatus" ] || ! cmp -s "$tmp/engine-default" "$tmp/engine-eval"; then echo "FAIL run --engine eval: output or exit differs ($status vs $estatus)"; fail=$((fail + 1)); fi
+status=0
+build/langc --engine nope run test/run/env.lang argvEcho </dev/null >/dev/null 2>&1 || status=$?
+[ "$status" -eq 126 ] || { echo "FAIL run --engine nope exit: want 126, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc --engine nope check test/run/env.lang >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL check --engine nope exit: want 2, got $status"; fail=$((fail + 1)); }
 
 # Verify every expected stdout file in test/run/out/ has a row in test/run/expect.tsv,
 # and every non-none arm row in test/run/arms.tsv matches test/run/expect.tsv.
@@ -1478,6 +1961,87 @@ fi
 
 run_vecs=0
 run_peaks=0
+# S6 U6 (Q-S6-7 (a), Q-S6-12 (a)): each vector runs on the default engine
+# (native) and on --engine eval. Stdout, stderr (without the time -l lines)
+# and exit must be byte equal; when either engine gives EVAL_FUEL or
+# EVAL_DEPTH, the codes and the exits must be equal. test/run/limits.lang
+# runStuck is the one eval-only row: native refuses it (126 NATIVE_REFUSE_KAN).
+run_both=0
+run_engine_mismatches=0
+run_kan=0
+run_built_ok=0
+run_built_refuse=0
+run_built_mismatches=0
+run_built_peaks=0
+# S6 U8 (Q-S6-8 (a)): strict UBSan runtime archives for standalone run vectors.
+# Reuse the 9 RT_FRONT objects from $tmp/ne_ubobj; omit shim.o from the clean
+# archive because shim.c has no symbols without ERRAND_FAULT_SHIM (D5).
+run_c99_ub_ok=0
+run_ubsan_ok=0
+run_ubsan_reports=0
+run_ubsan_mismatches=0
+run_ub_flags="${ne_ub_flags:--std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all}"
+run_ub_ready=1
+mkdir -p "$tmp/run_ubobj/clean" "$tmp/run_ubobj/fault"
+run_ub_front_objs=""
+for r_fsrc in src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/pattern_core.c src/front/pattern.c src/front/ops.c src/front/eval.c; do
+  r_fobj="$tmp/ne_ubobj/$(basename "$r_fsrc" .c).o"
+  if [ ! -f "$r_fobj" ]; then
+    mkdir -p "$tmp/ne_ubobj"
+    if ! clang $run_ub_flags -O0 -Isrc -Ivendor/bearssl/inc -c "$r_fsrc" -o "$r_fobj" 2>"$tmp/run_ub_rt.err"; then
+      echo "FAIL run ubsan rt $r_fsrc: $(head -n 1 "$tmp/run_ub_rt.err")"
+      run_ub_ready=0
+      fail=$((fail + 1))
+      break
+    fi
+  fi
+  run_ub_front_objs="$run_ub_front_objs $r_fobj"
+done
+if [ "$run_ub_ready" -eq 1 ]; then
+  if ! clang $run_ub_flags -O0 -Isrc -Ivendor/bearssl/inc -c src/run/rt_main.c -o "$tmp/run_ubobj/rt_main.o" 2>"$tmp/run_ub_rt.err"; then
+    echo "FAIL run ubsan rt src/run/rt_main.c: $(head -n 1 "$tmp/run_ub_rt.err")"
+    run_ub_ready=0
+    fail=$((fail + 1))
+  fi
+fi
+run_ub_clean_objs=""
+run_ub_fault_objs=""
+if [ "$run_ub_ready" -eq 1 ]; then
+  for r_rsrc in src/run/run.c src/run/world.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c; do
+    r_rbase=$(basename "$r_rsrc" .c)
+    if [ "$r_rbase" != "shim" ]; then
+      r_cobj="$tmp/run_ubobj/clean/$r_rbase.o"
+      if ! clang $run_ub_flags -O0 -Isrc -Ivendor/bearssl/inc -c "$r_rsrc" -o "$r_cobj" 2>"$tmp/run_ub_rt.err"; then
+        echo "FAIL run ubsan rt clean $r_rsrc: $(head -n 1 "$tmp/run_ub_rt.err")"
+        run_ub_ready=0
+        fail=$((fail + 1))
+        break
+      fi
+      run_ub_clean_objs="$run_ub_clean_objs $r_cobj"
+    fi
+    r_fobj="$tmp/run_ubobj/fault/$r_rbase.o"
+    if ! clang $run_ub_flags -O0 -DERRAND_FAULT_SHIM=1 -Isrc -Ivendor/bearssl/inc -c "$r_rsrc" -o "$r_fobj" 2>"$tmp/run_ub_rt.err"; then
+      echo "FAIL run ubsan rt fault $r_rsrc: $(head -n 1 "$tmp/run_ub_rt.err")"
+      run_ub_ready=0
+      fail=$((fail + 1))
+      break
+    fi
+    run_ub_fault_objs="$run_ub_fault_objs $r_fobj"
+  done
+fi
+if [ "$run_ub_ready" -eq 1 ]; then
+  rm -f "$tmp/run_ubobj/librt-ubsan.a" "$tmp/run_ubobj/librt-fault-ubsan.a"
+  if ! ar rcs "$tmp/run_ubobj/librt-ubsan.a" "$tmp/run_ubobj/rt_main.o" $run_ub_clean_objs $run_ub_front_objs 2>"$tmp/run_ub_rt.err" ||
+     ! ar rcs "$tmp/run_ubobj/librt-fault-ubsan.a" "$tmp/run_ubobj/rt_main.o" $run_ub_fault_objs $run_ub_front_objs 2>>"$tmp/run_ub_rt.err"; then
+    echo "FAIL run ubsan ar: $(head -n 1 "$tmp/run_ub_rt.err")"
+    run_ub_ready=0
+    fail=$((fail + 1))
+  elif [ -s "$tmp/run_ub_rt.err" ]; then
+    echo "FAIL run ubsan ar warning: $(head -n 1 "$tmp/run_ub_rt.err")"
+    run_ub_ready=0
+    fail=$((fail + 1))
+  fi
+fi
 while IFS='	' read -r r_vec r_file r_bin r_fault r_env r_stdio r_args r_exit r_err r_flags; do
   case "$r_vec" in ''|'#'*) continue ;; esac
   run_vecs=$((run_vecs + 1))
@@ -1510,6 +2074,20 @@ while IFS='	' read -r r_vec r_file r_bin r_fault r_env r_stdio r_args r_exit r_e
       esac
     done
   fi
+  r_kan=0
+  case "$r_file:$r_vec" in
+    test/run/limits.lang:runStuck) r_kan=1; run_kan=$((run_kan + 1)) ;;
+  esac
+  for r_eng in native eval; do
+  r_eflag=""
+  r_wexit=$r_exit
+  r_werr=$r_err
+  if [ "$r_eng" = "eval" ]; then
+    r_eflag="--engine eval"
+  elif [ "$r_kan" -eq 1 ]; then
+    r_wexit=126
+    r_werr=NATIVE_REFUSE_KAN
+  fi
   r_tmp="$PWD/build/run-tmp-$r_vec"
   rm -rf "$r_tmp"
   mkdir -p "$r_tmp"
@@ -1540,24 +2118,27 @@ while IFS='	' read -r r_vec r_file r_bin r_fault r_env r_stdio r_args r_exit r_e
     fi
     set +f
     case "$r_stdio" in
-      -) exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" >"$tmp/run.out" 2>"$tmp/run.err" ;;
-      err=closed) : >"$tmp/run.err"; exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" >"$tmp/run.out" 2>&- ;;
-      out=closed) : >"$tmp/run.out"; exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" 1>&- 2>"$tmp/run.err" ;;
-      in=closed) exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" <&- >"$tmp/run.out" 2>"$tmp/run.err" ;;
-      in=*) exec $r_time "build/$r_bin" run "$r_file" "$r_vec" "$@" <"${r_stdio#in=}" >"$tmp/run.out" 2>"$tmp/run.err" ;;
+      -) exec $r_time "build/$r_bin" $r_eflag run "$r_file" "$r_vec" "$@" >"$tmp/run.out" 2>"$tmp/run.err" ;;
+      err=closed) : >"$tmp/run.err"; exec $r_time "build/$r_bin" $r_eflag run "$r_file" "$r_vec" "$@" >"$tmp/run.out" 2>&- ;;
+      out=closed) : >"$tmp/run.out"; exec $r_time "build/$r_bin" $r_eflag run "$r_file" "$r_vec" "$@" 1>&- 2>"$tmp/run.err" ;;
+      in=closed) exec $r_time "build/$r_bin" $r_eflag run "$r_file" "$r_vec" "$@" <&- >"$tmp/run.out" 2>"$tmp/run.err" ;;
+      in=*) exec $r_time "build/$r_bin" $r_eflag run "$r_file" "$r_vec" "$@" <"${r_stdio#in=}" >"$tmp/run.out" 2>"$tmp/run.err" ;;
       *) echo "FAIL run $r_vec: bad stdio spec $r_stdio" >&2; exit 99 ;;
     esac
   ) || r_status=$?
-  if [ "$r_status" -ne "$r_exit" ]; then
-    echo "FAIL run $r_vec: want exit $r_exit, got $r_status ($(head -n 1 "$tmp/run.err"))"
+  if [ "$r_status" -ne "$r_wexit" ]; then
+    echo "FAIL run $r_vec ($r_eng): want exit $r_wexit, got $r_status ($(head -n 1 "$tmp/run.err"))"
     fail=$((fail + 1))
   elif ! cmp -s "$tmp/run.out" "$r_want"; then
-    echo "FAIL run $r_vec: stdout mismatch against $r_want"
+    echo "FAIL run $r_vec ($r_eng): stdout mismatch against $r_want"
     fail=$((fail + 1))
-  elif [ "$r_err" != "-" ] && ! rg -q "^langc: $r_err:" "$tmp/run.err"; then
-    echo "FAIL run $r_vec: want stderr langc: $r_err:, got $(head -n 1 "$tmp/run.err")"
+  elif [ "$r_werr" != "-" ] && ! rg -q "^langc: $r_werr:" "$tmp/run.err"; then
+    echo "FAIL run $r_vec ($r_eng): want stderr langc: $r_werr:, got $(head -n 1 "$tmp/run.err")"
     fail=$((fail + 1))
   fi
+  cp "$tmp/run.out" "$tmp/run.$r_eng.out"
+  awk '/^ *[0-9.]+ real / { exit } { print }' "$tmp/run.err" >"$tmp/run.$r_eng.err"
+  if [ "$r_eng" = "native" ]; then r_nst=$r_status; else r_est=$r_status; fi
   if [ "$r_is_peak" -eq 1 ]; then
     run_peaks=$((run_peaks + 1))
     r_rss=$(awk '/maximum resident set size/ && $1 ~ /^[0-9]+$/ { print $1; exit }' "$tmp/run.err")
@@ -1580,6 +2161,284 @@ while IFS='	' read -r r_vec r_file r_bin r_fault r_env r_stdio r_args r_exit r_e
       ;;
   esac
   rm -rf "$r_tmp"
+  done
+  if [ "$r_kan" -eq 0 ]; then
+    run_both=$((run_both + 1))
+    r_nc=$(awk '/^langc: [A-Z_0-9]+:/ { sub(/^langc: /, ""); sub(/:.*/, ""); print; exit }' "$tmp/run.native.err")
+    r_ec=$(awk '/^langc: [A-Z_0-9]+:/ { sub(/^langc: /, ""); sub(/:.*/, ""); print; exit }' "$tmp/run.eval.err")
+    r_same=0
+    case "$r_nc:$r_ec" in
+      EVAL_FUEL:*|EVAL_DEPTH:*|*:EVAL_FUEL|*:EVAL_DEPTH)
+        if [ "$r_nst" -eq "$r_est" ] && [ "$r_nc" = "$r_ec" ]; then r_same=1; fi ;;
+      *)
+        if [ "$r_nst" -eq "$r_est" ] && cmp -s "$tmp/run.native.out" "$tmp/run.eval.out" && cmp -s "$tmp/run.native.err" "$tmp/run.eval.err"; then r_same=1; fi ;;
+    esac
+    if [ "$r_same" -ne 1 ]; then
+      run_engine_mismatches=$((run_engine_mismatches + 1))
+      echo "FAIL run engines $r_vec: native=($r_nst|$(head -n 1 "$tmp/run.native.err")) eval=($r_est|$(head -n 1 "$tmp/run.eval.err"))"
+      fail=$((fail + 1))
+    fi
+  fi
+  # S6 U7 (Q-S6-13 (a), Q-S6-14 (a)): built standalone exe passes the run vector.
+  rm -f "$tmp/run-exe"
+  if [ "$r_file:$r_vec" = "test/run/limits.lang:runStuck" ]; then
+    r_bstatus=0
+    build/langc build "$r_file" "$r_vec" -o "$tmp/run-exe" >"$tmp/run.bout" 2>"$tmp/run.berr" || r_bstatus=$?
+    if [ "$r_bstatus" -ne 1 ] || ! rg -q '^langc: NATIVE_REFUSE_KAN:' "$tmp/run.berr" || [ -e "$tmp/run-exe" ]; then
+      echo "FAIL run built $r_vec: want exit 1 NATIVE_REFUSE_KAN and no output, got $r_bstatus ($(head -n 1 "$tmp/run.berr"))"
+      fail=$((fail + 1))
+    else
+      run_built_refuse=$((run_built_refuse + 1))
+    fi
+  elif [ "$r_file:$r_vec" = "test/run/env.lang:runNoEntry" ]; then
+    r_bstatus=0
+    build/langc build "$r_file" "$r_vec" -o "$tmp/run-exe" >"$tmp/run.bout" 2>"$tmp/run.berr" || r_bstatus=$?
+    if [ "$r_bstatus" -ne 1 ] || ! rg -q '^langc: RUN_ENTRY:' "$tmp/run.berr" || [ -e "$tmp/run-exe" ]; then
+      echo "FAIL run built $r_vec: want exit 1 RUN_ENTRY and no output, got $r_bstatus ($(head -n 1 "$tmp/run.berr"))"
+      fail=$((fail + 1))
+    else
+      run_built_refuse=$((run_built_refuse + 1))
+    fi
+  else
+    r_bstatus=0
+    "build/$r_bin" build "$r_file" "$r_vec" -o "$tmp/run-exe" >"$tmp/run.bout" 2>"$tmp/run.berr" || r_bstatus=$?
+    if [ "$r_bstatus" -ne 0 ] || [ ! -x "$tmp/run-exe" ]; then
+      echo "FAIL run built $r_vec: build failed exit $r_bstatus ($(head -n 1 "$tmp/run.berr"))"
+      fail=$((fail + 1))
+    else
+      r_tmp="$PWD/build/run-tmp-$r_vec"
+      rm -rf "$r_tmp"
+      mkdir -p "$r_tmp"
+      r_status=0
+      (
+        export TMPDIR="$r_tmp"
+        if [ "$r_fault" != "-" ]; then
+          export ERRAND_FAULT="$r_fault"
+        else
+          unset ERRAND_FAULT
+        fi
+        if [ "$r_env" != "-" ]; then
+          r_old_ifs="$IFS"
+          IFS=';'
+          for r_ev in $r_env; do
+            case "$r_ev" in
+              !*) unset "${r_ev#!}" ;;
+              *=*) export "$r_ev" ;;
+            esac
+          done
+          IFS="$r_old_ifs"
+        fi
+        set -f
+        if [ "$r_args" = "-" ]; then
+          set --
+        else
+          set -- $r_args
+        fi
+        set +f
+        case "$r_stdio" in
+          -) exec $r_time "$tmp/run-exe" "$@" >"$tmp/run.out" 2>"$tmp/run.err" ;;
+          err=closed) : >"$tmp/run.err"; exec $r_time "$tmp/run-exe" "$@" >"$tmp/run.out" 2>&- ;;
+          out=closed) : >"$tmp/run.out"; exec $r_time "$tmp/run-exe" "$@" 1>&- 2>"$tmp/run.err" ;;
+          in=closed) exec $r_time "$tmp/run-exe" "$@" <&- >"$tmp/run.out" 2>"$tmp/run.err" ;;
+          in=*) exec $r_time "$tmp/run-exe" "$@" <"${r_stdio#in=}" >"$tmp/run.out" 2>"$tmp/run.err" ;;
+          *) echo "FAIL run built $r_vec: bad stdio spec $r_stdio" >&2; exit 99 ;;
+        esac
+      ) || r_status=$?
+      r_bok=1
+      awk '/^ *[0-9.]+ real / { exit } { print }' "$tmp/run.err" >"$tmp/run.built.err"
+      if [ "$r_status" -ne "$r_exit" ]; then
+        echo "FAIL run built $r_vec: want exit $r_exit, got $r_status ($(head -n 1 "$tmp/run.built.err"))"
+        fail=$((fail + 1))
+        r_bok=0
+      elif ! cmp -s "$tmp/run.out" "$r_want"; then
+        echo "FAIL run built $r_vec: stdout mismatch against $r_want"
+        fail=$((fail + 1))
+        r_bok=0
+      elif [ "$r_err" != "-" ] && ! rg -q "^langc: $r_err:" "$tmp/run.built.err"; then
+        echo "FAIL run built $r_vec: want stderr langc: $r_err:, got $(head -n 1 "$tmp/run.built.err")"
+        fail=$((fail + 1))
+        r_bok=0
+      fi
+      r_bc=$(awk '/^langc: [A-Z_0-9]+:/ { sub(/^langc: /, ""); sub(/:.*/, ""); print; exit }' "$tmp/run.built.err")
+      r_bsame=0
+      case "$r_bc:$r_nc" in
+        EVAL_FUEL:*|EVAL_DEPTH:*|*:EVAL_FUEL|*:EVAL_DEPTH)
+          if [ "$r_status" -eq "$r_nst" ] && [ "$r_bc" = "$r_nc" ]; then r_bsame=1; fi ;;
+        *)
+          if [ "$r_status" -eq "$r_nst" ] && cmp -s "$tmp/run.out" "$tmp/run.native.out" && cmp -s "$tmp/run.built.err" "$tmp/run.native.err"; then r_bsame=1; fi ;;
+      esac
+      if [ "$r_bsame" -ne 1 ]; then
+        run_built_mismatches=$((run_built_mismatches + 1))
+        echo "FAIL run built parity $r_vec: built=($r_status|$(head -n 1 "$tmp/run.built.err")) native=($r_nst|$(head -n 1 "$tmp/run.native.err"))"
+        fail=$((fail + 1))
+        r_bok=0
+      fi
+      if [ "$r_is_peak" -eq 1 ]; then
+        run_built_peaks=$((run_built_peaks + 1))
+        r_rss=$(awk '/maximum resident set size/ && $1 ~ /^[0-9]+$/ { print $1; exit }' "$tmp/run.err")
+        if [ -z "$r_rss" ] || [ -z "$r_peak" ]; then
+          echo "FAIL run built $r_vec: peak check missing rss=[$r_rss] peak=[$r_peak]"
+          fail=$((fail + 1))
+          r_bok=0
+        elif [ "$r_rss" -gt "$r_peak" ]; then
+          echo "FAIL run built $r_vec: peak RSS $r_rss exceeds bound $r_peak"
+          fail=$((fail + 1))
+          r_bok=0
+        fi
+      fi
+      case ",$r_flags," in
+        *,leaves,*) ;;
+        *)
+          if [ -n "$(ls -A "$r_tmp")" ]; then
+            echo "FAIL run built $r_vec: left files in TMPDIR"
+            fail=$((fail + 1))
+            r_bok=0
+          fi
+          ;;
+      esac
+      rm -rf "$r_tmp"
+      if [ "$r_bok" -eq 1 ]; then
+        run_built_ok=$((run_built_ok + 1))
+      fi
+    fi
+    # S6 U8: per-row --c99 ubtool scan (D6) and strict UBSan standalone run.
+    rm -f "$tmp/run-exe.c" "$tmp/run-ubsan" "$tmp"/run_ub_log*
+    r_c99_ok=0
+    r_c99_rc=0
+    "build/$r_bin" build "$r_file" "$r_vec" -o "$tmp/run-exe.c" --c99 >"$tmp/run.c99.out" 2>"$tmp/run.c99.err" || r_c99_rc=$?
+    if [ "$r_c99_rc" -ne 0 ] || [ ! -s "$tmp/run-exe.c" ]; then
+      echo "FAIL build c99 $r_file:$r_vec: exit $r_c99_rc ($(head -n 1 "$tmp/run.c99.err"))"
+      fail=$((fail + 1))
+    else
+      r_c99_ok=1
+      r_ubt_rc=0
+      build/ubtool "$tmp/run-exe.c" >"$tmp/run.ubtool.out" 2>"$tmp/run.ubtool.err" || r_ubt_rc=$?
+      if [ "$r_ubt_rc" -ne 0 ] || [ -s "$tmp/run.ubtool.out" ] || [ -s "$tmp/run.ubtool.err" ]; then
+        echo "FAIL build c99 ub $r_file:$r_vec: exit $r_ubt_rc ($(head -n 1 "$tmp/run.ubtool.err") $(head -n 1 "$tmp/run.ubtool.out"))"
+        fail=$((fail + 1))
+      else
+        run_c99_ub_ok=$((run_c99_ub_ok + 1))
+      fi
+    fi
+    if [ "$run_ub_ready" -eq 1 ] && [ "$r_c99_ok" -eq 1 ]; then
+      if [ "$r_bin" = "langc-fault" ]; then
+        r_ub_rtlib="$tmp/run_ubobj/librt-fault-ubsan.a"
+      else
+        r_ub_rtlib="$tmp/run_ubobj/librt-ubsan.a"
+      fi
+      if ! clang $run_ub_flags -O0 "$tmp/run-exe.c" "$r_ub_rtlib" build/bearssl-cc/libbearssl.a -o "$tmp/run-ubsan" 2>"$tmp/run.ubcc.err"; then
+        echo "FAIL run ubsan build $r_vec: $(head -n 1 "$tmp/run.ubcc.err")"
+        run_ubsan_reports=$((run_ubsan_reports + 1))
+        fail=$((fail + 1))
+      else
+        r_ub_tmp="$PWD/build/run-ubtmp-$r_vec"
+        rm -rf "$r_ub_tmp"
+        mkdir -p "$r_ub_tmp"
+        rm -f "$tmp"/run_ub_log*
+        r_ustatus=0
+        (
+          export TMPDIR="$r_ub_tmp"
+          if [ "$r_fault" != "-" ]; then
+            export ERRAND_FAULT="$r_fault"
+          else
+            unset ERRAND_FAULT
+          fi
+          if [ "$r_env" != "-" ]; then
+            r_old_ifs="$IFS"
+            IFS=';'
+            for r_ev in $r_env; do
+              case "$r_ev" in
+                !*) unset "${r_ev#!}" ;;
+                *=*) export "$r_ev" ;;
+              esac
+            done
+            IFS="$r_old_ifs"
+          fi
+          set -f
+          if [ "$r_args" = "-" ]; then
+            set --
+          else
+            set -- $r_args
+          fi
+          set +f
+          case "$r_stdio" in
+            -) unset UBSAN_OPTIONS; exec "$tmp/run-ubsan" "$@" >"$tmp/run.ub.out" 2>"$tmp/run.ub.err" ;;
+            err=closed) : >"$tmp/run.ub.err"; export UBSAN_OPTIONS="log_path=$tmp/run_ub_log"; exec "$tmp/run-ubsan" "$@" >"$tmp/run.ub.out" 2>&- ;;
+            out=closed) : >"$tmp/run.ub.out"; unset UBSAN_OPTIONS; exec "$tmp/run-ubsan" "$@" 1>&- 2>"$tmp/run.ub.err" ;;
+            in=closed) unset UBSAN_OPTIONS; exec "$tmp/run-ubsan" "$@" <&- >"$tmp/run.ub.out" 2>"$tmp/run.ub.err" ;;
+            in=*) unset UBSAN_OPTIONS; exec "$tmp/run-ubsan" "$@" <"${r_stdio#in=}" >"$tmp/run.ub.out" 2>"$tmp/run.ub.err" ;;
+            *) echo "FAIL run ubsan $r_vec: bad stdio spec $r_stdio" >&2; exit 99 ;;
+          esac
+        ) || r_ustatus=$?
+        r_uok=1
+        r_ub_rep=0
+        if rg -q 'runtime error|UndefinedBehaviorSanitizer' "$tmp/run.ub.err"; then
+          echo "FAIL run ubsan report $r_vec: $(head -n 1 "$tmp/run.ub.err")"
+          run_ubsan_reports=$((run_ubsan_reports + 1))
+          r_ub_rep=1
+          r_uok=0
+          fail=$((fail + 1))
+        fi
+        if [ "$r_stdio" = "err=closed" ]; then
+          for r_ulf in "$tmp"/run_ub_log*; do
+            if [ -f "$r_ulf" ]; then
+              echo "FAIL run ubsan report $r_vec (log_path): $(head -n 1 "$r_ulf")"
+              run_ubsan_reports=$((run_ubsan_reports + 1))
+              r_ub_rep=1
+              r_uok=0
+              fail=$((fail + 1))
+              break
+            fi
+          done
+          rm -f "$tmp"/run_ub_log*
+        fi
+        if [ "$r_ub_rep" -eq 0 ]; then
+          if [ "$r_ustatus" -ne "$r_exit" ]; then
+            echo "FAIL run ubsan $r_vec: want exit $r_exit, got $r_ustatus ($(head -n 1 "$tmp/run.ub.err"))"
+            fail=$((fail + 1))
+            r_uok=0
+          elif ! cmp -s "$tmp/run.ub.out" "$r_want"; then
+            echo "FAIL run ubsan $r_vec: stdout mismatch against $r_want"
+            fail=$((fail + 1))
+            r_uok=0
+          elif [ "$r_err" != "-" ] && ! rg -q "^langc: $r_err:" "$tmp/run.ub.err"; then
+            echo "FAIL run ubsan $r_vec: want stderr langc: $r_err:, got $(head -n 1 "$tmp/run.ub.err")"
+            fail=$((fail + 1))
+            r_uok=0
+          fi
+          r_uc=$(awk '/^langc: [A-Z_0-9]+:/ { sub(/^langc: /, ""); sub(/:.*/, ""); print; exit }' "$tmp/run.ub.err")
+          r_usame=0
+          case "$r_uc:$r_nc" in
+            EVAL_FUEL:*|EVAL_DEPTH:*|RUN_FUEL:*|*:EVAL_FUEL|*:EVAL_DEPTH|*:RUN_FUEL)
+              if [ "$r_ustatus" -eq "$r_nst" ] && [ "$r_uc" = "$r_nc" ]; then r_usame=1; fi ;;
+            *)
+              if [ "$r_ustatus" -eq "$r_nst" ] && cmp -s "$tmp/run.ub.out" "$tmp/run.native.out" && cmp -s "$tmp/run.ub.err" "$tmp/run.native.err"; then r_usame=1; fi ;;
+          esac
+          if [ "$r_usame" -ne 1 ]; then
+            run_ubsan_mismatches=$((run_ubsan_mismatches + 1))
+            echo "FAIL run ubsan parity $r_vec: ubsan=($r_ustatus|$(head -n 1 "$tmp/run.ub.err")) native=($r_nst|$(head -n 1 "$tmp/run.native.err"))"
+            fail=$((fail + 1))
+            r_uok=0
+          fi
+        fi
+        case ",$r_flags," in
+          *,leaves,*) ;;
+          *)
+            if [ -n "$(ls -A "$r_ub_tmp")" ]; then
+              echo "FAIL run ubsan $r_vec: left files in TMPDIR"
+              fail=$((fail + 1))
+              r_uok=0
+            fi
+            ;;
+        esac
+        rm -rf "$r_ub_tmp"
+        if [ "$r_uok" -eq 1 ]; then
+          run_ubsan_ok=$((run_ubsan_ok + 1))
+        fi
+      fi
+    fi
+  fi
+  rm -f "$tmp/run-exe" "$tmp/run-exe.c" "$tmp/run-ubsan" "$tmp"/run_ub_log*
 done <test/run/expect.tsv
 if [ -n "$fixture_pid" ]; then
   kill "$fixture_pid" 2>/dev/null || true
@@ -1591,6 +2450,317 @@ if [ -n "$fixture_pid" ]; then
   fixture_pid=""
 fi
 echo "run vectors: $run_vecs checked ($run_check_files files, $run_peaks peak)"
+echo "run engines: $run_both both-engine rows, $run_engine_mismatches mismatches, $run_kan eval-only kan rows"
+[ "$run_kan" -eq 1 ] || { echo "FAIL run engines: want 1 eval-only kan row (Q-S6-12), got $run_kan"; fail=$((fail + 1)); }
+echo "run built: $run_built_ok exes passed, $run_built_refuse refusals, $run_built_mismatches mismatches ($run_built_peaks peak)"
+[ "$run_built_ok" -eq 139 ] || { echo "FAIL run built: want 139 exes passed, got $run_built_ok"; fail=$((fail + 1)); }
+[ "$run_built_refuse" -eq 2 ] || { echo "FAIL run built: want 2 refusals, got $run_built_refuse"; fail=$((fail + 1)); }
+[ "$run_built_peaks" -eq 4 ] || { echo "FAIL run built: want 4 peak checks, got $run_built_peaks"; fail=$((fail + 1)); }
+echo "build c99 ub: $run_c99_ub_ok/139 entries passed"
+[ "$run_c99_ub_ok" -eq 139 ] || { echo "FAIL build c99 ub: want 139, got $run_c99_ub_ok"; fail=$((fail + 1)); }
+echo "run ubsan: $run_ubsan_ok/139 exes passed, $run_ubsan_reports reports, $run_ubsan_mismatches mismatches"
+[ "$run_ubsan_ok" -eq 139 ] || { echo "FAIL run ubsan: want 139 exes passed, got $run_ubsan_ok"; fail=$((fail + 1)); }
+[ "$run_ubsan_reports" -eq 0 ] || { echo "FAIL run ubsan reports: want 0, got $run_ubsan_reports"; fail=$((fail + 1)); }
+[ "$run_ubsan_mismatches" -eq 0 ] || { echo "FAIL run ubsan mismatches: want 0, got $run_ubsan_mismatches"; fail=$((fail + 1)); }
+# S6 U6: `langc run` start time on the native engine (information only, the
+# model is the irrun start row): the median libtcc load time of the module of
+# the largest run Entry.
+rs_file=test/run/fs.lang
+rs_entry=fsGlobStar
+status=0
+rs_got=$(build/langc --engine native ir "$rs_file" "$rs_entry" --time 9 2>"$tmp/rs.err") || status=$?
+case "$status:$rs_got" in
+  "0:start_us "*) echo "run start: $rs_file $rs_entry, median ${rs_got#start_us } us" ;;
+  *)
+    echo "FAIL run start $rs_file $rs_entry: exit $status, $rs_got $(head -n 1 "$tmp/rs.err")"
+    fail=$((fail + 1))
+    ;;
+esac
+for rs_bad in 0 32 nope; do
+  status=0
+  build/langc --engine native ir "$rs_file" "$rs_entry" --time "$rs_bad" >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 2 ] || { echo "FAIL run start --time $rs_bad: want exit 2, got $status"; fail=$((fail + 1)); }
+done
+
+# S6 U7: ELF runtime archive hygiene (matches Makefile check-rt-nm, Q-S6-14 (a)).
+rt_nm_ok=1
+if ! LC_ALL=C nm -g build/rt/librt.a >"$tmp/rt_g" 2>"$tmp/rt_e" ||
+   ! LC_ALL=C nm build/rt/librt.a >"$tmp/rt_all" 2>>"$tmp/rt_e" ||
+   ! LC_ALL=C nm -g build/rt/librt-fault.a >"$tmp/fault_g" 2>>"$tmp/rt_e" ||
+   ! LC_ALL=C nm build/rt/librt-fault.a >"$tmp/fault_all" 2>>"$tmp/rt_e" ||
+   [ -s "$tmp/rt_e" ] || [ ! -s "$tmp/rt_g" ] || [ ! -s "$tmp/fault_g" ]; then
+  echo "FAIL rt archive: nm failed or empty archive ($(head -n 1 "$tmp/rt_e"))"
+  fail=$((fail + 1))
+  rt_nm_ok=0
+else
+  awk '
+    /:$/ { mem = $0; sub(/:$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$/, "", mem); next }
+    NF >= 2 {
+      typ = $(NF - 1); sym = $NF; sub(/^_/, "", sym);
+      if (typ == "T" && sym == "rt_run_standalone") has_rt_main = 1;
+      if (typ == "T" && sym == "run_entry") has_run_entry = 1;
+      if (typ == "T" && sym == "sh_fault_init") bad = bad " T:sh_fault_init(" mem ")";
+    }
+    END {
+      if (!has_rt_main) bad = bad " missing:rt_run_standalone";
+      if (!has_run_entry) bad = bad " missing:run_entry";
+      if (bad != "") { print "FAIL rt archive librt.a:" bad; exit 1; }
+    }
+  ' "$tmp/rt_g" || { fail=$((fail + 1)); rt_nm_ok=0; }
+  awk '
+    /:$/ { mem = $0; sub(/:$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$/, "", mem); next }
+    NF >= 2 {
+      typ = $(NF - 1); sym = $NF; sub(/^_/, "", sym);
+      if (sym == "rt_module_apply") {
+        if (mem == "rt_main.o" && typ == "U") has_apply_undef = 1;
+        else bad = bad " rt_module_apply(" mem ":" typ ")";
+      }
+      if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" ||
+          sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source" ||
+          sym == "shim_hit" || sym == "fault_rules" || sym == "shim_calls")
+        bad = bad " " sym "(" mem ")";
+    }
+    END {
+      if (!has_apply_undef) bad = bad " missing:U:rt_module_apply(rt_main.o)";
+      if (bad != "") { print "FAIL rt archive librt.a forbidden:" bad; exit 1; }
+    }
+  ' "$tmp/rt_all" || { fail=$((fail + 1)); rt_nm_ok=0; }
+  awk '
+    /:$/ { mem = $0; sub(/:$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$/, "", mem); next }
+    NF >= 2 {
+      typ = $(NF - 1); sym = $NF; sub(/^_/, "", sym);
+      if (typ == "T" && sym == "sh_fault_init") has_fault = 1;
+    }
+    END {
+      if (!has_fault) { print "FAIL rt archive librt-fault.a: missing:T:sh_fault_init"; exit 1; }
+    }
+  ' "$tmp/fault_g" || { fail=$((fail + 1)); rt_nm_ok=0; }
+  awk '
+    /:$/ { mem = $0; sub(/:$/, "", mem); sub(/^.*\(/, "", mem); sub(/\)$/, "", mem); next }
+    NF >= 2 {
+      sym = $NF; sub(/^_/, "", sym);
+      if (sym == "script_entry_info" || sym == "check_program" || sym == "front_load" ||
+          sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source")
+        bad = bad " " sym "(" mem ")";
+    }
+    END {
+      if (bad != "") { print "FAIL rt archive librt-fault.a forbidden:" bad; exit 1; }
+    }
+  ' "$tmp/fault_all" || { fail=$((fail + 1)); rt_nm_ok=0; }
+fi
+if [ "$rt_nm_ok" -eq 1 ]; then
+  echo "rt archive: librt.a + librt-fault.a ok"
+fi
+
+# S6 U7 (Q-S6-10, Q-S6-13 (a), Q-S6-15 (a), Q-S6-16 (a)): DB name forms for run and build.
+u7_db_ok=0
+u7_db_total=0
+u7_dtrc=0
+u7_dt=$(build/dbtool target 2>&1) || u7_dtrc=$?
+u7_db_total=$((u7_db_total + 1))
+if [ "$u7_dtrc" -eq 0 ] && [ "$u7_dt" = "dbtool target: passed" ]; then
+  u7_db_ok=$((u7_db_ok + 1))
+else
+  echo "FAIL dbtool target: rc=$u7_dtrc $u7_dt"
+  fail=$((fail + 1))
+fi
+cat >"$tmp/u7-v1.lang" <<'EOF'
+def u7Msg : Bytes := b"ver1\n"
+def u7Ver : Entry :=
+  entryOf 0 0
+    (scriptBind (Result StdioErr Unit) ExitCode
+      (writeStdout u7Msg)
+      (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0)))
+    (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))
+EOF
+cat >"$tmp/u7-v2.lang" <<'EOF'
+def u7Msg : Bytes := b"ver2\n"
+def u7Ver : Entry :=
+  entryOf 0 0
+    (scriptBind (Result StdioErr Unit) ExitCode
+      (writeStdout u7Msg)
+      (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0)))
+    (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))
+EOF
+printf 'one\n-two\n' >"$tmp/u7-argv.want"
+printf 'ver1\n' >"$tmp/u7-v1.want"
+printf 'ver2\n' >"$tmp/u7-v2.want"
+printf 'one\n' >"$tmp/u7-c1.want"
+printf 'two\n' >"$tmp/u7-c2.want"
+if command -v sqlite3 >/dev/null 2>&1 &&
+   build/langc --db "$tmp/u7.db" add test/run/env.lang >"$tmp/u7add.out" 2>&1 &&
+   build/langc --db "$tmp/u7.db" add test/run/stdin.lang >>"$tmp/u7add.out" 2>&1 &&
+   build/langc --db "$tmp/u7.db" add test/run/fs.lang >>"$tmp/u7add.out" 2>&1 &&
+   build/langc --db "$tmp/u7.db" add "$tmp/u7-v1.lang" >>"$tmp/u7add.out" 2>&1 &&
+   u7_h1=$(sqlite3 "$tmp/u7.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'u7Ver'") &&
+   build/langc --db "$tmp/u7.db" add "$tmp/u7-v2.lang" >>"$tmp/u7add.out" 2>&1 &&
+   u7_h2=$(sqlite3 "$tmp/u7.db" "SELECT lower(hex(hash)) FROM names WHERE name = 'u7Ver'") &&
+   [ -n "$u7_h1" ] && [ -n "$u7_h2" ] && [ "$u7_h1" != "$u7_h2" ] &&
+   build/dbtool collide "$tmp/u7-collide.db" >"$tmp/u7col.out" 2>&1; then
+  u7_p1=$(printf '%s' "$u7_h1" | cut -c1-8)
+  u7_p2=$(printf '%s' "$u7_h2" | cut -c1-7 | awk '{ out=""; for (i=1; i<=length($0); i++) { c=substr($0,i,1); out = out ((i%2==1) ? toupper(c) : tolower(c)) } print out }')
+  # Positive DB run/build rows.
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7.db" run hello >"$tmp/u7.out" 2>"$tmp/u7.err" && cmp -s "$tmp/u7.out" test/run/out/hello.txt; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db run hello: $(head -n 1 "$tmp/u7.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7.db" run argvEcho one -two >"$tmp/u7.nat.out" 2>"$tmp/u7.nat.err" &&
+     build/langc --db "$tmp/u7.db" --engine eval run argvEcho one -two >"$tmp/u7.ev1.out" 2>"$tmp/u7.ev1.err" &&
+     build/langc --engine eval --db "$tmp/u7.db" run argvEcho one -two >"$tmp/u7.ev2.out" 2>"$tmp/u7.ev2.err" &&
+     cmp -s "$tmp/u7.nat.out" "$tmp/u7-argv.want" &&
+     cmp -s "$tmp/u7.ev1.out" "$tmp/u7.nat.out" &&
+     cmp -s "$tmp/u7.ev2.out" "$tmp/u7.nat.out"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db run argvEcho flag orders: $(head -n 1 "$tmp/u7.nat.err") $(head -n 1 "$tmp/u7.ev1.err") $(head -n 1 "$tmp/u7.ev2.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7.db" run "$u7_p2" >"$tmp/u7.out" 2>"$tmp/u7.err" && cmp -s "$tmp/u7.out" "$tmp/u7-v2.want"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db run hex prefix H2 ($u7_p2): $(head -n 1 "$tmp/u7.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7.db" run "$u7_p1" >"$tmp/u7.out" 2>"$tmp/u7.err" && cmp -s "$tmp/u7.out" "$tmp/u7-v1.want"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db run unnamed historical H1 ($u7_p1): $(head -n 1 "$tmp/u7.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-argv"
+  if build/langc --db "$tmp/u7.db" build argvEcho -o "$tmp/u7-argv" >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     "$tmp/u7-argv" one -two >"$tmp/u7.run.out" 2>"$tmp/u7.run.err" &&
+     cmp -s "$tmp/u7.run.out" "$tmp/u7-argv.want"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build argvEcho: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7.run.err")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-argv"
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-v1"
+  if build/langc --db "$tmp/u7.db" build "$u7_p1" -o "$tmp/u7-v1" >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     "$tmp/u7-v1" >"$tmp/u7.run.out" 2>"$tmp/u7.run.err" &&
+     cmp -s "$tmp/u7.run.out" "$tmp/u7-v1.want"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build unnamed H1 ($u7_p1): $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7.run.err")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-v1"
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-hello.c"
+  if build/langc --db "$tmp/u7.db" build hello -o "$tmp/u7-hello.c" --c99 >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     build/ubtool "$tmp/u7-hello.c" >"$tmp/u7ub.out" 2>"$tmp/u7ub.err"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build hello --c99 ub: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7ub.err")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-hello.c"
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7.db" run stdinClosed <&- >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     cmp -s "$tmp/u7.out" test/run/out/stdinClosed.txt; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db run stdinClosed <&-: $(head -n 1 "$tmp/u7.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-fs.c"
+  if build/langc --db "$tmp/u7.db" build fsGlobStar -o "$tmp/u7-fs.c" --c99 >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     build/ubtool "$tmp/u7-fs.c" >"$tmp/u7ub.out" 2>"$tmp/u7ub.err"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build fsGlobStar --c99 ub: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7ub.err")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-fs.c"
+  # S6 U8: scan the other two DB build targets (argvEcho, unnamed H1) with ubtool.
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-argv.c"
+  if build/langc --db "$tmp/u7.db" build argvEcho -o "$tmp/u7-argv.c" --c99 >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     build/ubtool "$tmp/u7-argv.c" >"$tmp/u7ub.out" 2>"$tmp/u7ub.err" &&
+     [ ! -s "$tmp/u7ub.out" ] && [ ! -s "$tmp/u7ub.err" ]; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build argvEcho --c99 ub: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7ub.err") $(head -n 1 "$tmp/u7ub.out")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-argv.c"
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-v1.c"
+  if build/langc --db "$tmp/u7.db" build "$u7_p1" -o "$tmp/u7-v1.c" --c99 >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     build/ubtool "$tmp/u7-v1.c" >"$tmp/u7ub.out" 2>"$tmp/u7ub.err" &&
+     [ ! -s "$tmp/u7ub.out" ] && [ ! -s "$tmp/u7ub.err" ]; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db build unnamed H1 ($u7_p1) --c99 ub: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7ub.err") $(head -n 1 "$tmp/u7ub.out")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-v1.c"
+  # Negative DB run/build rows.
+  u7_neg() {
+    u7_nlabel=$1; u7_nwant=$2; u7_ncode=$3; u7_nfile=$4; shift 4
+    u7_db_total=$((u7_db_total + 1))
+    if [ "$u7_nfile" != "-" ]; then rm -f "$u7_nfile"; fi
+    u7_nrc=0
+    "$@" >"$tmp/u7.out" 2>"$tmp/u7.err" || u7_nrc=$?
+    if [ "$u7_nrc" -eq "$u7_nwant" ] && rg -q "$u7_ncode" "$tmp/u7.err" &&
+       { [ "$u7_nfile" = "-" ] || [ ! -e "$u7_nfile" ]; }; then
+      u7_db_ok=$((u7_db_ok + 1))
+    else
+      echo "FAIL db neg $u7_nlabel: want rc=$u7_nwant pat=$u7_ncode, got rc=$u7_nrc ($(head -n 1 "$tmp/u7.err"))"
+      fail=$((fail + 1))
+    fi
+  }
+  u7_neg missing-db-run 126 '^langc: DB:' - build/langc --db "$tmp/no-such.db" run hello
+  u7_neg missing-db-build 2 '^langc: DB:' "$tmp/u7-x" build/langc --db "$tmp/no-such.db" build hello -o "$tmp/u7-x"
+  u7_neg missing-name-run 126 '^langc: DB:' - build/langc --db "$tmp/u7.db" run noSuchDef
+  u7_neg missing-name-build 1 '^langc: DB:' "$tmp/u7-x" build/langc --db "$tmp/u7.db" build noSuchDef -o "$tmp/u7-x"
+  u7_neg short-hex-run 126 '^langc: DB:' - build/langc --db "$tmp/u7.db" run abc
+  u7_neg short-hex-build 1 '^langc: DB:' "$tmp/u7-x" build/langc --db "$tmp/u7.db" build abc -o "$tmp/u7-x"
+  u7_neg non-entry-db-build 1 '^langc: RUN_ENTRY:' "$tmp/u7-x" build/langc --db "$tmp/u7.db" build writeLine -o "$tmp/u7-x"
+  u7_neg non-entry-db-run 126 '^langc: RUN_ENTRY:' - build/langc --db "$tmp/u7.db" run writeLine
+  u7_neg non-entry-file-build 1 '^langc: RUN_ENTRY:' "$tmp/u7-x" build/langc build test/run/env.lang writeLine -o "$tmp/u7-x"
+  u7_neg missing-o-db 2 '^langc: USAGE:' - build/langc --db "$tmp/u7.db" build hello
+  u7_neg dup-db-run 126 '^langc: USAGE:' - build/langc --db "$tmp/u7.db" --db "$tmp/u7.db" run hello
+  u7_neg dup-db-build 2 '^langc: USAGE:' "$tmp/u7-x" build/langc --db "$tmp/u7.db" --db "$tmp/u7.db" build hello -o "$tmp/u7-x"
+  # Colliding-prefix CLI rows against deterministic 2-row DB (aabb01, aabb02).
+  u7_neg collide-run 126 "ambiguous hash prefix 'aabb'" - build/langc --db "$tmp/u7-collide.db" run aabb
+  u7_neg collide-build 1 "ambiguous hash prefix 'aabb'" "$tmp/u7-x" build/langc --db "$tmp/u7-collide.db" build aabb -o "$tmp/u7-x"
+  u7_db_total=$((u7_db_total + 1))
+  if build/langc --db "$tmp/u7-collide.db" run aabb01 >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     cmp -s "$tmp/u7.out" "$tmp/u7-c1.want"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db collide unique aabb01: $(head -n 1 "$tmp/u7.err")"
+    fail=$((fail + 1))
+  fi
+  u7_db_total=$((u7_db_total + 1))
+  rm -f "$tmp/u7-c2"
+  if build/langc --db "$tmp/u7-collide.db" build AABB02 -o "$tmp/u7-c2" >"$tmp/u7.out" 2>"$tmp/u7.err" &&
+     "$tmp/u7-c2" >"$tmp/u7.run.out" 2>"$tmp/u7.run.err" &&
+     cmp -s "$tmp/u7.run.out" "$tmp/u7-c2.want"; then
+    u7_db_ok=$((u7_db_ok + 1))
+  else
+    echo "FAIL db collide unique AABB02 build: $(head -n 1 "$tmp/u7.err") $(head -n 1 "$tmp/u7.run.err")"
+    fail=$((fail + 1))
+  fi
+  rm -f "$tmp/u7-c2"
+else
+  echo "FAIL db run/build setup: no sqlite3 CLI or add/collide failed ($(head -n 2 "$tmp/u7add.out" "$tmp/u7col.out" 2>/dev/null | tr '\n' ' '))"
+  fail=$((fail + 1))
+fi
+echo "db run/build: $u7_db_ok/$u7_db_total checks passed"
+[ "$u7_db_total" -eq 28 ] && [ "$u7_db_ok" -eq 28 ] || { echo "FAIL db run/build: want 28/28, got $u7_db_ok/$u7_db_total"; fail=$((fail + 1)); }
 
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

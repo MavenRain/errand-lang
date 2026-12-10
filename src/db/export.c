@@ -1,7 +1,10 @@
 /* The export printer (S3 U3). See export.h. Tags: tree.c (encoding 1). */
 #define _POSIX_C_SOURCE 200809L
+#define _POSIX_C_SOURCE 200809L /* S6 U7: open_memstream for db_export_target faults */
+
 #include "db/export.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -595,7 +598,9 @@ static int ex_op_word(ExPrinter *p, const ExNode *n) {
     case EX_OP_FAMILY:
     case EX_OP_CTOR: return ex_text(p, n->name);
     case EX_OP_PLAIN:
-      if (ex_same(n->name, "foldPiece")) return ex_text(p, "fold");
+      if (ex_same(n->name, "foldNat") || ex_same(n->name, "foldList") ||
+          ex_same(n->name, "foldPiece"))
+        return ex_text(p, "fold");
       return ex_plain_ok(n->name) ? ex_text(p, n->name) : ex_refuse_op(p, "op", n->name);
     case EX_OP_PROJ: return ex_proj_word(p, n);
     case EX_OP_ELIM: return ex_text(p, "elim");
@@ -1234,4 +1239,211 @@ int export_type_aliases(sqlite3 *db, const Machine *m, Arena *arena, char **text
   *text = buf.text;
   *len = buf.len;
   return 0;
+}
+
+/* errand-lang S6 U7 (Q-S6-15 (a)): db_export_target. */
+
+typedef struct {
+  ExDef *defs;
+  uint32_t count;
+  uint32_t cap;
+} ExClosure;
+
+static int ex_closure_has(const ExClosure *c, const unsigned char *hash) {
+  uint32_t i;
+  int hit = 0;
+  for (i = 0; i < c->count && !hit; i++) hit = memcmp(c->defs[i].hash, hash, EX_HASH_BYTES) == 0;
+  return hit;
+}
+
+/* Adds HASH to C once. Gives 0 on no memory. */
+static int ex_closure_add(ExClosure *c, Arena *arena, const unsigned char *hash) {
+  ExDef *grown = NULL;
+  uint32_t cap = c->cap == 0 ? 16u : c->cap * 2u;
+  if (ex_closure_has(c, hash)) return 1;
+  if (c->count == c->cap) {
+    grown = arena_alloc(arena, sizeof *grown * (size_t)cap);
+    if (grown == NULL) return 0;
+    if (c->count > 0) memcpy(grown, c->defs, sizeof *grown * (size_t)c->count);
+    c->defs = grown;
+    c->cap = cap;
+  }
+  c->defs[c->count].hash = hash;
+  c->defs[c->count].term = NULL;
+  c->defs[c->count].type = NULL;
+  c->defs[c->count].emitted = 0;
+  c->count++;
+  return 1;
+}
+
+/* Adds the hash of each EX_DEF node in N to C. */
+static int ex_closure_refs(ExClosure *c, Arena *arena, const ExNode *n) {
+  uint32_t i;
+  int ok = 1;
+  if (n == NULL) return 1;
+  if (n->tag == EX_DEF) ok = ex_closure_add(c, arena, n->hash);
+  ok = ok && ex_closure_refs(c, arena, n->a) && ex_closure_refs(c, arena, n->b);
+  for (i = 0; i < n->argc && ok; i++) ok = ex_closure_refs(c, arena, n->args[i]);
+  return ok;
+}
+
+static int ex_db_taken(const Machine *m, const ExName *all, uint32_t all_count, const ExName *cn, uint32_t cn_count, const char *name) {
+  size_t w;
+  uint32_t i;
+  int hit = ex_machine_has(m, name);
+  for (w = 0; w < sizeof EX_WORDS / sizeof EX_WORDS[0] && !hit; w++) hit = ex_same(EX_WORDS[w], name);
+  for (i = 0; i < all_count && !hit; i++) hit = ex_same(all[i].name, name);
+  for (i = 0; i < cn_count && !hit; i++) hit = ex_same(cn[i].name, name);
+  return hit;
+}
+
+/* The next dbHashN (from *NEXT) that no domain, DB or closure name uses. */
+static const char *ex_db_fresh(const Machine *m, const ExName *all, uint32_t all_count, const ExName *cn, uint32_t cn_count, uint32_t *next, Arena *arena) {
+  char text[32];
+  int taken = 1;
+  while (taken && *next < UINT32_MAX) {
+    snprintf(text, sizeof text, "dbHash%u", (unsigned)*next);
+    *next += 1u;
+    taken = ex_db_taken(m, all, all_count, cn, cn_count, text);
+  }
+  return taken ? NULL : arena_strndup(arena, text, strlen(text));
+}
+
+static int ex_hex(int c) {
+  static const char digits[] = "0123456789abcdef";
+  const char *at = c == 0 ? NULL : strchr(digits, tolower((unsigned char)c));
+  return at == NULL ? -1 : (int)(at - digits);
+}
+
+/* LO and HI bound the hashes whose hex starts with ARG (4 to 64 hex digits,
+   any case). An odd digit count fills the low nibble of the last byte with
+   0x0 (LO) and 0xf (HI). Gives 0 when ARG is not such a prefix. */
+static int ex_prefix_range(const char *arg, unsigned char lo[EX_HASH_BYTES], unsigned char hi[EX_HASH_BYTES]) {
+  size_t len = strlen(arg);
+  size_t i;
+  int ok = len >= 4u && len <= 2u * EX_HASH_BYTES;
+  for (i = 0; i < 2u * EX_HASH_BYTES && ok; i++) {
+    int v = i < len ? ex_hex(arg[i]) : 0;
+    unsigned l = i < len ? (unsigned)(v < 0 ? 0 : v) : 0x0u;
+    unsigned h = i < len ? (unsigned)(v < 0 ? 0 : v) : 0xfu;
+    ok = v >= 0;
+    lo[i / 2u] = i % 2u == 0 ? (unsigned char)(l << 4) : (unsigned char)(lo[i / 2u] | l);
+    hi[i / 2u] = i % 2u == 0 ? (unsigned char)(h << 4) : (unsigned char)(hi[i / 2u] | h);
+  }
+  return ok;
+}
+
+/* FOUND gets 1 and OUT the hash when the program name NAME exists. Gives 0
+   on a read error. */
+static int ex_name_hash(sqlite3 *db, const char *name, unsigned char out[EX_HASH_BYTES], int *found) {
+  sqlite3_stmt *st = NULL;
+  int ok = sqlite3_prepare_v2(db, "SELECT hash FROM names WHERE namespace = ?1 AND name = ?2", -1, &st, NULL) == SQLITE_OK
+      && sqlite3_bind_text(st, 1, STORE_NAMESPACE, -1, SQLITE_STATIC) == SQLITE_OK
+      && sqlite3_bind_text(st, 2, name, -1, SQLITE_STATIC) == SQLITE_OK;
+  int rc = ok ? sqlite3_step(st) : SQLITE_ERROR;
+  const void *h = rc == SQLITE_ROW ? sqlite3_column_blob(st, 0) : NULL;
+  int h_ok = h != NULL && sqlite3_column_bytes(st, 0) == (int)EX_HASH_BYTES;
+  *found = rc == SQLITE_ROW && h_ok;
+  if (*found) memcpy(out, h, EX_HASH_BYTES);
+  sqlite3_finalize(st);
+  return ok && (rc == SQLITE_DONE || *found);
+}
+
+/* HITS gets the count (0, 1 or 2) of the 'term' hashes in [LO, HI], and OUT
+   the first. Gives 0 on a read error. */
+static int ex_prefix_hits(sqlite3 *db, const unsigned char *lo, const unsigned char *hi, unsigned char out[EX_HASH_BYTES], int *hits) {
+  sqlite3_stmt *st = NULL;
+  int ok = sqlite3_prepare_v2(db, "SELECT hash FROM defs WHERE kind = 'term' AND hash >= ?1 AND hash <= ?2 ORDER BY hash LIMIT 2", -1, &st, NULL) == SQLITE_OK
+      && sqlite3_bind_blob(st, 1, lo, (int)EX_HASH_BYTES, SQLITE_STATIC) == SQLITE_OK
+      && sqlite3_bind_blob(st, 2, hi, (int)EX_HASH_BYTES, SQLITE_STATIC) == SQLITE_OK;
+  int rc = ok ? sqlite3_step(st) : SQLITE_ERROR;
+  *hits = 0;
+  while (ok && rc == SQLITE_ROW) {
+    const void *h = sqlite3_column_blob(st, 0);
+    ok = h != NULL && sqlite3_column_bytes(st, 0) == (int)EX_HASH_BYTES;
+    if (ok && *hits == 0) memcpy(out, h, EX_HASH_BYTES);
+    *hits += 1;
+    rc = sqlite3_step(st);
+  }
+  sqlite3_finalize(st);
+  return ok && rc == SQLITE_DONE;
+}
+
+/* The body of db_export_target inside the read snapshot. Gives 1, or 0 with
+   DIAG set or one export fault line on MEM. */
+static int ex_target_run(sqlite3 *db, const Machine *m, Arena *arena, const char *arg, ExBuf *buf, const char **entry, FILE *mem, Diag *diag) {
+  unsigned char lo[EX_HASH_BYTES];
+  unsigned char hi[EX_HASH_BYTES];
+  unsigned char *target = arena_alloc(arena, EX_HASH_BYTES);
+  ExName *all = NULL;
+  ExName *cn = NULL;
+  ExClosure c = {NULL, 0, 0};
+  ExPrinter p;
+  uint32_t all_count = 0;
+  uint32_t next = 0;
+  uint32_t i;
+  int found = 0;
+  int hits = 0;
+  int rc = 0;
+  if (target == NULL) return diag_fail(diag, "DB", arg, "no memory");
+  if (!ex_count_names(db, &all_count)) return diag_fail(diag, "DB", arg, "cannot read the names");
+  all = arena_alloc(arena, sizeof *all * ((size_t)all_count + 1u));
+  if (all == NULL || !ex_load_names(db, arena, all, all_count)) return diag_fail(diag, "DB", arg, "cannot read the names");
+  if (!ex_name_hash(db, arg, target, &found)) return diag_fail(diag, "DB", arg, "cannot read the names");
+  if (!found && !ex_prefix_range(arg, lo, hi)) return diag_fail(diag, "DB", arg, "no definition with this name");
+  if (!found && !ex_prefix_hits(db, lo, hi, target, &hits)) return diag_fail(diag, "DB", arg, "cannot read the defs");
+  if (!found && hits == 0) return diag_fail(diag, "DB", arg, "no definition matches hash prefix '%s'", arg);
+  if (!found && hits > 1) return diag_fail(diag, "DB", arg, "ambiguous hash prefix '%s'", arg);
+  if (!ex_closure_add(&c, arena, target)) return diag_fail(diag, "DB", arg, "no memory");
+  /* BFS: c.count grows while the loop reads the term and type trees. */
+  for (i = 0; i < c.count; i++) {
+    if (ex_load_def(db, arena, &c.defs[i], i == 0 && found ? arg : ex_first_name(all, all_count, c.defs[i].hash), mem) != 0) return 0;
+    if (!ex_closure_refs(&c, arena, c.defs[i].term) || !ex_closure_refs(&c, arena, c.defs[i].type))
+      return diag_fail(diag, "DB", arg, "no memory");
+  }
+  cn = arena_alloc(arena, sizeof *cn * ((size_t)c.count + 1u));
+  if (cn == NULL) return diag_fail(diag, "DB", arg, "no memory");
+  for (i = 0; i < c.count; i++) {
+    const char *stored = i == 0 && found ? arg : ex_first_name(all, all_count, c.defs[i].hash);
+    cn[i].hash = c.defs[i].hash;
+    cn[i].name = stored[0] != '\0' ? stored : ex_db_fresh(m, all, all_count, cn, i, &next, arena);
+    if (cn[i].name == NULL) return diag_fail(diag, "DB", arg, "no fresh name");
+  }
+  *entry = cn[0].name;
+  memset(&p, 0, sizeof p);
+  p.m = m;
+  p.arena = arena;
+  p.names = cn;
+  p.name_count = c.count;
+  p.out = buf;
+  for (i = 0; i < c.count && rc == 0; i++) rc = ex_emit_next(&p, c.defs, c.count, mem);
+  if (rc == 0 && buf->failed) return diag_fail(diag, "DB", arg, "no memory");
+  return rc == 0;
+}
+
+int db_export_target(sqlite3 *db, const Machine *domain, Arena *arena, const char *arg, char **out_text, size_t *out_len, const char **out_entry_name, Diag *diag) {
+  char *fault = NULL;
+  size_t fault_len = 0;
+  ExBuf buf = {NULL, 0, 0, 0};
+  FILE *mem = open_memstream(&fault, &fault_len);
+  int ok = 0;
+  *out_text = NULL;
+  *out_len = 0;
+  *out_entry_name = NULL;
+  if (mem == NULL) return diag_fail(diag, "DB", arg, "no memory");
+  if (sqlite3_exec(db, "BEGIN", NULL, NULL, NULL) == SQLITE_OK) {
+    ok = ex_target_run(db, domain, arena, arg, &buf, out_entry_name, mem, diag);
+    ok = sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL) == SQLITE_OK && ok;
+  }
+  fclose(mem);
+  /* An export fault line goes to the diag, never to stdout. */
+  while (fault != NULL && fault_len > 0 && fault[fault_len - 1u] == '\n') fault[--fault_len] = '\0';
+  if (!ok && !diag->set)
+    diag_fail(diag, "DB", arg, "%s", fault != NULL && fault_len > 0 ? fault : "cannot read the database");
+  free(fault);
+  *out_text = ok ? buf.text : NULL;
+  *out_len = ok ? buf.len : 0u;
+  *out_entry_name = ok ? *out_entry_name : NULL;
+  if (!ok) free(buf.text);
+  return ok;
 }

@@ -33,12 +33,14 @@ family NAME (param : T)* := ctor (field : T)* | ctor (field : T)* ...
   declaration order. A constant constructor takes a value. A constructor
   with fields takes a function. A recursive field arrives folded.
 
-In the IR, a constructor value is a heap block. Word 0 is the constructor
-index, in declaration order. Each op is total; a value is one word.
-Field K is word 1 + K.
-A `fold` over a family with one recursive field lowers to a loop.
-A family with two or more recursive fields cannot be folded at run time
-(`REFUSE_RUNTIME_TREE`, see `docs/CAPABILITY.md`).
+In the first-order IR (`langc ir`, 2-arg `langc build`), a constructor
+value is a heap block: word 0 is the constructor index in declaration
+order, field K is word 1 + K, each op is total, and a value is one word. A
+`fold` over a family with one recursive field lowers to a loop, and a
+family with two or more recursive fields refuses with `REFUSE_RUNTIME_TREE`
+(`docs/host/CAPABILITY.md`). In S6 Value-model C99 (`langc run`,
+single-entry `langc build`, `--engine native`), all folds compile to loops
+with an arena post-order work stack (Q-S6-6 (a)).
 
 ## The prelude
 
@@ -79,9 +81,10 @@ the family must be here. The blocks `Signal` / `Window` and `Hop` /
 
 Slice S2 of `errand-lang` adds five families that have a strict W-type
 function field (`SPEC.md` section 3.3). `fold` and `elim` compute on them
-in the checker and in `langc eval` (`examples/wtype.lang`,
-`examples/wtype-kit.lang`). The lowering refuses each of them with
-`REFUSE_RUNTIME_CLOSURE` until closures exist.
+in the checker, in `langc eval` and in S6 Value-model C99
+(`examples/wtype.lang`, `examples/wtype-kit.lang`, Q-S6-1 (a)). The
+first-order IR lowering (`langc ir`, 2-arg `langc build`) still refuses
+each of them with `REFUSE_RUNTIME_CLOSURE` (Q-S6-9 (a)).
 
 | Family | Function field | Kind |
 |---|---|---|
@@ -125,7 +128,7 @@ definitions, and 17 response decode definitions in `domain/domain.lang`
 | `Interrupt` | `sigInt`, `sigTerm` | B8 signal sum (`SIGINT`/`SIGTERM`, C1) |
 | `Capped E A` | `capOk (capOkVal : A)`, `capOver`, `capErr (capErrVal : E)` | Capped world-sized response sum (E-9) |
 | `Script A` | 26 constructors on one line (`scPure`, `scExit`, 6 B8, 3 B9, 11 B6, 2 B7, 2 B11; 5 `Capped` commands) | Free cell monad for scripts (`scriptPure`, `scriptMap`; `scriptBind` is C op `OP_SCRIPT_BIND` per Q-S5-9 (a)) |
-| `Entry` | `entryOf (entryBudget : Nat) (entryCleanupFuel : Nat) (entryBody : Script ExitCode) (entryOnInterrupt : Interrupt -> Script ExitCode)` | Top-level entry contract for `langc run` |
+| `Entry` | `entryOf (entryBudget : Nat) (entryCleanupFuel : Nat) (entryBody : Script ExitCode) (entryOnInterrupt : Interrupt -> Script ExitCode)` | Top-level entry contract for `langc run` and single-entry `langc build` |
 
 Command and helper definitions: `argv`, `env`, `cwd`, `exit`, `writeStdout`,
 `writeStderr`, `readStdin`, `utcNow`, `monotonicNow`, `sleepBounded`,

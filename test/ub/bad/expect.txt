@@ -1,0 +1,22 @@
+shift-unmasked unmasked shift
+shift-wide unmasked shift
+shift-driver unmasked shift
+signed-int signed type
+signed-long signed type
+signed-short signed type
+signed-char signed type
+signed-kw signed type
+signed-long-driver signed type
+div-unguarded unguarded division or remainder
+mod-unguarded unguarded division or remainder
+div-wrong-var unguarded division or remainder
+div-driver unguarded division or remainder
+lit-no-u integer literal without u suffix
+ptr-cast pointer cast
+ptr-cast-driver pointer cast
+union union is forbidden
+goto goto is forbidden
+malloc malloc is forbidden
+setjmp setjmp is forbidden
+driver-unclosed unclosed driver block
+narrow-u16 narrow unsigned type

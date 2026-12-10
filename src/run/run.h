@@ -21,7 +21,14 @@
 #define RUN_SLEEP_MAX_MS 3600000u
 
 /* Peak memory bound constants (section 5.1; final values verified in U7). */
-#define RUN_BASE_BYTES 33554432ULL
+/* errand-lang S6 U6 (Q-S6-4 (a)): the libtcc compile and relocate of the
+   native module of langc run, before run_reserve. RUN_TCC_BYTES is a part
+   of RUN_BASE_BYTES, thus RUN_FIXED_BYTES and each peak= line do not
+   change. The measured delta for the largest test/run Entry (fs.lang
+   fsGlobStar, 88,899 bytes of C) is approximately 1.8 MB. */
+#define RUN_TCC_BYTES 4194304ULL
+#define RUN_PROC_BYTES 29360128ULL
+#define RUN_BASE_BYTES (RUN_PROC_BYTES + RUN_TCC_BYTES)
 #define RUN_ARGS_BYTES 1048576ULL
 #define RUN_ARENA_BYTES 536870912ULL
 
@@ -133,8 +140,18 @@ typedef struct {
 } RunState;
 
 /* Runs the Entry definition NAME in M with guest arguments ARGS[0, ARG_COUNT).
-   Returns the process exit code (0 to 255, 125, or 126). */
+   Returns the process exit code (0 to 255, 125, or 126). The host-only
+   src/run/run_host.c finds NAME and its budget and cleanup fuel with the
+   checker, then calls run_entry. */
 int run_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *err);
+
+/* errand-lang S6 U7: runs the program Entry definition at index ENTRY_IDX
+   of M, with the BUDGET and CLEANUP values of its Entry type. The caller
+   must make sure that ENTRY_IDX is a program Entry definition. This
+   function has no checker dependency, thus the runtime archive
+   build/rt/librt.a can contain it. Returns the process exit code. */
+int run_entry(Machine *m, uint32_t entry_idx, const char *name, uint64_t budget, uint64_t cleanup,
+              char *const *args, int arg_count, FILE *err);
 
 /* Runner helpers shared across src/run/cmd_*.c. */
 void run_grant(RunState *r);

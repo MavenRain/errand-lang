@@ -1,3 +1,3 @@
--- S4 U2: check accepts guest Int ops, but Wasm IR refuses them with REFUSE_LOWER.
+-- S4 U2: check accepts guest Int ops, but the IR back end refuses them with REFUSE_LOWER.
 def bad : Nat -> Nat :=
   fun (n : Nat) => option 0 (fun (k : Nat) => k) (intToNat (intAdd (natToInt n) 1))

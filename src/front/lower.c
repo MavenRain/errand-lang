@@ -61,9 +61,9 @@ static int internal(Low *l, const char *what) {
   return diag_fail(l->m->diag, "INTERNAL", l->m->def, "the lowering found %s", what);
 }
 
-/* An operation that the Wasm host does not lower (S3). */
+/* An operation that the IR back end does not lower (S3). */
 static int refuse(Low *l, const char *what) {
-  return diag_fail(l->m->diag, "REFUSE_LOWER", l->m->def, "the Wasm host does not lower %s", what);
+  return diag_fail(l->m->diag, "REFUSE_LOWER", l->m->def, "the IR back end does not lower %s", what);
 }
 
 static IrExpr *expr_alloc(Low *l, IrExprKind kind) {

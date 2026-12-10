@@ -3,25 +3,16 @@
 #define LANG_FRONT_PATTERN_H
 
 #include "front/core.h"
-
-typedef struct PatProg PatProg;
-typedef struct PatTrace PatTrace;
+#include "front/pattern_core.h"
 
 typedef struct {
   Machine *m;
-  const PatProg *prog;
   const Value *pat;
   const Value *text;
+  PatCoreCtx core;
   const uint32_t *cps;
   const size_t *byte_off;
   size_t cp_len;
-  uint8_t **look_tables;
-  uint32_t *seen;
-  uint32_t gen;
-  uint32_t *dfs_stack;
-  int trace_on;
-  const PatTrace **dfs_tr;
-  const PatTrace *best_tr;
 } PatCtx;
 
 /* Checks whether a Pattern Value V is closed (0), contains a neutral term (1),

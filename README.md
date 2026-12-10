@@ -6,28 +6,46 @@ compiler refuses each program that can stop with a runtime error: each
 failure of the world (a missing file, a failed process, bad JSON) is a typed
 value that the program must handle. The codebase is one SQLite file of
 checked definitions, keyed by hash. Text is only an input format. TinyCC is
-the host. The language comes from lang-template with the tcc-wasm host.
+the host. The language started from lang-template (`tcc-wasm`); slice S6
+replaced the seeded Wasm writer with UB-free C99 and libtcc native
+execution.
 
-Status: S5 complete (2026-12-08). `docs/PLAN.md` holds the plan, the
-rulings, the slices and the open questions.
+Status: S6 complete (2026-12-10, staged). `docs/PLAN.md` holds the plan,
+the rulings, the slices and the open questions.
 
-## Running scripts
+## Running and building scripts
 
-S5 adds the `Script` cell monad, `Entry` contract and evaluator-backed
-runner (B6 files, B7 processes, B8 environment and `SIGINT`/`SIGTERM`
-handler, B9 time, B11 HTTP/HTTPS over BearSSL 0.6):
+Slice S5 adds the `Script` cell monad, `Entry` contract and runner (B6
+files, B7 processes, B8 environment and `SIGINT`/`SIGTERM` handler, B9
+time, B11 HTTP/HTTPS over BearSSL 0.6). Slice S6 compiles Core to UB-free
+C99, runs `Entry` scripts natively in memory with libtcc by default, and
+builds standalone native executables linked with `build/rt/librt.a`:
 
 ```sh
 build/langc check PROG
 build/langc run PROG NAME [ARGS...]
+build/langc --db PATH run NAME [ARGS...]
+build/langc build PROG NAME -o OUT [--c99]
+build/langc --db PATH build NAME -o OUT [--c99]
 ```
 
 - `check`: checks `PROG` and prints `entry NAME budget=N cleanup=N peak=N`
   for each `Entry` definition before `ok`.
-- `run`: reserves `budget + (RUN_ARENA_BYTES - A0)` bytes before the first
-  effect and runs `NAME` with `ARGS...` passed byte for byte to `argv`. S6
-  replaces the evaluator backend below `langc run` with native C99 compiled
-  in memory by libtcc and adds native `langc build`.
+- `run`: compiles and relocates the C99 module in memory with libtcc
+  (`RUN_TCC_BYTES` fits inside `RUN_BASE_BYTES`, so `RUN_FIXED_BYTES` =
+  572208258 and `peak=` do not change), reserves
+  `budget + (RUN_ARENA_BYTES - A0)` bytes before the first effect, and runs
+  `NAME` with `ARGS...` passed byte for byte to `argv`. Pass
+  `--engine eval` before `run` to select the S5 evaluator runner.
+- `build`: compiles a program `Entry` to a standalone native executable
+  linked with `build/rt/librt.a` (`RT_ABI_VERSION 3u`), or writes
+  standalone C99 with `--c99`. The 2-arg form `build PROG -o OUT [--c99]`
+  stays for the first-order IR grid.
+- `--db PATH run` and `--db PATH build`: resolve `NAME` by exact name in
+  `names(namespace='program')` first, else by a case-insensitive hex prefix
+  of at least 4 hex digits matching one `term` row in `defs`. DB load
+  errors exit 126 on `run`, and exit 2 (open) or 1 (resolve/export) on
+  `build`.
 
 ## Codebase verbs
 
@@ -74,14 +92,14 @@ build/langc [--kit] [--db PATH] query FORM ARG
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
 - `design/DESIGN.md`: the USER request, verbatim. It is the only source of
   the rulings.
-- `SPEC.md`: the specification (updated through S5).
+- `SPEC.md`: the specification (updated through S6).
 - `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and
   text functions (Q-S4-8).
 - `formers/FORMERS.md`, `formers/tcc-wasm.md`: the type formers.
 - `probe/CAPABILITY.md`: the host capability probe, S1 probes, BearSSL 0.6
-  probe and S5 runtime measurements.
+  probe, S5 runtime measurements and S6 native backend measurements.
 - `AGENTS.md`: guidance for coding agents (DRAFT).
-- `docs/host/README.md`: how to build and test the host kit.
+- `docs/host/README.md`: how to build and test the compiler and gate.
 
 ## License
 

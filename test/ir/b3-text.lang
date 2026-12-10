@@ -1,3 +1,3 @@
--- S4 U4: check accepts guest Text ops, but Wasm IR refuses them with REFUSE_LOWER.
+-- S4 U4: check accepts guest Text ops, but the IR back end refuses them with REFUSE_LOWER.
 def bad : Nat -> Nat :=
   fun (n : Nat) => textLen (textSlice "abc" 0 n)

@@ -1,3 +1,3 @@
--- S4 U6: check accepts guest B10 crypto ops, but Wasm IR refuses them with REFUSE_LOWER.
+-- S4 U6: check accepts guest B10 crypto ops, but the IR back end refuses them with REFUSE_LOWER.
 def bad : Nat -> Nat :=
   fun (n : Nat) => option 0 (fun (b : Bytes) => bytesLen (sha256ToBytes (sha256 b))) (hexDecode (intToText (natToInt n)))
