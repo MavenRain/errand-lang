@@ -309,7 +309,9 @@ typedef enum {
   OP_TRUST_ANCHORS,
   OP_TRUST_ANCHORS_OF,
   OP_TRUST_PEM_PARSE,
-  OP_TRUST_ANCHORS_COUNT
+  OP_TRUST_ANCHORS_COUNT,
+  /* Packed little-endian signed 16-bit integer vector dot product on Bytes. */
+  OP_BYTES_DOT_I16
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */

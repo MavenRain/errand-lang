@@ -140,7 +140,8 @@ static const char *const OP_NAMES[] = {
   [OP_HTTP_RESP_BODY] = "httpRespBody",
   [OP_TRUST_ANCHORS] = "TrustAnchors", [OP_TRUST_ANCHORS_OF] = "trustAnchorsOf",
   [OP_TRUST_PEM_PARSE] = "trustPemParse",
-  [OP_TRUST_ANCHORS_COUNT] = "trustAnchorsCount"
+  [OP_TRUST_ANCHORS_COUNT] = "trustAnchorsCount",
+  [OP_BYTES_DOT_I16] = "bytesDotI16"
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -262,7 +263,8 @@ static const unsigned char OP_ARITY[] = {
   [OP_HTTP_RESP_STATUS] = 1, [OP_HTTP_RESP_HEADER] = 2,
   [OP_HTTP_RESP_BODY] = 1,
   [OP_TRUST_ANCHORS] = 0, [OP_TRUST_ANCHORS_OF] = 1,
-  [OP_TRUST_PEM_PARSE] = 1, [OP_TRUST_ANCHORS_COUNT] = 1
+  [OP_TRUST_PEM_PARSE] = 1, [OP_TRUST_ANCHORS_COUNT] = 1,
+  [OP_BYTES_DOT_I16] = 2
 };
 
 typedef enum {
@@ -1048,7 +1050,7 @@ const Value *rt_op(Machine *m, uint32_t op, uint32_t inst, uint32_t field, const
     if (args[i] == NULL)
       return NULL;
   }
-  if (op > (uint32_t)OP_TRUST_ANCHORS_COUNT)
+  if (op > (uint32_t)OP_BYTES_DOT_I16)
     return internal(m, "an unknown native operation");
   return reduce_op(m, (Op)op, inst, field, args, argc);
 }
@@ -4955,6 +4957,7 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_TRUST_ANCHORS_OF:
   case OP_TRUST_PEM_PARSE:
   case OP_TRUST_ANCHORS_COUNT:
+  case OP_BYTES_DOT_I16:
     return internal(m, "a transport along a line that is not a type");
   }
   return transp_stuck(m, line, phi, base);
@@ -6212,6 +6215,8 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return reduce_trust_pem_parse(m, a, n);
   case OP_TRUST_ANCHORS_COUNT:
     return reduce_trust_anchors_count(m, a, n);
+  case OP_BYTES_DOT_I16:
+    return ops_bytes_dot_i16(m, a, n);
   }
   return internal(m, "an unknown operation");
 }

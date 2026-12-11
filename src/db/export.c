@@ -146,7 +146,7 @@ static const char *const EX_PLAIN_OK[] = {
   "HttpReq", "httpReqOf", "httpReq", "httpWithHeader",
   "HttpResp", "httpRespStatus", "httpRespHeader", "httpRespBody",
   "TrustAnchors", "trustAnchorsOf", "trustPemParse", "trustAnchorsCount",
-  "scriptBind"
+  "scriptBind", "bytesDotI16"
 };
 
 /* ---- decoder ---- */

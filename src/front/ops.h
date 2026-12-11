@@ -24,6 +24,7 @@ const Value *ops_text_slice(Machine *m, Op op, const Value *const *a, uint32_t n
 const Value *ops_text_concat(Machine *m, Op op, const Value *const *a, uint32_t n);
 const Value *ops_text_test(Machine *m, Op op, const Value *const *a, uint32_t n);
 const Value *ops_text_bytes(Machine *m, Op op, const Value *const *a, uint32_t n);
+const Value *ops_bytes_dot_i16(Machine *m, const Value *const *a, uint32_t n);
 const Value *ops_text_map(Machine *m, Op op, const Value *const *a, uint32_t n);
 const Value *ops_text_find(Machine *m, const Value *const *a, uint32_t n);
 const Value *ops_text_replace(Machine *m, const Value *const *a, uint32_t n);

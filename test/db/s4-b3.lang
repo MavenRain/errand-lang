@@ -40,3 +40,7 @@ def interpBrace : Text -> Text -> Text :=
 def closedDecodeOk : Path (Result Utf8Err Text) (bytesDecodeUtf8 b"ok") (resOk Utf8Err Text "ok") := refl
 def closedDecodeErr : Path (Result Utf8Err Text) (bytesDecodeUtf8 b"ab\xe2") (resErr Utf8Err Text (utf8Truncated 2)) := refl
 def closedInterp : Path Text (interpBrace "x" "y") "\{a=x, b=y}" := refl
+def bytesDot : Bytes -> Bytes -> Option Int :=
+  fun (a : Bytes) (b : Bytes) => bytesDotI16 a b
+def closedDotOk : Path (Option Int) (bytesDotI16 b"\x03\x00\xfe\xff" b"\x04\x00\x05\x00") (some 2) := refl
+def closedDotOdd : Path (Option Int) (bytesDotI16 b"\x01" b"\x01") none := refl

@@ -462,7 +462,7 @@ fi
 echo "native eval (u8): $ne_g_checked checked, $ne_g_parity parity, $ne_g_kan kan, $ne_g_defer defer, $ne_g_mismatches mismatches"
 
 echo "native eval: $ne_checked checked, $ne_parity parity, $ne_kan kan, $ne_defer defer, $ne_mismatches mismatches"
-[ "$ne_checked" -eq 449 ] || { echo "FAIL native eval count: want 449, got $ne_checked"; fail=$((fail + 1)); }
+[ "$ne_checked" -eq 452 ] || { echo "FAIL native eval count: want 452, got $ne_checked"; fail=$((fail + 1)); }
 
 sort -u "$tmp/ne_ref_seen.txt" >"$tmp/ne_ref_seen.sorted"
 sort -u test/native/refuse.txt >"$tmp/ne_ref_expect.sorted"

@@ -282,3 +282,31 @@ def t_u7_a04_ed_then_ascii_none : Bool :=
 def t_u7_a05_utf8_error_truncated_4byte : Bool :=
   boolAnd (isSomeErr 0 true (bytesUtf8Error b"\xf0\x9f\x98"))
           (isSomeErr 2 true (bytesUtf8Error b"ab\xf0\x9f\x98"))
+
+-- bytesDotI16: packed little-endian signed 16-bit integer vector dot product.
+def isSomeInt : Int -> Option Int -> Bool :=
+  fun (want : Int) (o : Option Int) => option false (fun (v : Int) => intEq v want) o
+
+def isNoneInt : Option Int -> Bool :=
+  fun (o : Option Int) => option true (fun (_ : Int) => false) o
+
+def t_bytes_dot_i16_basic : Bool :=
+  boolAnd (isSomeInt 0 (bytesDotI16 b"" b""))
+  (boolAnd (isSomeInt 11 (bytesDotI16 b"\x01\x00\x02\x00\x03\x00" b"\x04\x00\x05\x00\xff\xff"))
+  (boolAnd (isSomeInt 0 (bytesDotI16 b"\x02\x00\xfd\xff" b"\x03\x00\x02\x00"))
+           (isSomeInt -14 (bytesDotI16 b"\xff\xff\xfe\xff\xfd\xff" b"\x01\x00\x02\x00\x03\x00"))))
+
+def t_bytes_dot_i16_bounds : Bool :=
+  boolAnd (isSomeInt 1073741824 (bytesDotI16 b"\x00\x80" b"\x00\x80"))
+  (boolAnd (isSomeInt -1073709056 (bytesDotI16 b"\x00\x80" b"\xff\x7f"))
+  (boolAnd (isSomeInt 1073676289 (bytesDotI16 b"\xff\x7f" b"\xff\x7f"))
+           (isSomeInt 2147483648 (bytesDotI16 b"\x00\x80\x00\x80" b"\x00\x80\x00\x80"))))
+
+def t_bytes_dot_i16_none : Bool :=
+  boolAnd (isNoneInt (bytesDotI16 b"\x00" b"\x00"))
+  (boolAnd (isNoneInt (bytesDotI16 b"\x00\x00" b"\x00\x00\x00\x00"))
+  (boolAnd (isNoneInt (bytesDotI16 b"\x01\x02\x03" b"\x01\x02\x03"))
+           (isNoneInt (bytesDotI16 b"" b"\x00\x00"))))
+
+def p_dot_i16_ok : Path (Option Int) (bytesDotI16 b"\x03\x00\xfc\xff" b"\x04\x00\x05\x00") (some -8) := refl
+def p_dot_i16_odd : Path (Option Int) (bytesDotI16 b"\x01" b"\x01") none := refl

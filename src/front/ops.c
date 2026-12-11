@@ -249,6 +249,89 @@ const Value *ops_text_test(Machine *m, Op op, const Value *const *a, uint32_t n)
   return ev_bool_val(m, bytes_same(ev_bytes_at(y, y->byte_len - x->byte_len), x->bytes, x->byte_len));
 }
 
+/* bytesDotI16 a b: exact dot product of equal-length packed little-endian
+   signed 16-bit integer vectors in A and B, or none when lengths differ or
+   are odd. UB-free and overflow-proof for arbitrary lengths. */
+static int dot_flush(Arena *arena, BigInt *acc, int *have_acc, uint64_t pos, uint64_t neg) {
+  BigInt chunk;
+  BigInt next;
+  if (pos == neg)
+    return 1;
+  if (pos > neg) {
+    if (!bigint_from_u64(arena, pos - neg, &chunk))
+      return 0;
+  } else {
+    if (!bigint_from_u64(arena, neg - pos, &chunk))
+      return 0;
+    chunk = bigint_neg(&chunk);
+  }
+  if (!*have_acc) {
+    *acc = chunk;
+    *have_acc = 1;
+    return 1;
+  }
+  if (!bigint_add(arena, acc, &chunk, &next))
+    return 0;
+  *acc = next;
+  return 1;
+}
+
+const Value *ops_bytes_dot_i16(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  const Value *x = a[0];
+  const Value *y = a[1];
+  const unsigned char *xb;
+  const unsigned char *yb;
+  size_t len;
+  size_t i;
+  uint64_t pos = 0u;
+  uint64_t neg = 0u;
+  BigInt acc = bigint_zero();
+  int have_acc = 0;
+  if (ev_text_blocked(m, OP_BYTES_DOT_I16, a, n, &out))
+    return out;
+  if (x->kind != VAL_BYTES || y->kind != VAL_BYTES)
+    return ev_internal(m, "bytesDotI16 on a value that is not a Bytes");
+  len = x->byte_len;
+  if (len != y->byte_len || (len & 1u) != 0u)
+    return ev_constant(m, OP_NONE);
+  if (len == 0u)
+    return ev_some_val(m, val_int(m, bigint_zero()));
+  if (!ev_spend_bytes(m, len))
+    return NULL;
+  xb = x->bytes;
+  yb = y->bytes;
+  for (i = 0u; i < len; i += 2u) {
+    uint32_t ux = (uint32_t)xb[i] | ((uint32_t)xb[i + 1u] << 8u);
+    uint32_t uy = (uint32_t)yb[i] | ((uint32_t)yb[i + 1u] << 8u);
+    int64_t sx = ux < 32768u ? (int64_t)ux : (int64_t)ux - 65536;
+    int64_t sy = uy < 32768u ? (int64_t)uy : (int64_t)uy - 65536;
+    int64_t prod = sx * sy;
+    if (prod >= 0) {
+      uint64_t mag = (uint64_t)prod;
+      if (mag > UINT64_MAX - pos) {
+        if (!dot_flush(m->arena, &acc, &have_acc, pos, neg))
+          return ev_oom(m);
+        pos = 0u;
+        neg = 0u;
+      }
+      pos += mag;
+    } else {
+      uint64_t mag = (uint64_t)(-prod);
+      if (mag > UINT64_MAX - neg) {
+        if (!dot_flush(m->arena, &acc, &have_acc, pos, neg))
+          return ev_oom(m);
+        pos = 0u;
+        neg = 0u;
+      }
+      neg += mag;
+    }
+  }
+  if (!dot_flush(m->arena, &acc, &have_acc, pos, neg))
+    return ev_oom(m);
+  return ev_some_val(m, val_int(m, have_acc ? acc : bigint_zero()));
+}
+
 /* textToBytes s. bytesToText b: some when B is valid UTF-8, else none (E-5).
    bytesUtf8Error b: none when valid, else some (pair offset truncated). */
 const Value *ops_text_bytes(Machine *m, Op op, const Value *const *a, uint32_t n) {

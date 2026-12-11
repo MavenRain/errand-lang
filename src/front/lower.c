@@ -887,6 +887,7 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_TRUST_ANCHORS_OF:
   case OP_TRUST_PEM_PARSE:
   case OP_TRUST_ANCHORS_COUNT:
+  case OP_BYTES_DOT_I16:
     return refuse(l, "an S5 base operation");
   }
   return internal(l, "an unknown operation");
@@ -1694,6 +1695,7 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_TRUST_ANCHORS_OF:
   case OP_TRUST_PEM_PARSE:
   case OP_TRUST_ANCHORS_COUNT:
+  case OP_BYTES_DOT_I16:
     return refuse(l, "an S5 base operation");
   }
   return internal(l, "an unknown operation");

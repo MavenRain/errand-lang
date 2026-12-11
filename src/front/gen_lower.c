@@ -478,6 +478,7 @@ static GlOpClass classify_op(const Machine *m, Op op, uint32_t inst) {
   case OP_TRUST_ANCHORS_OF:
   case OP_TRUST_PEM_PARSE:
   case OP_TRUST_ANCHORS_COUNT:
+  case OP_BYTES_DOT_I16:
     return GL_OP_RT;
   }
   return GL_OP_BAD;
