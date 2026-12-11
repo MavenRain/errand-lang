@@ -544,6 +544,24 @@ typedef struct {
   int native; /* 1 when the installed native module holds this definition */
 } DefInfo;
 
+#define FOLD_GC_MIN ((size_t)1u << 20)
+
+/* Fold arena reclamation state (S9 U3, Q-S9-12 (b)). */
+typedef struct FoldGc {
+  ArenaMark mark;
+  size_t limit;
+} FoldGc;
+
+struct Machine;
+typedef const Value *(*FoldGcFn)(struct Machine *m, FoldGc *g, const Value *acc);
+
+/* Newest-first log of Values whose pat_prog cache was populated while fold
+   reclamation is enabled, so compaction can clear caches pointing after M. */
+typedef struct PatLog {
+  const Value *pat;
+  const struct PatLog *next;
+} PatLog;
+
 /* The checked program and the evaluation state. No global state: every
    function gets this context. */
 typedef struct Machine {
@@ -570,6 +588,9 @@ typedef struct Machine {
   /* Non-NULL during Serve per-step reclaim. Prevents caching arena pointers
      inside Values that live below the mark or in state_buf (S7 U5). */
   const ArenaMark *reclaim_mark;
+  /* Fold arena reclamation hook and pattern cache log (S9 U3). */
+  FoldGcFn fold_gc;
+  const struct PatLog *pat_log;
   /* The apply entry and metadata of the native module (S6 U4, U5), or NULL. */
   RtApplyFn native_apply;
   const char *const *native_names;

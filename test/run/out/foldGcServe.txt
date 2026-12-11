@@ -1,0 +1,5 @@
+alpha:420
+beta:360
+gamma:420
+delta:420
+serve:1620,alpha,beta,gamma,delta

@@ -65,9 +65,9 @@ each frame) and the `build/langc [--db PATH] mcp` server. S8 ships
   failures and 0 warnings (252 check refusals, 290 B-group eval vectors
   across 19 files, 449 native evals with 0 mismatches, 375 native UB/UBSan
   modules, 2114 differential cases with 0 mismatches, 37 DB rows, 55
-  arm-table rows with 14 codes, 153 run vectors across 16 files with 152
-  both-engine rows, 151 built exes with 5 peaks, 151/151 C99 UB scans and
-  151/151 UBSan exes, 32/32 DB run/build checks, 27/27 serve checks,
+  arm-table rows with 14 codes, 162 run vectors across 17 files with 161
+  both-engine rows, 160 built exes with 7 peaks, 160/160 C99 UB scans and
+  160/160 UBSan exes, 32/32 DB run/build checks, 27/27 serve checks,
   256/256 `mcptool` checks, 42/42 `mcp` checks, 176/176 `fmt` checks,
   83/83 `check --json` checks, 40/40 `skill` checks, 60/60 `tokens` checks,
   4 probes `PROBE OK`, 3 regression suites passed).

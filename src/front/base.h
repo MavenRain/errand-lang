@@ -48,6 +48,22 @@ void arena_rewind(Arena *arena, ArenaMark mark);
 /* Returns 1 when PTR lies in bytes that the arena gave after MARK, else 0. */
 int arena_after_mark(const Arena *arena, const ArenaMark *mark, const void *ptr);
 
+/* Reclaimed hole inside a reserved-slice arena for fold compaction (S9 U3). */
+typedef struct {
+  unsigned char *block;       /* NEED zero bytes at the mark */
+  unsigned char *temp_low;    /* first byte of the kept pass 1 data */
+  unsigned char *temp_high;   /* end of the old carved region */
+  unsigned char *reserve_end; /* end of the reserved slice at the mark */
+} ArenaHole;
+
+/* Rewinds a reserved-slice arena to MARK while keeping the pass 1 bytes
+   allocated after KEEP, zeroes the garbage below KEEP, and gives NEED zero
+   bytes in HOLE->block. Returns 0 without changing ARENA if the hole cannot
+   be opened. */
+int arena_hole_open(Arena *arena, const ArenaMark *mark, const ArenaMark *keep, size_t need, ArenaHole *hole);
+/* Zeroes the kept pass 1 bytes of HOLE and restores the full reserved tail. */
+void arena_hole_close(Arena *arena, const ArenaHole *hole);
+
 /* The first failure wins. Later failures do not overwrite it. */
 typedef struct {
   int set;

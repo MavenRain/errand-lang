@@ -1,0 +1,89 @@
+mkdir -p build
+tcc -run gen/embed.c domain/domain.lang build/domain.c
+tcc -std=c99 -Wall -Werror -Isrc -o build/langc src/main.c src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/wasm.c build/domain.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -o build/fronttool test/fronttool.c src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c build/domain.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -o build/pathtool test/pathtool.c src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c build/domain.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -o build/notraptool test/notraptool.c
+tcc -std=c99 -Wall -Werror -Isrc -o build/reporttool test/reporttool.c src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/wasm.c build/domain.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -Inode -o build/nodetool test/nodetool.c node/engine.c node/wasmread.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -Inode -o build/shatool test/shatool.c node/sha256.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -Inode -o build/blstool test/blstool.c node/bls12381.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -Inode -o build/quotientd node/quotientd.c node/engine.c node/wasmread.c node/sha256.c
+mkdir -p build
+tcc -std=c99 -Wall -Werror -Isrc -Inode -o build/wasmreadtool test/wasmreadtool.c node/engine.c node/wasmread.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc src/main.c src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/wasm.c build/domain.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc test/fronttool.c src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c build/domain.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc test/pathtool.c src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c build/domain.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc test/notraptool.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc -Inode test/nodetool.c node/engine.c node/wasmread.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc -Inode test/shatool.c node/sha256.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc -Inode test/blstool.c node/bls12381.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc -Inode node/quotientd.c node/engine.c node/wasmread.c node/sha256.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc -Inode test/wasmreadtool.c node/engine.c node/wasmread.c
+cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc test/reporttool.c
+build/wasmreadtool
+node integer encodings: 512 reader cases and 3 modules checked
+sh test/gate.sh
+examples: 82 checked, 0 failed
+parse refusals: 30 checked
+check refusals: 263 checked
+kit-only refusals: 10 checked
+time hint: 1 checked
+evals: 218 checked
+step evals: 8 checked
+builds: 1 checked
+ir: 1 lowered
+ir refusals: 7 checked
+ind rows: 27 checked
+ir lowerings: 3 lowered
+notrap modules: 4 checked
+notrap bad rows: 11 checked
+footprint bad rows: 8 checked
+spine evals: 10 checked
+wasm: 82 modules valid
+notrap wasm modules: 82 checked
+wasm refusals: 4 refused
+step exports: 12 checked
+footprint modules: 30 checked
+differential: 5559 cases, 0 mismatches
+step runs: 1791 checked
+nodetool modules: 82 checked
+nodetool malformed modules: 2 checked
+nodetool page-edge rows: 2 checked
+sha256 vectors: 7 checked
+bls12381 field: 146 checked
+quotientd trace rows: 2 checked
+quotientd bound rows: 2 checked
+quotientd reject rows: 2 checked
+quotientd def rows: 2 checked
+quotientd poison rows: 2 checked
+quotientd two rows: 2 checked
+quotientd witness rows: 2 checked
+quotientd merge rows: 2 checked
+quotientd bad pool rows: 2 checked
+quotientd bound query rows: 6 checked
+quotientd trace query rows: 1 checked
+quotientd poison query rows: 4 checked
+quotientd bad key rows: 1 checked
+quotientd merge pool 4 rows: 2 checked
+quotientd demo rows: 18 checked
+gate: 0 failures
+sh test/review.sh
+review regressions: passed
+build/fronttool
+domain regressions: passed
+build/pathtool
+path regressions: passed
+build/reporttool
+report regressions: passed
+EXIT 0
+extra 'quoted' line: 3 lowered
+extra 'both' "quotes": 4 refused
+extra valid item: 5 valid

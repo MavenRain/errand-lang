@@ -648,6 +648,23 @@ to Q-S7-6 (a), Q-S7-11 (a)):
   `sigTerm` to `serveOnInterrupt` under `min(serveCleanupFuel,
   RUN_CLEANUP_FUEL_MAX)`, `RUN_CLEANUP_WALL_MS = 5000` ms and
   `RUN_CLEANUP_EVAL_STEPS = 2000000`.
+- Fold arena reclamation (S9 U3, Q-S9-12 (b)): during `Entry` and `Serve`
+  execution in a reserved-slice arena, `fold` on `Nat`, `fold` on `List`, and
+  `mapFold` mark the arena after loop set-up and check arena growth at each
+  step boundary (after the accumulator update). When growth since the mark
+  reaches the current threshold (minimum 1 MiB, then `live + max(1 MiB, live)`
+  after compaction), the runner compacts the live fold graph (the accumulator
+  and any memoized definition values allocated after the mark) into one
+  contiguous block at the mark with a two-pass DAG-preserving copy
+  (`run_fold_compact`), clears cached `pat_prog` pointers on pre-mark
+  `Pattern` values logged in `pat_log`, and zeroes the reclaimed bytes.
+  Compaction is not visible to programs: no fuel is charged, DAG sharing is
+  kept, memoized definitions are updated rather than cleared, and eval,
+  native, and standalone executable results stay identical. Check-time
+  evaluation, calloc-mode arenas, folds that create `Glue` records, live
+  graphs that hold a run-time `Core` term or name, and compactions whose live
+  block does not fit below the pass 1 buffer soft-skip without error (keeping
+  the old accumulator and doubling the threshold).
 
 E-9 byte caps scope (C3, C4): stdin single-read cap is provided by
 `readStdin` in S5 (Q-S5-6 (a)), and stdin framed streaming is provided by
@@ -668,7 +685,7 @@ C99 lowering (E-2; writer `src/c99.c`, Value-model writer
 | Wasm (seed, removed) | Kit Wasm writer; trap-free in S2, removed in S6 (Q-S1-9 (a)) | S0 to S5 |
 | Evaluator runner (`langc --engine eval run`) | S5 `Script` runner (`src/run/`) on the evaluator with BearSSL 0.6 and OS shim table (`build/langc-fault` with `-DERRAND_FAULT_SHIM=1`) | S5 |
 | Native in memory (`langc run`, default engine) | Core lowered to C99 (unsigned fixed-width words, static memory reservation per Q-S1-6 (a), UB scan in gate), compiled and relocated in process by libtcc (`TCC_OUTPUT_MEMORY`) | S6 |
-| Native executable (`langc build`) | Same C99 lowering, linked with the runtime archive `build/rt/librt.a` (or `build/rt/librt-fault.a`, with the fault shims) into one executable; `src/run/rt_main.c` checks `RT_ABI_VERSION 4u` (`3u` in S6, `4u` since S7) | S6 |
+| Native executable (`langc build`) | Same C99 lowering, linked with the runtime archive `build/rt/librt.a` (or `build/rt/librt-fault.a`, with the fault shims) into one executable; `src/run/rt_main.c` checks `RT_ABI_VERSION 5u` (`3u` in S6, `4u` in S7, `5u` since S9 U3) | S6 |
 | Evaluator (`src/front/eval.c`) | Reference oracle for the differential gate (0 mismatches against native) | S0 to S11 |
 
 The CLI forms of the S6, S7 and S8 targets (`src/main.c` usage text):
@@ -906,7 +923,7 @@ ruled Q-S7-0 to Q-S7-12 (all (a); `docs/PLAN.md` section 1). S7 adds the
 `Frame`, `StdinFrame`, `StdinEnd` and `Serve` domain families, `Serve`
 support in `check`, `run`, `build` and `--db PATH run|build`, per-step arena
 and world reclaim with state deep copy (`src/run/state_copy.c`,
-`RT_ABI_VERSION 4u`, `RUN_STATE` exit 125), and the `langc [--db PATH] mcp`
+`RT_ABI_VERSION 4u` in S7 and `5u` since S9 U3, `RUN_STATE` exit 125), and the `langc [--db PATH] mcp`
 JSON-RPC 2.0 server (`src/mcp_proto.c`, `src/mcp.c`, `docs/MCP.md`).
 Verification: 26 of 26 U8 mutants killed (0 survivors), flat RSS across
 100 / 1,000 / 10,000 lines (`serveLongRss`), 200-step MCP session under

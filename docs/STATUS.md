@@ -20,7 +20,7 @@ x402), and S11 (adoption metrics) are not started yet.
   BearSSL 0.6; `Entry` runner with declared memory budget and cleanup bound.
 - UB-free C99 backend and native execution (S6): Core to C99 lowering,
   in-memory libtcc `langc run`, standalone `langc build` linked with
-  `build/rt/librt.a` (`RT_ABI_VERSION 4u`), and `--c99` output.
+  `build/rt/librt.a` (`RT_ABI_VERSION 5u`), and `--c99` output.
 - Streaming `Serve` cocell and MCP server (S7): `Frame`, `StdinFrame`,
   `StdinEnd`, and `Serve` with per-step arena and world reclaim plus state
   deep copy; `langc [--db PATH] mcp` JSON-RPC 2.0 server with 9 tools

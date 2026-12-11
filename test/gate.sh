@@ -2475,13 +2475,13 @@ echo "run vectors: $run_vecs checked ($run_check_files files, $run_peaks peak)"
 echo "run engines: $run_both both-engine rows, $run_engine_mismatches mismatches, $run_kan eval-only kan rows"
 [ "$run_kan" -eq 1 ] || { echo "FAIL run engines: want 1 eval-only kan row (Q-S6-12), got $run_kan"; fail=$((fail + 1)); }
 echo "run built: $run_built_ok exes passed, $run_built_refuse refusals, $run_built_mismatches mismatches ($run_built_peaks peak)"
-[ "$run_built_ok" -eq 151 ] || { echo "FAIL run built: want 151 exes passed, got $run_built_ok"; fail=$((fail + 1)); }
+[ "$run_built_ok" -eq 160 ] || { echo "FAIL run built: want 160 exes passed, got $run_built_ok"; fail=$((fail + 1)); }
 [ "$run_built_refuse" -eq 2 ] || { echo "FAIL run built: want 2 refusals, got $run_built_refuse"; fail=$((fail + 1)); }
-[ "$run_built_peaks" -eq 5 ] || { echo "FAIL run built: want 5 peak checks, got $run_built_peaks"; fail=$((fail + 1)); }
-echo "build c99 ub: $run_c99_ub_ok/151 entries passed"
-[ "$run_c99_ub_ok" -eq 151 ] || { echo "FAIL build c99 ub: want 151, got $run_c99_ub_ok"; fail=$((fail + 1)); }
-echo "run ubsan: $run_ubsan_ok/151 exes passed, $run_ubsan_reports reports, $run_ubsan_mismatches mismatches"
-[ "$run_ubsan_ok" -eq 151 ] || { echo "FAIL run ubsan: want 151 exes passed, got $run_ubsan_ok"; fail=$((fail + 1)); }
+[ "$run_built_peaks" -eq 7 ] || { echo "FAIL run built: want 7 peak checks, got $run_built_peaks"; fail=$((fail + 1)); }
+echo "build c99 ub: $run_c99_ub_ok/160 entries passed"
+[ "$run_c99_ub_ok" -eq 160 ] || { echo "FAIL build c99 ub: want 160, got $run_c99_ub_ok"; fail=$((fail + 1)); }
+echo "run ubsan: $run_ubsan_ok/160 exes passed, $run_ubsan_reports reports, $run_ubsan_mismatches mismatches"
+[ "$run_ubsan_ok" -eq 160 ] || { echo "FAIL run ubsan: want 160 exes passed, got $run_ubsan_ok"; fail=$((fail + 1)); }
 [ "$run_ubsan_reports" -eq 0 ] || { echo "FAIL run ubsan reports: want 0, got $run_ubsan_reports"; fail=$((fail + 1)); }
 [ "$run_ubsan_mismatches" -eq 0 ] || { echo "FAIL run ubsan mismatches: want 0, got $run_ubsan_mismatches"; fail=$((fail + 1)); }
 # S6 U6: `langc run` start time on the native engine (information only, the
@@ -3196,8 +3196,8 @@ for s8u4_tool in build/fmttool "$tmp/fmttool.san"; do
   s8u4_row "fixed examples ($s8u4_tool)" 0 "34 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/*.lang
   s8u4_row "fixed seed ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/seed/inventory.lang
   s8u4_row "fixed domain ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain domain/domain.lang
-  s8u4_row "fixed test ($s8u4_tool)" 0 "351 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
-  s8u4_row "fixed test --domain ($s8u4_tool)" 0 "351 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain $s8u4_tests
+  s8u4_row "fixed test ($s8u4_tool)" 0 "352 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
+  s8u4_row "fixed test --domain ($s8u4_tool)" 0 "352 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain $s8u4_tests
 done
 
 # Each example is a byte fixed point. A copy with one more space at the end of
@@ -3930,6 +3930,131 @@ done <"$tmp/s8u7-readme-want.txt"
 
 echo "tokens (S8 U7): $s8u7_ok/$s8u7_total checks passed"
 [ "$s8u7_total" -eq "$s8u7_want" ] && [ "$s8u7_ok" -eq "$s8u7_want" ] || { echo "FAIL tokens: want ${s8u7_want}/${s8u7_want}, got $s8u7_ok/$s8u7_total"; fail=$((fail + 1)); }
+
+# ---- S9 U2: corpus ports differential harness (ports/diff.lang) and u2-counts (no python3) ----
+s9u2_ok=0
+s9u2_total=0
+s9u2_pass() { s9u2_total=$((s9u2_total + 1)); s9u2_ok=$((s9u2_ok + 1)); }
+s9u2_fail() { s9u2_total=$((s9u2_total + 1)); echo "FAIL ports $1: $2"; fail=$((fail + 1)); }
+
+# 1. Makefile check target must not depend on ports-diff (Q-S9-2 (a)).
+if rg -n '^check:' Makefile | rg -Fq 'ports-diff'; then
+  s9u2_fail "Makefile" "ports-diff must not be a check prerequisite"
+else
+  s9u2_pass
+fi
+
+# 2. SHA-256 pins for frozen old script, real fixtures, cases, and expect (Q-S9-3 (a)).
+s9u2_pin() {
+  s9u2_got=$(shasum -a 256 "$1" 2>/dev/null | cut -c1-64)
+  if [ "$s9u2_got" = "$2" ]; then
+    s9u2_pass
+  else
+    s9u2_fail "pin $1" "got $s9u2_got want $2"
+  fi
+}
+s9u2_pin ports/u2-counts/old/u2-counts.py 437f5035bfff86ac5a8c36fb097b45fc0f11fa121f845286f119c54516db36fe
+s9u2_pin ports/u2-counts/fixtures/s10/base-gate-expected.txt d32f37c9a2410a0c8a174606df35f71a12355701e5f94c0d8ac2279926fae1d3
+s9u2_pin ports/u2-counts/fixtures/s10b/u2-ref-counts.txt 0058cc8ec4da20097e44ed5253200afa0eac08b86fc54d42463a27a5ec7eda55
+s9u2_pin ports/u2-counts/fixtures/gate-u2.log c9c88145bbb57ff8345d8c61a9b671b9bcc419a3e8db49a51f5957f527564d31
+s9u2_pin ports/u2-counts/fixtures/gate-close.log a995a8b2e829e9bc682a64ceca4275604be9bf51d81899c0bc2c00ee4eb9e832
+s9u2_pin ports/u2-counts/cases.jsonl 17cf2e308c12b3189a58f82f6a0486bc208267e37049b635b7cd08840c0cf8fa
+s9u2_pin ports/u2-counts/expect.jsonl 641d9c9dab7170ac5a8cefe3a3fbb15acf6dd443e9600ed737b37304cb0c52b8
+
+# 3. Check and canonical fmt --check on all ports/*.lang sources.
+for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang ports/output-tests.lang; do
+  s9u2_rc=0
+  build/langc check "$s9u2_src" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
+  if [ "$s9u2_rc" -eq 0 ] && [ ! -s "$tmp/s9u2.err" ]; then
+    s9u2_pass
+  else
+    s9u2_fail "check $s9u2_src" "rc=$s9u2_rc $(head -n 1 "$tmp/s9u2.err")"
+  fi
+  s9u2_rc=0
+  build/langc fmt --check "$s9u2_src" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
+  if [ "$s9u2_rc" -eq 0 ] && [ ! -s "$tmp/s9u2.out" ] && [ ! -s "$tmp/s9u2.err" ]; then
+    s9u2_pass
+  else
+    s9u2_fail "fmt $s9u2_src" "rc=$s9u2_rc $(head -n 1 "$tmp/s9u2.err")"
+  fi
+done
+
+# 4. Build standalone executables for harness and u2-counts port.
+mkdir -p "$tmp/s9u2-work"
+s9u2_build() {
+  s9u2_rc=0
+  build/langc build "$1" "$2" -o "$3" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
+  if [ "$s9u2_rc" -eq 0 ] && [ -x "$3" ]; then
+    s9u2_pass
+  else
+    s9u2_fail "build $1 $2" "rc=$s9u2_rc $(head -n 1 "$tmp/s9u2.err")"
+  fi
+}
+s9u2_build ports/diff.lang checkExpect "$tmp/s9u2-checkexpect"
+s9u2_build ports/diff.lang diffLive "$tmp/s9u2-difflive"
+s9u2_build ports/u2-counts/port.lang main "$tmp/s9u2-u2counts"
+
+# 5. Harness diffLive JSON comparison and negative refusal self-tests (zero python3).
+s9u2_run_harness() {
+  s9u2_label=$1
+  s9u2_wrc=$2
+  s9u2_wmatch=$3
+  s9u2_in=$4
+  shift 4
+  s9u2_rc=0
+  "$@" <"$s9u2_in" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
+  if [ "$s9u2_rc" -eq "$s9u2_wrc" ] && rg -q -F -- "$s9u2_wmatch" "$tmp/s9u2.out"; then
+    s9u2_pass
+  else
+    s9u2_fail "$s9u2_label" "rc=$s9u2_rc (want $s9u2_wrc) out=$(tail -n 2 "$tmp/s9u2.out" | tr '\n' ' ') err=$(head -n 1 "$tmp/s9u2.err")"
+  fi
+}
+
+cat >"$tmp/s9u2-json-ok.jsonl" <<'EOF'
+{"id":"json-norm","mode":"json","argv":[],"stdin":"","check_out":false}
+EOF
+s9u2_run_harness "diffLive json normalize" 0 "diff: 1/1 passed (0 failed)" "$tmp/s9u2-json-ok.jsonl" \
+  "$tmp/s9u2-difflive" "{\"tmp\":\"$tmp/s9u2-work\",\"old\":[\"/bin/echo\",\"{\\\"a\\\": 1, \\\"b\\\": 2}\"],\"port\":[\"/bin/echo\",\"{\\\"b\\\":2,\\\"a\\\":1}\"]}"
+
+cat >"$tmp/s9u2-json-bad.jsonl" <<'EOF'
+{"id":"json-diff","mode":"json","argv":[],"stdin":"","check_out":false}
+EOF
+s9u2_run_harness "diffLive json mismatch" 1 "FAIL json-diff: stdout mismatch" "$tmp/s9u2-json-bad.jsonl" \
+  "$tmp/s9u2-difflive" "{\"tmp\":\"$tmp/s9u2-work\",\"old\":[\"/bin/echo\",\"{\\\"a\\\": 1}\"],\"port\":[\"/bin/echo\",\"{\\\"a\\\": 2}\"]}"
+
+cat >"$tmp/s9u2-rc-bad.jsonl" <<'EOF'
+{"id":"rc-diff","mode":"raw","argv":[],"stdin":"","check_out":false}
+EOF
+s9u2_run_harness "diffLive exit mismatch" 1 "FAIL rc-diff: exit old=0 port=1" "$tmp/s9u2-rc-bad.jsonl" \
+  "$tmp/s9u2-difflive" "{\"tmp\":\"$tmp/s9u2-work\",\"old\":[\"/usr/bin/true\"],\"port\":[\"/usr/bin/false\"]}"
+
+# 6. u2-counts vs expect.jsonl across all 3 port forms and all 3 harness forms.
+s9u2_cfg_eval="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"ports/u2-counts/expect.jsonl\",\"port\":[\"build/langc\",\"--engine\",\"eval\",\"run\",\"ports/u2-counts/port.lang\",\"main\"]}"
+s9u2_cfg_nat="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"ports/u2-counts/expect.jsonl\",\"port\":[\"build/langc\",\"--engine\",\"native\",\"run\",\"ports/u2-counts/port.lang\",\"main\"]}"
+s9u2_cfg_exe="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"ports/u2-counts/expect.jsonl\",\"port\":[\"$tmp/s9u2-u2counts\"]}"
+
+s9u2_run_harness "u2-counts expect (port eval)" 0 "expect: 6/6 passed (0 failed)" ports/u2-counts/cases.jsonl "$tmp/s9u2-checkexpect" "$s9u2_cfg_eval"
+s9u2_run_harness "u2-counts expect (port native)" 0 "expect: 6/6 passed (0 failed)" ports/u2-counts/cases.jsonl "$tmp/s9u2-checkexpect" "$s9u2_cfg_nat"
+s9u2_run_harness "u2-counts expect (port exe)" 0 "expect: 6/6 passed (0 failed)" ports/u2-counts/cases.jsonl "$tmp/s9u2-checkexpect" "$s9u2_cfg_exe"
+s9u2_run_harness "u2-counts expect (harness eval)" 0 "expect: 6/6 passed (0 failed)" ports/u2-counts/cases.jsonl build/langc --engine eval run ports/diff.lang checkExpect "$s9u2_cfg_exe"
+s9u2_run_harness "u2-counts expect (harness native)" 0 "expect: 6/6 passed (0 failed)" ports/u2-counts/cases.jsonl build/langc --engine native run ports/diff.lang checkExpect "$s9u2_cfg_exe"
+
+# 7. Built-in negative checks on mutated expect.jsonl (stdout and exit code).
+awk 'NR==1{sub(/same/, "DIFFERS")} {print}' ports/u2-counts/expect.jsonl >"$tmp/s9u2-bad-stdout.jsonl"
+s9u2_run_harness "u2-counts neg stdout" 1 "FAIL real-u2: stdout mismatch" ports/u2-counts/cases.jsonl \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u2-bad-stdout.jsonl\",\"port\":[\"$tmp/s9u2-u2counts\"]}"
+
+awk 'NR==1{sub(/"exit":0/, "\"exit\":1")} {print}' ports/u2-counts/expect.jsonl >"$tmp/s9u2-bad-exit.jsonl"
+s9u2_run_harness "u2-counts neg exit" 1 "FAIL real-u2: exit 0 != 1" ports/u2-counts/cases.jsonl \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u2-bad-exit.jsonl\",\"port\":[\"$tmp/s9u2-u2counts\"]}"
+
+# The errand regression rejects stale files and accepts fresh matching outputs.
+s9u2_run_harness "output isolation" 0 "output isolation: 4/4 passed" /dev/null \
+  build/langc run ports/output-tests.lang main "$tmp/s9u2-checkexpect" "$tmp/s9u2-difflive" "$tmp/s9u2-work"
+
+s9u2_want=30
+echo "ports (S9 U2): $s9u2_ok/$s9u2_total checks passed"
+[ "$s9u2_total" -eq "$s9u2_want" ] && [ "$s9u2_ok" -eq "$s9u2_want" ] || { echo "FAIL ports: want ${s9u2_want}/${s9u2_want}, got $s9u2_ok/$s9u2_total"; fail=$((fail + 1)); }
 
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

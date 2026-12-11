@@ -535,6 +535,71 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
   `docs/CHECK-JSON.md` section 7 examples, `AGENTS.md` S8 count checks
   against gate `want` values, and `README.md` piece-count table checks
   against live `toktool` output, then re-run the mutation pass.
+- Q-S9-0 (S9 base after the S9 U1 STEP 0 mismatch). RULED (a) (2026-12-11,
+  USER): accept USER commit `6c12097` (S8 committed, tree `f9dd192d`, parent
+  `0d606a9`) as the S9 base and run one full gate on HEAD as the baseline.
+- Q-S9-0b (S9 U2 base after the S9 U2 STEP 0 mismatch). RULED (a)
+  (2026-12-11, USER): accept USER commit `d022416` (`bytesDotI16` core op,
+  tree `51ca89da`, parent `6c12097`) as the S9 U2 base and continue U2 (U2
+  STEP 3 runs the full gate).
+- Q-S9-1 (port set). RULED (a) (2026-12-11, USER): 4 ports (`u2-counts.py`,
+  lend `test/gate.sh` on a fixture kit tree, `agent-type-guard.py`,
+  `prefer-rg-sd.py`); each other ranked script gets a "not ported in S9" row
+  with the reason in `docs/PORTS.md`.
+- Q-S9-2 (differential harness and gate). RULED (a) (2026-12-11, USER):
+  `ports/diff.lang`, an errand-lang `Serve` harness reading one case per stdin
+  line and comparing exit code, stdout (normalized via `jsonParse` and
+  `jsonPrint` for hooks), and written files; `make check` compares each port
+  against recorded `expect.jsonl` files (no `python3` in `check`); a new
+  `make ports-diff` target (not a `check` prerequisite) runs the old scripts
+  live. U2 probe P1 verified 2 `procRun` calls in one `Serve` step, so no
+  per-case `Entry` fallback is needed.
+- Q-S9-3 (old script copies and inputs in R). RULED (a) (2026-12-11, USER):
+  store a frozen copy of each old script in `ports/<name>/old/` with a sha256
+  pin; store the old tests plus synthetic rows in R; keep the 45,240-row real
+  session replay corpus outside R and run it from a W runner. Review
+  `ports/*/old/` before any public flip.
+- Q-S9-4 (swap of the live scripts). RULED (b) (2026-12-11, USER): swap each
+  hook after its port passes, with a shadow period that runs both and logs
+  disagreements. Each live write outside R and W still asks the USER first.
+- Q-S9-5 (`docs/TOKENS.md` rows for ports). RULED (a) (2026-12-11, USER): 2
+  rows for each port (errand vs frozen old Python or sh copy), no Rust twin;
+  extend `test/toktool.c` with a per-task language set and a second totals
+  block for ports.
+- Q-S9-6 (MCP `check_json` and `fmt` shape). RULED (a) (2026-12-11, USER):
+  both tools take one inline `source` string (1 MiB cap, no path, no file
+  write); `fmt` returns the canonical text; `check_json` returns the exact
+  `errand-check-v1` line as text content (no `structuredContent`, `isError` is
+  `rc != 0`); append as tools 10 `check_json` and 11 `fmt` (fixing the
+  `MCP_QUERY_FORM` range check in `src/mcp.c`); move `serverInfo` from `0.7.0`
+  to `0.9.0`.
+- Q-S9-7 (MCP `fmt` check mode). RULED (a) (2026-12-11, USER): none; the
+  client compares the returned text with its input source.
+- Q-S9-8 (`langc` on PATH). RULED (b) (2026-12-11, USER): symlink
+  `~/.local/bin/langc` directly to `R/build/langc` (plus `errand -> langc`).
+  U2 probe P2 verified that `ERRAND_RT_LIB` and `TCC_LIB_DIR` are embedded
+  absolute paths and built executables link `librt.a` statically.
+- Q-S9-9 (skill and agent rules). RULED (a) (2026-12-11, USER): one
+  idempotent script `scripts/install-agents.sh` (with `--dry-run` and
+  `--uninstall`, tested on a temp `HOME` in the gate) installs `SKILL.md` for
+  Claude, Codex, and Gemini, appends one bullet to `~/.codex/AGENTS.md`, and
+  installs the Gemini rule (`trigger: always_on`); ask the USER once more
+  before running live.
+- Q-S9-10 (suggestion hook). RULED (a) (2026-12-11, USER): an errand-lang
+  hook `hooks/suggest.lang` in R, built to `~/.claude/hooks/prefer-errand-lang`
+  and registered in the `Write` PreToolUse group of `~/.claude/settings.json`
+  (backup and JSON check first); nudge only (`additionalContext`, exit 0, fails
+  open) on new `.py` or `.sh` paths, at most once per session, kill switch
+  `CLAUDE_ERRAND_LANG_NUDGE_DISABLE=1`, Claude Code only.
+- Q-S9-11 (weekly measure). RULED (a) (2026-12-11, USER): an errand-lang
+  `Serve` line filter `ports/measure.lang` reading a path list from stdin and
+  printing ISO-week counts of new `.py`, `.sh`, and `.lang` files; no database
+  schema change (`txlog` stays unchanged); gate rows on a fixture list.
+- Q-S9-12 (`Entry` arena bound near 25000 fold steps). RULED (b) (2026-12-11,
+  USER): first modify the runner so an `Entry` reclaims arena memory between
+  fold steps (adds a dedicated unit U3 before the hook and kit ports; runtime
+  ABI and pins may move). U2 probe P3 confirmed linear arena growth in pure
+  `Entry` folds up to the 512 MiB `RUN_OOM` cap.
 
 ## 2. The reading of R1 for a scripting language
 
@@ -758,19 +823,22 @@ Ruled (Q-S1-9 (a), Q-S5-5 (a), Q-S6-0 to Q-S6-16 (a)):
 
 ## 8. Adoption: how agents come to prefer errand-lang
 
-R2 is met only when agents use the language. The plan (S9):
+R2 is met only when agents use the language. The plan (S9, ruled Q-S9-1 to Q-S9-12):
 
-1. Port the most used scripts of the corpus (S1 ranks them) and keep the
-   old ones until the port passes a differential run on the same inputs.
-2. `AGENTS.md` and `SKILL.md` in the repo. Claude installs a skill for
-   `~/.claude/skills`, a rule for codex (`~/.codex`) and a rule for
-   antigravity (`~/.gemini`) in S9 with no USER step (Q-S1-11 (b),
-   go-ahead given 2026-12-06).
-3. Claude installs an optional hook in S9 with no USER step that suggests
-   errand-lang when an agent writes a new `.py` or `.sh` file (Q-S1-11
-   (b), go-ahead given 2026-12-06).
-4. Measure: new `.py` and `.sh` files against new errand-lang definitions
-   (`txlog`) for each week.
+1. Port 4 corpus scripts (`u2-counts.py`, lend `test/gate.sh` on a fixture kit
+   tree, `agent-type-guard.py`, `prefer-rg-sd.py`) and compare each port with
+   its frozen old script via `ports/diff.lang` (`make ports-diff` live;
+   `make check` against `expect.jsonl`). Swap each live hook after its port
+   passes, with a shadow period that logs disagreements (Q-S9-4 (b)).
+2. `AGENTS.md` and `SKILL.md` in the repo. Install `langc` on PATH via symlink
+   (Q-S9-8 (b)) and install the skill and agent rules for `~/.claude`,
+   `~/.codex`, and `~/.gemini` via `scripts/install-agents.sh` (Q-S9-9 (a)).
+3. Install `hooks/suggest.lang` as a built executable at
+   `~/.claude/hooks/prefer-errand-lang` that nudges toward errand-lang when an
+   agent writes a new `.py` or `.sh` file (Q-S9-10 (a)).
+4. Measure: `ports/measure.lang` counts new `.py`, `.sh`, and `.lang` files
+   for each ISO week from a stdin path list without changing `txlog`
+   (Q-S9-11 (a)).
 
 ## 9. Slices
 
@@ -784,14 +852,15 @@ R2 is met only when agents use the language. The plan (S9):
 | S5 | `Script` (the cell monad), the runner, B6 to B9 and B11, E-5 to E-10 | each fault arm is reached by a test; the peak bound holds; TinyCC builds the TLS library |
 | S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm removed; E-2 (DONE, committed `b648347`) | UB scan, strict UBSan, evaluator and native grid (0 mismatches), 24/24 mutants killed |
 | S7 | The dual: cocells, stdin streams, `langc mcp` (DONE 2026-12-10, committed `0d606a9`) | MCP calls answer (256/256 `mcptool` checks, 42/42 `mcp` checks); each server step ends (27/27 serve checks); 26/26 mutants killed |
-| S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` (DONE 2026-12-11, staged) | `fmt` fixed point (176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens`); the token table is reproducible; 18/18 mutants + 4/4 probes killed |
-| S9 | Adoption (section 8): ports of the top corpus scripts, the agent rules | each port agrees with its old script on the same inputs |
+| S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` (DONE 2026-12-11, committed `6c12097`) | `fmt` fixed point (176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens`); the token table is reproducible; 18/18 mutants + 4/4 probes killed |
+| S9 | Adoption (section 8): `Entry` fold arena reclaim, 4 corpus ports, MCP `check_json` and `fmt`, `docs/TOKENS.md` port rows, agent install and hook (IN PROGRESS on `d022416`) | each port agrees with its old script on the same inputs |
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
 Status 2026-12-11: S0, S1, S2, S3, S4, S5, S6, S7 and S8 are DONE (S6
 committed at `b648347`, tree `cde72c34`; S7 committed at `0d606a9`, tree
-`41ab311d`; S8 staged on `0d606a9`). S8 U8 timed full gate (`make -j 2 check`
+`41ab311d`; S8 committed at `6c12097`, tree `f9dd192d`, followed by USER
+commit `d022416` adding `bytesDotI16`, tree `51ca89da`). S8 U8 timed full gate (`make -j 2 check`
 outside the sandbox under `guard.py --rss-mb 4096 --timeout 1800`,
 `errand-lang-work/s8/u8/full-gate.log`) exited 0 with `gate: 0 failures` and
 0 compiler warnings in `503.177 s` at `663.9 MB` peak child RSS. S8 U9 added
@@ -920,11 +989,11 @@ S7 units (Q-S7-0 to Q-S7-12 ruled (a)):
 | U8 | Mutation pass, red controls, full timed gate | DONE: 26/26 mutants KILLED, hygiene `fail=0`, gate exit 0 in `521.231 s` at `663.8 MB` |
 | U9 | Close: docs, stage, commit message | DONE (committed `0d606a9`) |
 
-Slice S8 status (2026-12-11): DONE (staged on `0d606a9`).
+Slice S8 status (2026-12-11): DONE and committed (`6c12097`, tree `f9dd192d`, parent `0d606a9`).
 U1 survey DONE (`errand-lang-work/s8/u1-survey.md`). All 14 design questions
 Q-S8-0 to Q-S8-13 are RULED (a) (2026-12-10 and 2026-12-11, USER; verbatim
 labels in `errand-lang-work/USER-ASK.md`). New OPEN item from Q-S8-8 (a)
-(for S9, do not start without USER instruction): MCP `check_json` and `fmt`
+(scheduled in S9 U8 after Q-S9-6 and Q-S9-7): MCP `check_json` and `fmt`
 tools.
 
 S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
@@ -939,7 +1008,27 @@ S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
 | U6 | `SKILL.md`, `examples/skill/g1..g5.lang`, SKILL gate rows; `AGENTS.md`; README table | DONE: `SKILL.md` + 5 graded examples, 40/40 `skill` checks, 10/10 red controls caught |
 | U7 | `test/tokens/` twins; pre-tokenizer counter (errand-lang probe, C fallback); `docs/TOKENS.md`; `--verify` row; README pieces column | DONE: Q-S8-12 (a) `test/toktool.c`, 15 pinned twins (`42/42` parity via `make tokens-twins`), `docs/TOKENS.md` (0 drift), 52/52 `tokens` checks (moved to 60/60 in U9), 8/8 red controls caught |
 | U8 | Cross-unit mutation pass, hygiene, red controls | DONE: 5 audit fixes (dead export `fmt_term_text` removed, `check-rt-nm` `fmt_*` guards, doc fixes), 18/18 mutants killed, R1 red control killed, Q-S8-13 raised |
-| U9 | Q-S8-13 (a) gate rows, docs close (`docs/STATUS.md`, `SPEC.md:3`, `docs/PLAN.md`, `README.md`, `AGENTS.md`), full gate, stage, commit message | DONE (2026-12-11, staged): 4/4 Q-S8-13 probes + 18/18 mutants killed, 176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens` |
+| U9 | Q-S8-13 (a) gate rows, docs close (`docs/STATUS.md`, `SPEC.md:3`, `docs/PLAN.md`, `README.md`, `AGENTS.md`), full gate, stage, commit message | DONE (2026-12-11, committed `6c12097`): 4/4 Q-S8-13 probes + 18/18 mutants killed, 176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens` |
+
+Slice S9 status (2026-12-11): IN PROGRESS on base `d022416` (`bytesDotI16`, parent `6c12097`).
+Q-S9-0, Q-S9-0b, and Q-S9-1 to Q-S9-12 are RULED (2026-12-11, USER; Q-S9-4 (b), Q-S9-8 (b), Q-S9-12 (b), all others (a); verbatim labels in `errand-lang-work/USER-ASK.md`).
+
+S9 units (revised unit table in `errand-lang-work/s9/u2-plan.md`):
+
+| Unit | Work | Status |
+|---|---|---|
+| U1 | Survey, S9 baseline gate on `6c12097`, design questions Q-S9-0 to Q-S9-12 | DONE (2026-12-11) |
+| U2 | Rulings in `docs/PLAN.md`; probes P1 to P4; `ports/` layout, `ports/diff.lang`, port `u2-counts`, `test/gate.sh` `ports` block, `make ports-diff`, red control | DONE (2026-12-11): Q-S9-0b and Q-S9-1 to Q-S9-12 ruled; P1 to P4 measured; `ports/diff.lang`, `ports/runner.lang`, `ports/u2-counts` (30/30 `ports` gate checks, 9/9 `make ports-diff`, red control killed) |
+| U3 | `Entry` fold arena reclamation between fold steps (Q-S9-12 (b)) | DONE (2026-12-11): `ArenaHole` (`base.{h,c}`), `FoldGc` / `PatLog` (`core.h`), `ev_fold_begin` / `ev_fold_step` (`eval.c`, `ops.c`), `pat_log` (`pattern.c`), `run_fold_compact` (`state_copy.c`), native `rt_fold_begin` / `rt_fold_step` (`RT_ABI_VERSION 5u`, `rt_abi.h`, `gen_lower.c`, `native.c`), 9 `test/run/foldgc.lang` vectors (162 total, 160 built/UB/UBSan, 7 built peak), 4/4 mutants killed, P3 flat RSS across N=250,000 and N=500,000 |
+| U4 | Hook protocol pattern; port `agent-type-guard` (28 cases); shadow wrapper and live shadow install (Q-S9-4 (b)) | PLANNED |
+| U5 | Port `kit-gate-head` (`lend-lang/test/gate.sh`) with hermetic fixture kit tree | PLANNED |
+| U6 | Port `prefer-rg-sd` part 1 (shell command parser and classifier) | PLANNED |
+| U7 | Port `prefer-rg-sd` part 2 (rewriter); 45,240-row W replay; shadow wrapper and live shadow install (Q-S9-4 (b)) | PLANNED |
+| U8 | MCP `check_json` and `fmt` tools (`src/mcp.c:98-105` range fix, `serverInfo` `0.9.0`) | PLANNED |
+| U9 | `docs/TOKENS.md` port rows; `test/toktool.c` task table; `docs/PORTS.md`; `ports/measure.lang` | PLANNED |
+| U10 | `scripts/install.sh` (symlink per Q-S9-8 (b)), `scripts/install-agents.sh` (temp `HOME` gate), `hooks/suggest.lang`; ask USER and install live | PLANNED |
+| U11 | Cross-unit mutation pass, red controls, shadow-log review for hook cutover, full timed gate | PLANNED |
+| U12 | Close: docs audit, stage, commit message | PLANNED |
 
 ## 10. Open questions for S1
 

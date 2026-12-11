@@ -1286,6 +1286,21 @@ uint32_t *rt_words(Machine *m, uint32_t n) {
   return arr;
 }
 
+struct FoldGc *rt_fold_begin(Machine *m) {
+  FoldGc *g;
+  if (m == NULL || m->fold_gc == NULL || m->arena == NULL || m->arena->reserve == NULL)
+    return NULL;
+  g = arena_alloc(m->arena, sizeof *g);
+  if (g == NULL)
+    return NULL;
+  ev_fold_begin(m, g);
+  return g;
+}
+
+const Value *rt_fold_step(Machine *m, struct FoldGc *g, const Value *acc) {
+  return ev_fold_step(m, g, acc);
+}
+
 const Value *closure_apply(Machine *m, const Value *binder, const Value *arg) {
   const Env *env;
   if (binder == NULL || arg == NULL)
@@ -1473,13 +1488,18 @@ static const Value *reduce_bind(Machine *m, uint32_t inst, const Value *const *a
 static const Value *reduce_fold_nat(Machine *m, const Value *const *a, uint32_t n) {
   const Value *acc = a[1];
   const Value *out;
+  FoldGc gc;
   uint64_t k;
   if (blocked(m, a[2], OP_FOLD_NAT, 0, 0, a, n, &out))
     return out;
   if (a[2]->kind != VAL_NAT)
     return internal(m, "a fold of a value that is not a Nat");
-  for (k = 0; k < a[2]->nat && acc != NULL; k++)
+  ev_fold_begin(m, &gc);
+  for (k = 0; k < a[2]->nat && acc != NULL; k++) {
     acc = spend(m, 1) ? apply_value(m, a[0], acc) : NULL;
+    if (acc != NULL)
+      acc = ev_fold_step(m, &gc, acc);
+  }
   return acc;
 }
 
@@ -1487,6 +1507,7 @@ static const Value *reduce_fold_nat(Machine *m, const Value *const *a, uint32_t 
 static const Value *reduce_fold_list(Machine *m, const Value *const *a) {
   const Value *acc = NULL;
   Spine s;
+  FoldGc gc;
   uint32_t i;
   if (!spine_of(m, a[2], &s))
     return NULL;
@@ -1498,8 +1519,12 @@ static const Value *reduce_fold_list(Machine *m, const Value *const *a) {
     acc = val_is(s.tail, OP_NIL) ? a[1] : internal(m, "a list that does not end in nil");
     break;
   }
-  for (i = s.count; i > 0 && acc != NULL; i--)
+  ev_fold_begin(m, &gc);
+  for (i = s.count; i > 0 && acc != NULL; i--) {
     acc = apply_value(m, apply_value(m, a[0], s.cells[i - 1u]->args[0]), acc);
+    if (acc != NULL)
+      acc = ev_fold_step(m, &gc, acc);
+  }
   return acc;
 }
 
@@ -7181,3 +7206,21 @@ int ev_list_closed(Machine *m, Op op, const Value *xs, const Value *const *a, ui
 unsigned char *ev_text_buf(Machine *m, size_t len) { return text_buf(m, len); }
 void ev_bytes_copy(unsigned char *dst, const unsigned char *src, size_t len) { bytes_copy(dst, src, len); }
 const unsigned char *ev_bytes_at(const Value *v, size_t pos) { return bytes_at(v, pos); }
+
+void ev_fold_begin(Machine *m, FoldGc *g) {
+  if (m != NULL && m->fold_gc != NULL && m->arena != NULL && m->arena->reserve != NULL) {
+    g->mark = arena_mark(m->arena);
+    g->limit = FOLD_GC_MIN;
+  } else {
+    memset(g, 0, sizeof *g);
+  }
+}
+
+const Value *ev_fold_step(Machine *m, FoldGc *g, const Value *acc) {
+  if (acc == NULL || g == NULL || g->limit == 0u || m == NULL || m->fold_gc == NULL)
+    return acc;
+  if (m->arena->used_bytes <= g->mark.used_bytes ||
+      m->arena->used_bytes - g->mark.used_bytes < g->limit)
+    return acc;
+  return m->fold_gc(m, g, acc);
+}

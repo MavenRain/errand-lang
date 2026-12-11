@@ -253,6 +253,8 @@ static int native_value_symbols(TCCState *s) {
   const struct Value *(*const f_fold_fun)(struct Machine *, uint32_t, const struct Value *const *, uint32_t, uint32_t, uint32_t, const struct Value *) = rt_fold_fun;
   const struct Value **(*const f_slots)(struct Machine *, uint32_t) = rt_slots;
   uint32_t *(*const f_words)(struct Machine *, uint32_t) = rt_words;
+  struct FoldGc *(*const f_fold_begin)(struct Machine *) = rt_fold_begin;
+  const struct Value *(*const f_fold_step)(struct Machine *, struct FoldGc *, const struct Value *) = rt_fold_step;
   const NativeSym syms[] = {
     {"rt_global", native_fn_bits(&f_global, sizeof f_global)},
     {"rt_nat", native_fn_bits(&f_nat, sizeof f_nat)},
@@ -280,6 +282,8 @@ static int native_value_symbols(TCCState *s) {
     {"rt_fold_fun", native_fn_bits(&f_fold_fun, sizeof f_fold_fun)},
     {"rt_slots", native_fn_bits(&f_slots, sizeof f_slots)},
     {"rt_words", native_fn_bits(&f_words, sizeof f_words)},
+    {"rt_fold_begin", native_fn_bits(&f_fold_begin, sizeof f_fold_begin)},
+    {"rt_fold_step", native_fn_bits(&f_fold_step, sizeof f_fold_step)},
     {"memcpy", fn_ptr_mem3((memcpy))},
     {"memmove", fn_ptr_mem3((memmove))},
     {"memset", fn_ptr_memset((memset))},

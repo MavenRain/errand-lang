@@ -1,0 +1,47 @@
+-- Port of quotient-lang-work/s10b/u2-counts.py (corpus rank #30, Q-S9-1 (a)).
+-- Reads a gate log, base expected keys, and reference counts; writes the extracted
+-- count lines to argv[1] and prints the Python-compatible count summary.
+
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def natEqB : Nat -> Nat -> Bool := fun (a b : Nat) => intEq (natToInt a) (natToInt b)
+
+def defaultWork : Text := "/Users/oobi/Documents/quotient-lang-work"
+
+def nkeys : List Text := ["nodetool modules:", "nodetool malformed modules:", "nodetool page-edge rows:", "sha256 vectors:", "bls12381 field:", "quotientd trace rows:", "quotientd bound rows:", "quotientd reject rows:", "quotientd def rows:", "quotientd two rows:", "quotientd merge rows:", "quotientd bad pool rows:", "quotientd bound query rows:", "quotientd trace query rows:", "quotientd bad key rows:", "quotientd merge pool 4 rows:", "quotientd witness rows:", "quotientd demo rows:"]
+
+def containsText : Text -> Text -> Bool := fun (needle hay : Text) => option false (fun (_ : Nat) => true) (textFind needle hay)
+
+def extractKey : Text -> Text := fun (e : Text) => option (option (textConcat e " ") (fun (sp : Nat) => textConcat (textSlice e 0 sp) " ") (textFind " " e)) (fun (col : Nat) => textConcat (textSlice e 0 col) ":") (textFind ":" e)
+
+def pyRepr : Text -> Text := fun (s : Text) => (fun (esc : Text) => boolIf (boolAnd (containsText "'" s) (boolNot (containsText "\"" s))) "\"{esc}\"" "'{textReplace "'" "\\'" esc}'") (textReplace "\r" "\\r" (textReplace "\t" "\\t" (textReplace "\\" "\\\\" s)))
+
+def pyStrList : List Text -> Text := fun (xs : List Text) => "[{textJoin ", " (map pyRepr xs)}]"
+
+def pyMultiList : List (Prod Text (List Text)) -> Text := fun (xs : List (Prod Text (List Text))) => "[{textJoin ", " (map (fun (p : Prod Text (List Text)) => "({pyRepr (first p)}, {intToText (natToInt (listLen (second p)))})") xs)}]"
+
+def listTextEq : List Text -> List Text -> Bool := fun (a b : List Text) => textEq (jsonPrint (jsonArray (map jsonText a))) (jsonPrint (jsonArray (map jsonText b)))
+
+def emptySet : Map Text Unit := mapEmpty
+
+def makeSet : List Text -> Map Text Unit := fun (xs : List Text) => fold (fun (s : Text) (mp : Map Text Unit) => mapInsert mp s unit) emptySet xs
+
+def inSet : Text -> Map Text Unit -> Bool := fun (s : Text) (mp : Map Text Unit) => option false (fun (_ : Unit) => true) (mapLookup mp s)
+
+def hasCountWord : Text -> Bool := fun (l : Text) => boolOr (containsText "checked" l) (boolOr (containsText "lowered" l) (boolOr (containsText "refused" l) (containsText "valid" l)))
+
+def failMsg : Bytes -> Script ExitCode := fun (msg : Bytes) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr msg) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 1))
+
+def emitOut : Bytes -> ExitCode -> Script ExitCode := fun (msg : Bytes) (code : ExitCode) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout msg) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => code) r))
+
+def writeAndReport : Text -> Text -> List Text -> List Text -> List Text -> Script ExitCode := fun (logp outp : Text) (logLines expLines refLines : List Text) => (fun (allKeys : List Text) => (fun (hits : List (Prod Text (List Text))) => (fun (multi : List (Prod Text (List Text))) (outLines peakLines : List Text) => (fun (same : Bool) (outSet refSet : Map Text Unit) => (fun (refOnly gotOnly otherLines : List Text) => (fun (diffBody statusWord : Text) (exitCode : ExitCode) => option (failMsg b"bad out path\n") (fun (op : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsWrite op (textToBytes "{textJoin "\n" outLines}\n")) (fun (wr : Result FsErr Unit) => resultCase FsErr Unit (Script ExitCode) (fun (_ : FsErr) => failMsg b"write out failed\n") (fun (_ : Unit) => emitOut (textToBytes "log {logp}\nkeys not 1 hit: {pyMultiList multi}\nlines {intToText (natToInt (listLen outLines))} ref {intToText (natToInt (listLen refLines))} {statusWord} {pyStrList peakLines}\n{diffBody}\nother count lines: {pyStrList otherLines}\n") exitCode) wr)) (fsPath (textToBytes outp))) (textJoin "\n" (listAppend refOnly gotOnly)) (boolIf same "same" "DIFFERS") (boolIf (boolAnd same (natEqB (listLen multi) 0)) (exitCodeOf 0) (exitCodeOf 1))) (map (fun (r : Text) => textConcat "ref: " r) (filter (fun (r : Text) => boolNot (inSet r outSet)) refLines)) (map (fun (o : Text) => textConcat "got: " o) (filter (fun (o : Text) => boolNot (inSet o refSet)) outLines)) (filter (fun (l : Text) => boolAnd (hasCountWord l) (boolNot (inSet l outSet))) logLines)) (listTextEq outLines refLines) (makeSet outLines) (makeSet refLines)) (filter (fun (p : Prod Text (List Text)) => boolNot (natEqB (listLen (second p)) 1)) hits) (fold (fun (p : Prod Text (List Text)) (acc : List Text) => listAppend (second p) acc) nil hits) (filter (fun (l : Text) => textStartsWith "PEAK_KB " l) logLines)) (map (fun (k : Text) => pair k (filter (fun (l : Text) => textStartsWith k l) logLines)) allKeys)) (listAppend (map extractKey expLines) nkeys)
+
+def readTextFile : Text -> (Text -> Script ExitCode) -> Script ExitCode := fun (pathTxt : Text) (cont : Text -> Script ExitCode) => option (failMsg b"bad path\n") (fun (fp : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead fp 262144) (fun (r : Capped FsErr Bytes) => fold (fun (b : Bytes) => option (failMsg b"bad utf8\n") cont (bytesToText b)) (failMsg b"file over cap\n") (fun (_ : FsErr) => failMsg b"read failed\n") r)) (fsPath (textToBytes pathTxt))
+
+def argOr : List Bytes -> Nat -> Text -> Text := fun (args : List Bytes) (idx : Nat) (fallback : Text) => option fallback (fun (b : Bytes) => option fallback (fun (t : Text) => t) (bytesToText b)) (listGet args idx)
+
+def workDirOf : Option Bytes -> Text := fun (ob : Option Bytes) => option defaultWork (fun (b : Bytes) => option defaultWork (fun (t : Text) => boolIf (natEqB (textByteLen t) 0) defaultWork t) (bytesToText b)) ob
+
+def runWith : Text -> List Bytes -> Script ExitCode := fun (workDir : Text) (args : List Bytes) => (fun (logp outp : Text) => readTextFile logp (fun (logTxt : Text) => readTextFile "{workDir}/s10/base-gate-expected.txt" (fun (expTxt : Text) => readTextFile "{workDir}/s10b/u2-ref-counts.txt" (fun (refTxt : Text) => writeAndReport logp outp (textLines logTxt) (textLines expTxt) (textLines refTxt))))) (argOr args 0 "{workDir}/s10b/gate-u2.log") (argOr args 1 "{workDir}/s10b/u2-gate-counts.txt")
+
+def main : Entry := entryOf 1048576 0 (scriptBind (Option Bytes) ExitCode (env b"U2_COUNTS_WORK") (fun (ob : Option Bytes) => scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => runWith (workDirOf ob) args))) onInt

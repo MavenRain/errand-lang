@@ -301,7 +301,7 @@ static int rhs_has_rt_ptr_call(const char *rhs, size_t len) {
   static const char *const CALLS[] = {
     "rt_apply(", "rt_op(", "rt_arg(", "rt_fold_node(", "rt_fold_fun(",
     "rt_nil(", "rt_list_build(", "rt_list_heads(", "rt_map_view(",
-    "rt_slots(", "rt_words("
+    "rt_slots(", "rt_words(", "rt_fold_step("
   };
   size_t i;
   for (i = 0u; i < sizeof CALLS / sizeof CALLS[0]; i++) {
@@ -626,7 +626,12 @@ static int native_rt_abi_entries(void) {
       const Value *next = NULL;
       const Value *tail = NULL;
       uint32_t st;
-      ok = ok && RT_ABI_VERSION == 4u;
+      ok = ok && RT_ABI_VERSION == 5u;
+      ok = ok && rt_fold_begin(&m) == NULL;
+      {
+        const Value *five = rt_nat(&m, 5u);
+        ok = ok && rt_fold_step(&m, NULL, five) == five;
+      }
       ok = ok && rt_none(&m) == NULL;
       ok = ok && rt_spend(&m, 1u) == 1u;
       m.depth = 0u;
@@ -932,6 +937,8 @@ static int gl_loops_and_tables(void) {
       && strstr(code, "rt_nat_get(") != NULL
       && strstr(code, "rt_spend(") != NULL
       && strstr(code, "rt_none(") != NULL
+      && strstr(code, "rt_fold_begin(") != NULL
+      && strstr(code, "rt_fold_step(") != NULL
       && strstr(code, "extern uint32_t rt_enter(") == NULL
       && gl_strip_line_and_check_fail(code, "if (!t3) return t3;");
     if (!sub) fputs("FAIL gl_loops_and_tables case 1 (Nat fold)\n", stderr);
@@ -1301,7 +1308,7 @@ static int gl_u7_standalone_and_has_sort(void) {
         && strstr(buf, "/* errand-c99-driver-end */") != NULL
         && strstr(buf, "static const uint64_t gl_meta[12u]") != NULL
         && strstr(buf, "4096ULL, 8ULL,") != NULL
-        && strstr(buf, "4ULL,") != NULL
+        && strstr(buf, "5ULL,") != NULL
         && strstr(buf, "0ULL, 0ULL, 0ULL") != NULL
         && strstr(buf, "gl_fam_names") != NULL
         && strstr(buf, "gl_fam_u32") != NULL

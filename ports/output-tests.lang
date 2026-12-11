@@ -1,0 +1,30 @@
+-- Regression: each invocation must create its own checked output files.
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def die : Text -> Script ExitCode := fun (msg : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr (textToBytes "FAIL output isolation: {msg}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 1))
+
+def done : Script ExitCode := scriptBind (Result StdioErr Unit) ExitCode (writeStdout b"output isolation: 4/4 passed\n") (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r))
+
+def put : Text -> Bytes -> Script ExitCode -> Script ExitCode := fun (name : Text) (data : Bytes) (next : Script ExitCode) => option (die "bad path") (fun (p : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsWrite p data) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script ExitCode) (fun (_ : FsErr) => die "cannot seed file") (fun (_ : Unit) => next) r)) (fsPath (textToBytes name))
+
+def hasText : Bytes -> Text -> Bool := fun (b : Bytes) (needle : Text) => option false (fun (t : Text) => option false (fun (_ : Nat) => true) (textFind needle t)) (bytesToText b)
+
+def caseLine : Bytes := b"{\"id\":\"stale-output\",\"mode\":\"raw\",\"argv\":[\"{OUT}\"],\"stdin\":\"\",\"check_out\":true}\n"
+
+def runCheck : Text -> Text -> Int -> Text -> Script ExitCode -> Script ExitCode := fun (exe cfg : Text) (want : Int) (marker : Text) (next : Script ExitCode) => option (die "bad command") (fun (sp : CmdSpec) => scriptBind ProcResult ExitCode (procRun sp caseLine) (fun (r : ProcResult) => fold (fun (code : Nat) (out err : Bytes) => boolIf (boolAnd (intEq (natToInt code) want) (hasText out marker)) next (die "expected exit {intToText want}: {option "<binary>" (fun (t : Text) => t) (bytesToText out)} {option "<binary>" (fun (t : Text) => t) (bytesToText err)}")) (fun (_ : Nat) (_ _ : Bytes) => die "harness signaled") (fun (_ : FsErr) => die "harness spawn failed") (fun (_ _ : Bytes) => die "harness timed out") (die "harness output over cap") r)) (cmdSpec [textToBytes exe, textToBytes cfg] (durationOf 10000000000) 8192 8192)
+
+def cmdJson : List Text -> Json := fun (xs : List Text) => jsonArray (map jsonText xs)
+
+def expectCfg : Text -> List Text -> Text := fun (td : Text) (cmd : List Text) => jsonPrint (jsonObject (mapInsert (mapInsert (mapInsert mapEmpty "tmp" (jsonText td)) "expect" (jsonText "{td}/output-expect.jsonl")) "port" (cmdJson cmd)))
+
+def diffCfg : Text -> List Text -> Text := fun (td : Text) (cmd : List Text) => jsonPrint (jsonObject (mapInsert (mapInsert (mapInsert mapEmpty "tmp" (jsonText td)) "old" (cmdJson cmd)) "port" (cmdJson cmd)))
+
+def seed : Text -> Script ExitCode -> Script ExitCode := fun (td : Text) (next : Script ExitCode) => put "{td}/stale-output.port.out" b"cached\n" (put "{td}/stale-output.old.out" b"cached\n" next)
+
+def tests : Text -> Text -> Text -> Script ExitCode := fun (expectExe diffExe td : Text) => put "{td}/output-expect.jsonl" b"{\"id\":\"stale-output\",\"exit\":0,\"stdout\":\"\",\"out_file\":\"cached\\n\"}\n" (put "{td}/payload" b"cached\n" (seed td (runCheck expectExe (expectCfg td ["/usr/bin/true"]) 1 "cannot read port out file" (seed td (runCheck diffExe (diffCfg td ["/usr/bin/true"]) 1 "cannot read old out file" (runCheck expectExe (expectCfg td ["/bin/cp", "{td}/payload"]) 0 "expect: 1/1 passed" (runCheck diffExe (diffCfg td ["/bin/cp", "{td}/payload"]) 0 "diff: 1/1 passed" done)))))))
+
+def missingText : Option Text := none
+
+def argText : List Bytes -> Nat -> Option Text := fun (args : List Bytes) (i : Nat) => option missingText bytesToText (listGet args i)
+
+def main : Entry := entryOf 65536 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (die "need expect exe") (fun (ex : Text) => option (die "need diff exe") (fun (df : Text) => option (die "need scratch directory") (tests ex df) (argText args 2)) (argText args 1)) (argText args 0))) onInt

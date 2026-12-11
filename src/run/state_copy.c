@@ -45,17 +45,20 @@ typedef struct {
 } StateCopy;
 
 static int sc_fail_oom(StateCopy *c) {
-  run_fail(c->r, CODE_RUN_OOM, 125, "out of memory while copying state");
+  if (c->r != NULL)
+    run_fail(c->r, CODE_RUN_OOM, 125, "out of memory while copying state");
   return 0;
 }
 
 static int sc_fail_state(StateCopy *c) {
-  run_fail(c->r, CODE_RUN_STATE, 125, "state is over statecap");
+  if (c->r != NULL)
+    run_fail(c->r, CODE_RUN_STATE, 125, "state is over statecap");
   return 0;
 }
 
 static int sc_fail_internal(StateCopy *c, const char *msg) {
-  run_fail(c->r, CODE_RUN_INTERNAL, 125, msg);
+  if (c->r != NULL)
+    run_fail(c->r, CODE_RUN_INTERNAL, 125, msg);
   return 0;
 }
 
@@ -84,6 +87,8 @@ static int needs_copy_node(const StateCopy *c, const void *ptr) {
     return 0;
   if (arena_after_mark(c->arena, c->mark, ptr))
     return 1;
+  if (c->r == NULL)
+    return 0;
   return ptr_in_range(ptr, c->r->state_buf, (size_t)c->r->state_cap);
 }
 
@@ -92,6 +97,8 @@ static int needs_copy_bytes(const StateCopy *c, const unsigned char *ptr) {
     return 0;
   if (arena_after_mark(c->arena, c->mark, ptr))
     return 1;
+  if (c->r == NULL)
+    return 0;
   /* Covers state_buf, frame_buf, carry_buf, and world ledger. */
   return ptr_in_range(ptr, (const unsigned char *)c->r->reserve_base, (size_t)c->r->budget);
 }
@@ -228,8 +235,12 @@ static void *sc_alloc(StateCopy *c, size_t size) {
     return NULL;
   }
   if (c->pass == 1) {
-    if (need > (size_t)c->r->state_cap || c->need_bytes > (size_t)c->r->state_cap - need) {
-      sc_fail_state(c);
+    if (c->r != NULL) {
+      if (need > (size_t)c->r->state_cap || c->need_bytes > (size_t)c->r->state_cap - need) {
+        sc_fail_state(c);
+        return NULL;
+      }
+    } else if (c->need_bytes > SIZE_MAX - need) {
       return NULL;
     }
     c->need_bytes += need;
@@ -586,4 +597,188 @@ const Value *run_state_copy(RunState *r, const ArenaMark *mark, const Value *roo
     return NULL;
   }
   return final_root;
+}
+
+typedef struct {
+  uint32_t def_idx;
+  const Value *tmp;
+  const Value *final_val;
+} FoldDefRoot;
+
+static size_t fold_double_limit(size_t growth) {
+  size_t base = growth > FOLD_GC_MIN ? growth : FOLD_GC_MIN;
+  if (base > SIZE_MAX / 2u)
+    return SIZE_MAX;
+  return base * 2u;
+}
+
+static const PatLog *fold_clear_pat_log(const Machine *m, const ArenaMark *mark) {
+  const PatLog *node = m->pat_log;
+  while (node != NULL && arena_after_mark(m->arena, mark, node)) {
+    if (node->pat != NULL && !arena_after_mark(m->arena, mark, node->pat))
+      ((Value *)node->pat)->pat_prog = NULL;
+    node = node->next;
+  }
+  return node;
+}
+
+const Value *run_fold_compact(Machine *m, FoldGc *g, const Value *acc) {
+  Arena *arena;
+  size_t growth;
+  uint32_t def_roots = 0u;
+  uint32_t i;
+  uint32_t j;
+  ArenaMark keep;
+  StateCopy c;
+  FoldDefRoot *roots = NULL;
+  const Value *tmp_acc = NULL;
+  const Value *final_acc = NULL;
+  size_t pass1_need;
+  size_t need_work;
+  const PatLog *cut;
+  ArenaHole hole;
+
+  if (m == NULL || g == NULL || acc == NULL)
+    return acc;
+  arena = m->arena;
+  if (arena == NULL || arena->reserve == NULL || g->mark.reserve == NULL) {
+    g->limit = 0u;
+    return acc;
+  }
+  if (m->glue_recs != NULL && arena_after_mark(arena, &g->mark, m->glue_recs)) {
+    g->limit = 0u;
+    return acc;
+  }
+  if (arena->used_bytes <= g->mark.used_bytes)
+    return acc;
+  growth = arena->used_bytes - g->mark.used_bytes;
+
+  for (i = 0u; i < m->def_count; i++) {
+    if (m->defs[i].value != NULL && arena_after_mark(arena, &g->mark, m->defs[i].value))
+      def_roots++;
+  }
+  if (!arena_after_mark(arena, &g->mark, acc) && def_roots == 0u) {
+    m->pat_log = fold_clear_pat_log(m, &g->mark);
+    arena_rewind(arena, g->mark);
+    g->limit = FOLD_GC_MIN;
+    return acc;
+  }
+
+  keep = arena_mark(arena);
+  memset(&c, 0, sizeof c);
+  c.r = NULL;
+  c.arena = arena;
+  c.mark = &g->mark;
+
+  if (def_roots > 0u) {
+    if ((size_t)def_roots > SIZE_MAX / sizeof *roots) {
+      g->limit = fold_double_limit(growth);
+      return acc;
+    }
+    roots = arena_alloc(arena, (size_t)def_roots * sizeof *roots);
+    if (roots == NULL) {
+      arena_rewind(arena, keep);
+      g->limit = fold_double_limit(growth);
+      return acc;
+    }
+    j = 0u;
+    for (i = 0u; i < m->def_count; i++) {
+      if (m->defs[i].value != NULL && arena_after_mark(arena, &g->mark, m->defs[i].value)) {
+        roots[j].def_idx = i;
+        roots[j].tmp = NULL;
+        roots[j].final_val = NULL;
+        j++;
+      }
+    }
+  }
+
+  if (!fwd_init(&c) || !work_init(&c)) {
+    arena_rewind(arena, keep);
+    g->limit = fold_double_limit(growth);
+    return acc;
+  }
+
+  c.pass = 1;
+  c.need_bytes = 0u;
+  if (!run_pass(&c, acc, &tmp_acc)) {
+    arena_rewind(arena, keep);
+    g->limit = fold_double_limit(growth);
+    return acc;
+  }
+  for (j = 0u; j < def_roots; j++) {
+    if (!run_pass(&c, m->defs[roots[j].def_idx].value, &roots[j].tmp)) {
+      arena_rewind(arena, keep);
+      g->limit = fold_double_limit(growth);
+      return acc;
+    }
+  }
+
+  pass1_need = c.need_bytes;
+  if (pass1_need == 0u) {
+    m->pat_log = fold_clear_pat_log(m, &g->mark);
+    arena_rewind(arena, g->mark);
+    g->limit = FOLD_GC_MIN;
+    return acc;
+  }
+
+  if (c.fwd.count > (SIZE_MAX / sizeof(WorkItem) - 2u) / 2u) {
+    arena_rewind(arena, keep);
+    g->limit = fold_double_limit(growth);
+    return acc;
+  }
+  need_work = c.fwd.count * 2u + 2u;
+  if (c.work.cap < need_work) {
+    WorkItem *items = arena_alloc(arena, need_work * sizeof *items);
+    if (items == NULL) {
+      arena_rewind(arena, keep);
+      g->limit = fold_double_limit(growth);
+      return acc;
+    }
+    c.work.items = items;
+    c.work.cap = need_work;
+  }
+
+  cut = fold_clear_pat_log(m, &g->mark);
+  if (!arena_hole_open(arena, &g->mark, &keep, pass1_need, &hole)) {
+    arena_rewind(arena, keep);
+    g->limit = fold_double_limit(growth);
+    return acc;
+  }
+
+  m->pat_log = cut;
+  fwd_reset(&c.fwd);
+  work_reset(&c.work);
+  c.pass = 2;
+  c.buf = hole.block;
+  c.buf_cap = pass1_need;
+  c.buf_used = 0u;
+
+  if (!run_pass(&c, tmp_acc, &final_acc)) {
+    arena_hole_close(arena, &hole);
+    diag_fail(m->diag, "INTERNAL", m->def, "the evaluator found a fold compaction pass 2 failure");
+    return NULL;
+  }
+  for (j = 0u; j < def_roots; j++) {
+    if (!run_pass(&c, roots[j].tmp, &roots[j].final_val)) {
+      arena_hole_close(arena, &hole);
+      diag_fail(m->diag, "INTERNAL", m->def, "the evaluator found a fold compaction pass 2 failure");
+      return NULL;
+    }
+  }
+  if (c.buf_used != pass1_need) {
+    arena_hole_close(arena, &hole);
+    diag_fail(m->diag, "INTERNAL", m->def, "the evaluator found a fold compaction pass mismatch");
+    return NULL;
+  }
+
+  for (j = 0u; j < def_roots; j++)
+    m->defs[roots[j].def_idx].value = roots[j].final_val;
+  arena_hole_close(arena, &hole);
+
+  {
+    size_t live = arena->used_bytes > g->mark.used_bytes ? arena->used_bytes - g->mark.used_bytes : 0u;
+    size_t bump = live > FOLD_GC_MIN ? live : FOLD_GC_MIN;
+    g->limit = live > SIZE_MAX - bump ? SIZE_MAX : live + bump;
+  }
+  return final_acc;
 }

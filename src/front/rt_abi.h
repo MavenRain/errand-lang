@@ -20,12 +20,13 @@
 
 #include <stdint.h>
 
-#define RT_ABI_VERSION 4u
+#define RT_ABI_VERSION 5u
 #define RT_APPLY_SYMBOL "rt_module_apply"
 #define RT_DEF_BIT 0x80000000u
 
 struct Machine;
 struct Value;
+struct FoldGc;
 
 typedef const struct Value *(*RtApplyFn)(struct Machine *m, uint32_t fn_id, const struct Value *const *env, uint32_t env_count, const struct Value *arg);
 
@@ -106,5 +107,11 @@ const struct Value *rt_fold_fun(struct Machine *m, uint32_t family, const struct
 const struct Value **rt_slots(struct Machine *m, uint32_t n);
 /* Allocates a zeroed arena array of N u32 words (at least 1). */
 uint32_t *rt_words(struct Machine *m, uint32_t n);
+/* Starts fold arena reclamation after fold set-up, returning an arena handle
+   allocated before the mark, or NULL when fold reclamation is off (S9 U3). */
+struct FoldGc *rt_fold_begin(struct Machine *m);
+/* Checks the fold reclamation threshold at a step boundary and returns the
+   accumulator (relocated on compaction), or NULL on a hard internal error. */
+const struct Value *rt_fold_step(struct Machine *m, struct FoldGc *g, const struct Value *acc);
 
 #endif

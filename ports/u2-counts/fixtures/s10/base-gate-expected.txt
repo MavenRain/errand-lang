@@ -1,0 +1,25 @@
+examples: 81 checked, 0 failed
+parse refusals: 30 checked
+check refusals: 263 checked
+kit-only refusals: 10 checked
+time hint: 1 checked
+evals: 218 checked
+step evals: 8 checked
+builds: 1 checked
+ir: 1 lowered
+ir refusals: 7 checked
+ind rows: 27 checked
+ir lowerings: 3 lowered
+notrap modules: 4 checked
+notrap bad rows: 11 checked
+footprint bad rows: 6 checked
+spine evals: 10 checked
+wasm: 82 modules valid
+notrap wasm modules: 82 checked
+wasm refusals: 4 refused
+step exports: 12 checked
+footprint modules: 30 checked
+differential: 5307 cases, 0 mismatches
+step runs: 1791 checked
+gate: 0 failures
+EXIT 0

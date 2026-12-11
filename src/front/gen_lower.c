@@ -1647,11 +1647,17 @@ static int emit_expr(EmitState *e, const GlExpr *x, unsigned ind, uint32_t depth
         && emit_indent(e, ind + 1u)
         && fprintf(e->out, "uint64_t i%" PRIu32 ";\n", tmp) > 0
         && emit_indent(e, ind + 1u)
+        && fprintf(e->out, "struct FoldGc *g%" PRIu32 " = rt_fold_begin(m);\n", tmp) > 0
+        && emit_indent(e, ind + 1u)
         && fprintf(e->out, "for (i%" PRIu32 " = 0u; i%" PRIu32 " < n%" PRIu32 "; i%" PRIu32 "++) {\n",
                    tmp, tmp, tmp, tmp) > 0
         && emit_indent(e, ind + 2u)
         && fprintf(e->out, "t%" PRIu32 " = rt_spend(m, 1u) ? rt_apply(m, t%" PRIu32 ", t%" PRIu32 ") : rt_none(m);\n",
                    tmp, f_tmp, tmp) > 0
+        && emit_indent(e, ind + 2u)
+        && fprintf(e->out, "if (!t%" PRIu32 ") return t%" PRIu32 ";\n", tmp, tmp) > 0
+        && emit_indent(e, ind + 2u)
+        && fprintf(e->out, "t%" PRIu32 " = rt_fold_step(m, g%" PRIu32 ", t%" PRIu32 ");\n", tmp, tmp, tmp) > 0
         && emit_val_guard(e, ind + 2u, tmp)
         && emit_indent(e, ind + 1u) && emit_put(e, "}\n")
         && emit_indent(e, ind) && emit_put(e, "} else {\n")
@@ -1690,6 +1696,8 @@ static int emit_expr(EmitState *e, const GlExpr *x, unsigned ind, uint32_t depth
         && emit_indent(e, ind + 1u)
         && fprintf(e->out, "uint64_t j%" PRIu32 ";\n", tmp) > 0
         && emit_indent(e, ind + 1u)
+        && fprintf(e->out, "struct FoldGc *g%" PRIu32 " = rt_fold_begin(m);\n", tmp) > 0
+        && emit_indent(e, ind + 1u)
         && fprintf(e->out, "for (j%" PRIu32 " = c%" PRIu32 "; j%" PRIu32 " > 0u; j%" PRIu32 "--) {\n",
                    tmp, tmp, tmp, tmp) > 0
         && emit_indent(e, ind + 2u)
@@ -1699,6 +1707,9 @@ static int emit_expr(EmitState *e, const GlExpr *x, unsigned ind, uint32_t depth
         && fprintf(e->out, "if (!u%" PRIu32 ") return u%" PRIu32 ";\n", tmp, tmp) > 0
         && emit_indent(e, ind + 2u)
         && fprintf(e->out, "t%" PRIu32 " = rt_apply(m, u%" PRIu32 ", t%" PRIu32 ");\n", tmp, tmp, tmp) > 0
+        && emit_val_guard(e, ind + 2u, tmp)
+        && emit_indent(e, ind + 2u)
+        && fprintf(e->out, "t%" PRIu32 " = rt_fold_step(m, g%" PRIu32 ", t%" PRIu32 ");\n", tmp, tmp, tmp) > 0
         && emit_val_guard(e, ind + 2u, tmp)
         && emit_indent(e, ind + 1u) && emit_put(e, "}\n")
         && emit_indent(e, ind) && emit_put(e, "}\n");
@@ -1869,6 +1880,8 @@ static int emit_expr(EmitState *e, const GlExpr *x, unsigned ind, uint32_t depth
         && emit_indent(e, ind + 2u)
         && fprintf(e->out, "uint64_t j%" PRIu32 ";\n", tmp) > 0
         && emit_indent(e, ind + 2u)
+        && fprintf(e->out, "struct FoldGc *g%" PRIu32 " = rt_fold_begin(m);\n", tmp) > 0
+        && emit_indent(e, ind + 2u)
         && fprintf(e->out, "for (j%" PRIu32 " = c%" PRIu32 "; j%" PRIu32 " > 0u; j%" PRIu32 "--) {\n",
                    tmp, tmp, tmp, tmp) > 0
         && emit_indent(e, ind + 3u)
@@ -1884,6 +1897,9 @@ static int emit_expr(EmitState *e, const GlExpr *x, unsigned ind, uint32_t depth
         && fprintf(e->out, "if (!w%" PRIu32 ") return w%" PRIu32 ";\n", tmp, tmp) > 0
         && emit_indent(e, ind + 4u)
         && fprintf(e->out, "t%" PRIu32 " = rt_apply(m, w%" PRIu32 ", t%" PRIu32 ");\n", tmp, tmp, tmp) > 0
+        && emit_val_guard(e, ind + 4u, tmp)
+        && emit_indent(e, ind + 4u)
+        && fprintf(e->out, "t%" PRIu32 " = rt_fold_step(m, g%" PRIu32 ", t%" PRIu32 ");\n", tmp, tmp, tmp) > 0
         && emit_val_guard(e, ind + 4u, tmp)
         && emit_indent(e, ind + 3u) && emit_put(e, "}\n")
         && emit_indent(e, ind + 2u) && emit_put(e, "}\n")
@@ -1928,7 +1944,8 @@ enum {
   RT_USE_FOLD_NODE   = 1u << 22u,
   RT_USE_FOLD_FUN    = 1u << 23u,
   RT_USE_SLOTS       = 1u << 24u,
-  RT_USE_WORDS       = 1u << 25u
+  RT_USE_WORDS       = 1u << 25u,
+  RT_USE_FOLD        = 1u << 26u
 };
 
 static void scan_rt_uses(const GlExpr *x, uint32_t depth, uint32_t *mask) {
@@ -1976,12 +1993,12 @@ static void scan_rt_uses(const GlExpr *x, uint32_t depth, uint32_t *mask) {
       scan_rt_uses(x->args[i], depth + 1u, mask);
     return;
   case GL_FOLD_NAT:
-    *mask |= RT_USE_NAT_GET | RT_USE_SPEND | RT_USE_APPLY | RT_USE_NONE | RT_USE_OP;
+    *mask |= RT_USE_NAT_GET | RT_USE_SPEND | RT_USE_APPLY | RT_USE_NONE | RT_USE_OP | RT_USE_FOLD;
     for (i = 0u; i < x->argc; i++)
       scan_rt_uses(x->args[i], depth + 1u, mask);
     return;
   case GL_FOLD_LIST:
-    *mask |= RT_USE_LIST_HEADS | RT_USE_NONE | RT_USE_APPLY;
+    *mask |= RT_USE_LIST_HEADS | RT_USE_NONE | RT_USE_APPLY | RT_USE_FOLD;
     for (i = 0u; i < x->argc; i++)
       scan_rt_uses(x->args[i], depth + 1u, mask);
     return;
@@ -2000,7 +2017,7 @@ static void scan_rt_uses(const GlExpr *x, uint32_t depth, uint32_t *mask) {
       scan_rt_uses(x->args[i], depth + 1u, mask);
     return;
   case GL_MAP_FOLD:
-    *mask |= RT_USE_MAP_VIEW | RT_USE_SPEND | RT_USE_APPLY | RT_USE_NONE | RT_USE_OP;
+    *mask |= RT_USE_MAP_VIEW | RT_USE_SPEND | RT_USE_APPLY | RT_USE_NONE | RT_USE_OP | RT_USE_FOLD;
     for (i = 0u; i < x->argc; i++)
       scan_rt_uses(x->args[i], depth + 1u, mask);
     return;
@@ -2037,7 +2054,8 @@ static int emit_preamble(EmitState *e, uint32_t used) {
     {RT_USE_FOLD_NODE,   "extern const struct Value *rt_fold_node(struct Machine *m, uint32_t family, const struct Value *const *cases, uint32_t ncases, const struct Value *x);\n"},
     {RT_USE_FOLD_FUN,    "extern const struct Value *rt_fold_fun(struct Machine *m, uint32_t family, const struct Value *const *cases, uint32_t ncases, uint32_t inst, uint32_t field, const struct Value *k);\n"},
     {RT_USE_SLOTS,       "extern const struct Value **rt_slots(struct Machine *m, uint32_t n);\n"},
-    {RT_USE_WORDS,       "extern uint32_t *rt_words(struct Machine *m, uint32_t n);\n"}
+    {RT_USE_WORDS,       "extern uint32_t *rt_words(struct Machine *m, uint32_t n);\n"},
+    {RT_USE_FOLD,        "struct FoldGc;\nextern struct FoldGc *rt_fold_begin(struct Machine *m);\nextern const struct Value *rt_fold_step(struct Machine *m, struct FoldGc *g, const struct Value *acc);\n"}
   };
   size_t k;
   if (!emit_put(e, "#include <stdint.h>\n\nstruct Machine;\nstruct Value;\n\n"))

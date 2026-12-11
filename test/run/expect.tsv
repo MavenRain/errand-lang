@@ -152,3 +152,12 @@ serveWorldRewind	test/run/serve.lang	langc	-	-	in=test/run/in/serve-10.txt	test/
 servePatCache	test/run/serve.lang	langc	-	-	in=test/run/in/serve-pat.txt	-	0	-	-
 serveDefMemo	test/run/serve.lang	langc	-	-	in=test/run/in/serve-3.txt	-	0	-	-
 serveLongRss	test/run/serve.lang	langc	-	-	in=test/run/in/serve-10k.txt	-	0	-	peak
+foldGcNat	test/run/foldgc.lang	langc	-	-	-	-	0	-	peak
+foldGcList	test/run/foldgc.lang	langc	-	-	-	-	0	-	-
+foldGcMap	test/run/foldgc.lang	langc	-	-	-	-	0	-	-
+foldGcNested	test/run/foldgc.lang	langc	-	-	-	-	0	-	-
+foldGcGrow	test/run/foldgc.lang	langc	-	-	-	-	0	-	-
+foldGcKinds	test/run/foldgc.lang	langc	-	-	-	-	0	-	-
+foldGcDef	test/run/foldgc.lang	langc	-	-	-	-	0	-	-
+foldGcPat	test/run/foldgc.lang	langc	-	-	-	-	0	-	-
+foldGcServe	test/run/foldgc.lang	langc	-	-	in=test/run/in/foldgc-serve.txt	-	0	-	peak

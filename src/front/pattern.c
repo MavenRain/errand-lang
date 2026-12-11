@@ -581,8 +581,19 @@ static const PatProg *pat_compile(Machine *m, const Value *pat) {
   prog = pat_core_finish_prog(&b.core, &main_buf);
   if (prog == NULL)
     return NULL;
-  if (m->reclaim_mark == NULL || arena_after_mark(m->arena, m->reclaim_mark, pat))
-    ((Value *)pat)->pat_prog = prog;
+  if (m->reclaim_mark == NULL || arena_after_mark(m->arena, m->reclaim_mark, pat)) {
+    if (m->fold_gc != NULL) {
+      PatLog *node = arena_alloc(m->arena, sizeof *node);
+      if (node != NULL) {
+        node->pat = pat;
+        node->next = m->pat_log;
+        m->pat_log = node;
+        ((Value *)pat)->pat_prog = prog;
+      }
+    } else {
+      ((Value *)pat)->pat_prog = prog;
+    }
+  }
   return prog;
 }
 

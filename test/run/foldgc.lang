@@ -1,0 +1,341 @@
+-- S9 U3 fold arena reclamation run vectors (Q-S9-12 (b)).
+
+def onInt : Interrupt -> Script ExitCode :=
+  fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit :=
+  fun (b : Bytes) =>
+    scriptBind (Result StdioErr Unit) Unit
+      (writeStdout (bytesConcat b b"\n"))
+      (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def say : Bytes -> ExitCode -> Script ExitCode :=
+  fun (b : Bytes) (code : ExitCode) =>
+    scriptBind (Result StdioErr Unit) ExitCode
+      (writeStdout b)
+      (fun (r : Result StdioErr Unit) =>
+        scriptPure ExitCode
+          (resultCase StdioErr Unit ExitCode
+            (fun (_ : StdioErr) => exitCodeOf 1)
+            (fun (_ : Unit) => code)
+            r))
+
+def dupBytes : Bytes -> Bytes :=
+  fun (b : Bytes) => bytesConcat b b
+
+def big16 : Bytes := b"0123456789abcdef"
+
+def big256 : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big16)))
+
+def big4k : Bytes := dupBytes (dupBytes (dupBytes (dupBytes big256)))
+
+def big16k : Bytes := dupBytes (dupBytes big4k)
+
+def big64k : Bytes := dupBytes (dupBytes big16k)
+
+def burn64k : Bytes -> Int :=
+  fun (tag : Bytes) => natToInt (bytesLen (bytesConcat big64k tag))
+
+def burn16k : Bytes -> Int :=
+  fun (tag : Bytes) => natToInt (bytesLen (bytesConcat big16k tag))
+
+def intBytes : Int -> Bytes :=
+  fun (n : Int) => textToBytes (intToText n)
+
+-- Runtime count derived from argv so check-time evaluation does not run the folds.
+def rtNat : List Bytes -> Int -> Nat :=
+  fun (args : List Bytes) (n : Int) =>
+    option 0 (fun (k : Nat) => k) (intToNat (intAdd (natToInt (listLen args)) n))
+
+-- 1. Long foldNat (310,000 steps; exceeds 512 MiB arena cap without reclaim).
+def natStep : Prod Int Text -> Prod Int Text :=
+  fun (st : Prod Int Text) =>
+    boolIf (intEq (natToInt (textByteLen (second st))) 16)
+      (pair (intAdd (first st) 1) "a")
+      (pair (intAdd (first st) 1) (textConcat (second st) "a"))
+
+def runNatFold : List Bytes -> Script ExitCode :=
+  fun (args : List Bytes) =>
+    (fun (res : Prod Int Text) =>
+      say (textToBytes "nat:{intToText (first res)}:{intToText (natToInt (textByteLen (second res)))}\n") (exitCodeOf 0))
+      (fold natStep (pair 0 "") (rtNat args 310000))
+
+def foldGcNat : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv runNatFold)
+    onInt
+
+-- 2. Long foldList with step temporaries (400 elements, 16 KiB per step).
+def emptyIntList : List Int := nil
+
+def mkIntListStep : Prod Int (List Int) -> Prod Int (List Int) :=
+  fun (st : Prod Int (List Int)) =>
+    pair (intAdd (first st) 1) (cons (first st) (second st))
+
+def foldListStep : Int -> Prod Int Int -> Prod Int Int :=
+  fun (x : Int) (acc : Prod Int Int) =>
+    boolIf (intLt 0 (burn16k (intBytes x)))
+      (pair (intAdd (first acc) 1) (intAdd (second acc) (intMul (first acc) x)))
+      acc
+
+def runListFold : List Bytes -> Script ExitCode :=
+  fun (args : List Bytes) =>
+    (fun (xs : List Int) =>
+      (fun (res : Prod Int Int) =>
+        say (textToBytes "list:{intToText (first res)}:{intToText (second res)}\n") (exitCodeOf 0))
+        (fold foldListStep (pair 1 0) xs))
+      (second (fold mkIntListStep (pair 1 emptyIntList) (rtNat args 400)))
+
+def foldGcList : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv runListFold)
+    onInt
+
+-- 3. Long mapFold with step temporaries (120 entries, 64 KiB per step).
+def emptyIntMap : Map Int Int := mapEmpty
+
+def mkMapStep : Prod Int (Map Int Int) -> Prod Int (Map Int Int) :=
+  fun (st : Prod Int (Map Int Int)) =>
+    pair (intAdd (first st) 1) (mapInsert (second st) (first st) (intAdd (intMul (first st) 7) 3))
+
+def mapFoldStep : Int -> Int -> Prod Int Int -> Prod Int Int :=
+  fun (k : Int) (v : Int) (acc : Prod Int Int) =>
+    boolIf (intLt 0 (burn64k (intBytes v)))
+      (pair (intAdd (first acc) 1) (intAdd (second acc) (intAdd k v)))
+      acc
+
+def runMapFold : List Bytes -> Script ExitCode :=
+  fun (args : List Bytes) =>
+    (fun (mp : Map Int Int) =>
+      (fun (res : Prod Int Int) =>
+        say (textToBytes "map:{intToText (first res)}:{intToText (second res)}\n") (exitCodeOf 0))
+        (mapFold mapFoldStep (pair 0 0) mp))
+      (second (fold mkMapStep (pair 1 emptyIntMap) (rtNat args 120)))
+
+def foldGcMap : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv runMapFold)
+    onInt
+
+-- 4. Nested folds with captured outer locals and closures.
+def runInner : Nat -> Int -> (Int -> Int) -> Text -> Int :=
+  fun (steps : Nat) (base : Int) (fn : Int -> Int) (lbl : Text) =>
+    fold
+      (fun (acc : Int) =>
+        boolIf (intLt 0 (burn64k (textToBytes lbl)))
+          (intAdd (fn acc) base)
+          acc)
+      0
+      steps
+
+def outerStep : Nat -> Prod Int (Prod Text (Int -> Int)) -> Prod Int (Prod Text (Int -> Int)) :=
+  fun (innerSteps : Nat) (st : Prod Int (Prod Text (Int -> Int))) =>
+    (fun (n : Int) (lbl : Text) (fn : Int -> Int) =>
+      (fun (inner : Int) =>
+        boolIf (intLt 0 (burn64k (textToBytes lbl)))
+          (pair (intAdd n inner) (pair (textConcat "o" (intToText (natToInt (textByteLen lbl)))) (fun (x : Int) => intAdd x 1)))
+          st)
+        (runInner innerSteps 2 fn lbl))
+      (first st) (first (second st)) (second (second st))
+
+def runNested : List Bytes -> Script ExitCode :=
+  fun (args : List Bytes) =>
+    (fun (res : Prod Int (Prod Text (Int -> Int))) =>
+      say (textToBytes "nested:{intToText (first res)}:{first (second res)}:{intToText (second (second res) 10)}\n") (exitCodeOf 0))
+      (fold (outerStep (rtNat args 40)) (pair 0 (pair "seed" (fun (x : Int) => intAdd x 1))) (rtNat args 40))
+
+def foldGcNested : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv runNested)
+    onInt
+
+-- 5. Growing list accumulator (O(N), 6000 elements with 16 KiB step temporaries).
+def growStep : Prod Int (List Int) -> Prod Int (List Int) :=
+  fun (st : Prod Int (List Int)) =>
+    boolIf (intLt 0 (burn16k (intBytes (first st))))
+      (pair (intAdd (first st) 1) (cons (first st) (second st)))
+      st
+
+def sumList : List Int -> Int :=
+  fun (xs : List Int) => fold (fun (x : Int) (acc : Int) => intAdd x acc) 0 xs
+
+def runGrow : List Bytes -> Script ExitCode :=
+  fun (args : List Bytes) =>
+    (fun (xs : List Int) =>
+      say (textToBytes "grow:{intToText (natToInt (listLen xs))}:{intToText (sumList xs)}\n") (exitCodeOf 0))
+      (second (fold growStep (pair 1 emptyIntList) (rtNat args 6000)))
+
+def foldGcGrow : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv runGrow)
+    onInt
+
+-- 6. Compacting folds returning closure, Script, Json, Map, and Bytes.
+def foldClos : Nat -> Int -> Int :=
+  fun (n : Nat) =>
+    second
+      (fold
+        (fun (st : Prod Int (Int -> Int)) =>
+          boolIf (intLt 0 (burn64k (intBytes (first st))))
+            (pair (intAdd (first st) 1) (fun (x : Int) => intAdd x (intAdd (first st) 1)))
+            st)
+        (pair 0 (fun (x : Int) => x))
+        n)
+
+def foldScript : Nat -> Script Unit :=
+  fun (n : Nat) =>
+    second
+      (fold
+        (fun (st : Prod Int (Script Unit)) =>
+          boolIf (intLt 0 (burn64k (intBytes (first st))))
+            (pair (intAdd (first st) 1) (writeLine (bytesConcat b"sc:" (intBytes (intAdd (first st) 1)))))
+            st)
+        (pair 0 (scriptPure Unit unit))
+        n)
+
+def foldJson : Nat -> Json :=
+  fun (n : Nat) =>
+    second
+      (fold
+        (fun (st : Prod Int Json) =>
+          boolIf (intLt 0 (burn64k (intBytes (first st))))
+            (pair (intAdd (first st) 1)
+              (resultCase JsonErr Json Json
+                (fun (_ : JsonErr) => second st)
+                (fun (j : Json) => j)
+                (jsonParse "\{\"v\":{intToText (intAdd (first st) 1)}}")))
+            st)
+        (pair 0 (jsonInt 0))
+        n)
+
+def emptyTextMap : Map Text Int := mapEmpty
+
+def foldMapRes : Nat -> Map Text Int :=
+  fun (n : Nat) =>
+    second
+      (fold
+        (fun (st : Prod Int (Map Text Int)) =>
+          boolIf (intLt 0 (burn64k (intBytes (first st))))
+            (pair (intAdd (first st) 1) (mapInsert (second st) "k{intToText (first st)}" (intAdd (first st) 100)))
+            st)
+        (pair 0 emptyTextMap)
+        n)
+
+def foldBytesRes : Nat -> Bytes :=
+  fun (n : Nat) =>
+    second
+      (fold
+        (fun (st : Prod Int Bytes) =>
+          boolIf (intLt 0 (burn64k (intBytes (first st))))
+            (pair (intAdd (first st) 1) (bytesConcat b"bytes:" (intBytes (intAdd (first st) 1))))
+            st)
+        (pair 0 b"init")
+        n)
+
+def jsonValOf : Json -> Int :=
+  fun (j : Json) =>
+    option 0 (fun (v : Json) => option 0 (fun (n : Int) => n) (jsonAsInt v)) (jsonField j "v")
+
+def runKinds : List Bytes -> Script ExitCode :=
+  fun (args : List Bytes) =>
+    (fun (n : Nat) =>
+      (fun (fn : Int -> Int) (sc : Script Unit) (js : Json) (mp : Map Text Int) (bs : Bytes) =>
+        (fun (mv : Int) =>
+          scriptBind Unit ExitCode sc (fun (_ : Unit) =>
+            say
+              (bytesConcat
+                (textToBytes "kinds:{intToText (fn 7)}:{intToText (jsonValOf js)}:{intToText mv}:")
+                (bytesConcat bs b"\n"))
+              (exitCodeOf 0)))
+          (option 0 (fun (v : Int) => v) (mapLookup mp "k39")))
+        (foldClos n) (foldScript n) (foldJson n) (foldMapRes n) (foldBytesRes n))
+      (rtNat args 40)
+
+def foldGcKinds : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv runKinds)
+    onInt
+
+-- 7. Def first used inside a compacting fold and used again after it.
+def lazyFoldDef : Prod Text Int :=
+  pair (textConcat "lazy-" (textConcat "def-" "ok")) 42
+
+def runDefFold : List Bytes -> Script ExitCode :=
+  fun (args : List Bytes) =>
+    (fun (inFold : Prod Int Text) =>
+      say (textToBytes "def:{intToText (first inFold)}:{second inFold}:{first lazyFoldDef}:{intToText (second lazyFoldDef)}\n") (exitCodeOf 0))
+      (fold
+        (fun (acc : Prod Int Text) =>
+          boolIf (intLt 0 (burn64k (textToBytes (first lazyFoldDef))))
+            (pair (intAdd (first acc) (second lazyFoldDef)) (first lazyFoldDef))
+            acc)
+        (pair 0 "")
+        (rtNat args 60))
+
+def foldGcDef : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv runDefFold)
+    onInt
+
+-- 8. Pattern made before a fold and first compiled inside it.
+def patHitLen : Pattern Text -> Text -> Int :=
+  fun (p : Pattern Text) (t : Text) =>
+    option 0 (fun (m : Text) => natToInt (textByteLen m)) (patMatchWhole p t)
+
+def runPatFold : Nat -> Pattern Text -> Script ExitCode :=
+  fun (n : Nat) (p : Pattern Text) =>
+    (fun (inside : Int) =>
+      (fun (after : Text) =>
+        say (textToBytes "pat:{intToText inside}:{after}\n") (exitCodeOf 0))
+        (option "miss" (fun (m : Text) => m) (patMatchWhole p "k=789")))
+      (fold
+        (fun (acc : Int) =>
+          boolIf (intLt 0 (burn64k (intBytes acc)))
+            (intAdd acc (patHitLen p "k=123"))
+            acc)
+        0
+        n)
+
+def foldGcPat : Entry :=
+  entryOf 0 0
+    (scriptBind (List Bytes) ExitCode argv
+      (fun (args : List Bytes) =>
+        runPatFold (rtNat args 60)
+          (skipThen (literal (textConcat (boolIf (intEq (natToInt (listLen args)) 0) "k" "x") "=")) (matched (oneOrMore digit)))))
+    onInt
+
+-- 9. Serve row with a compacting fold in each step.
+def serveFoldWork : Bytes -> Int :=
+  fun (line : Bytes) =>
+    (fun (n : Nat) (p : Pattern Text) =>
+      fold
+        (fun (acc : Int) =>
+          boolIf (intLt 0 (burn64k line))
+            (intAdd acc (intAdd (natToInt (bytesLen line)) (patHitLen p "v=99")))
+            acc)
+        0
+        n)
+      (option 0 (fun (k : Nat) => k) (intToNat (intAdd 60 (intSub (natToInt (bytesLen line)) (natToInt (bytesLen line))))))
+      (skipThen (literal (textConcat "v" "=")) (matched (oneOrMore digit)))
+
+def foldGcServe : Serve :=
+  serveOf 4096 4 (frameLines 32) 1024
+    (pack (Prod Int Text)
+      (pair (pair 0 "")
+        (pair
+          (fun (s : Prod Int Text) (f : StdinFrame) =>
+            (fun (line : Bytes) =>
+              (fun (w : Int) (lbl : Text) =>
+                scriptBind Unit (Sum ExitCode (Prod Int Text))
+                  (writeLine (bytesConcat line (bytesConcat b":" (intBytes w))))
+                  (fun (_ : Unit) =>
+                    scriptPure (Sum ExitCode (Prod Int Text))
+                      (inr (pair (intAdd (first s) w) (textConcat (second s) (textConcat "," lbl))))))
+                (serveFoldWork line)
+                (option "?" (fun (t : Text) => t) (bytesToText line)))
+              (fold (fun (b : Bytes) => b) b"over" f))
+          (fun (s : Prod Int Text) (_ : StdinEnd) =>
+            scriptBind Unit ExitCode
+              (writeLine (textToBytes "serve:{intToText (first s)}{second s}"))
+              (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0))))))
+    onInt

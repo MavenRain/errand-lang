@@ -43,5 +43,7 @@ void ev_bytes_copy(unsigned char *dst, const unsigned char *src, size_t len);
 const unsigned char *ev_bytes_at(const Value *v, size_t pos);
 int ev_gmap_cmp(const Value *a, const Value *b, int *out);
 int ev_gmap_find(const Value *map, const Value *key, uint32_t *pos, int *found);
+void ev_fold_begin(Machine *m, FoldGc *g);
+const Value *ev_fold_step(Machine *m, FoldGc *g, const Value *acc);
 
 #endif

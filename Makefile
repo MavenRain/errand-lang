@@ -53,7 +53,7 @@ TCC_HOME ?= $(HOME)/.local
 TCC_LIB ?= $(TCC_HOME)/lib/libtcc.a
 TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
-.PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins
+.PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins ports-diff
 
 build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool build/mcptool build/mcp.tcc.o build/fmttool build/fmt.tcc.o build/checkjsontool build/check_json.tcc.o build/toktool $(RT_LIB) $(RT_FAULT_LIB)
 
@@ -348,6 +348,9 @@ check: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool
 
 tokens-twins: build/langc
 	sh test/tokens-twins.sh
+
+ports-diff: build/langc $(RT_LIB)
+	build/langc run ports/runner.lang main
 
 clean:
 	rm -rf build

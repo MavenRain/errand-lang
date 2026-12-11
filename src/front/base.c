@@ -156,6 +156,85 @@ int arena_after_mark(const Arena *arena, const ArenaMark *mark, const void *ptr)
   return 0;
 }
 
+int arena_hole_open(Arena *arena, const ArenaMark *mark, const ArenaMark *keep, size_t need, ArenaHole *hole) {
+  size_t aligned;
+  unsigned char *reserve_end;
+  unsigned char *temp_low;
+  unsigned char *temp_high;
+  size_t head_avail;
+  size_t gap;
+  void *block;
+
+  if (arena == NULL || mark == NULL || keep == NULL || hole == NULL || need == 0u)
+    return 0;
+  if (arena->reserve == NULL || mark->reserve == NULL)
+    return 0;
+  if (keep->head == NULL || keep->head == mark->head || !keep->head->reserved)
+    return 0;
+  aligned = (need + 15u) & ~(size_t)15u;
+  if (aligned < need)
+    return 0;
+  if (mark->used_bytes > arena->limit_bytes)
+    return 0;
+  if (mark->head != NULL && (mark->head_used > mark->head->size || mark->head->used < mark->head_used))
+    return 0;
+
+  reserve_end = mark->reserve + mark->reserve_left;
+  if ((uintptr_t)keep->head < (uintptr_t)mark->reserve ||
+      (uintptr_t)keep->head >= (uintptr_t)reserve_end)
+    return 0;
+  if (keep->head_used > keep->head->size)
+    return 0;
+  if ((size_t)(reserve_end - (unsigned char *)keep->head) < sizeof(ArenaChunk) + keep->head->size)
+    return 0;
+
+  temp_low = (unsigned char *)keep->head + sizeof(ArenaChunk) + keep->head_used;
+  temp_high = arena->reserve;
+  if ((uintptr_t)temp_high < (uintptr_t)temp_low ||
+      (uintptr_t)temp_high > (uintptr_t)reserve_end)
+    return 0;
+
+  gap = (size_t)(temp_low - mark->reserve);
+  head_avail = mark->head != NULL ? (mark->head->size - mark->head_used) : 0u;
+  if (head_avail < aligned) {
+    size_t chunk_size = aligned > ARENA_CHUNK_BYTES ? aligned : ARENA_CHUNK_BYTES;
+    if (chunk_size > arena->limit_bytes - mark->used_bytes)
+      return 0;
+    if (gap < sizeof(ArenaChunk) || chunk_size > gap - sizeof(ArenaChunk))
+      return 0;
+  }
+
+  if (mark->head != NULL && mark->head->used > mark->head_used) {
+    memset(mark->head->data + mark->head_used, 0, mark->head->used - mark->head_used);
+    mark->head->used = mark->head_used;
+  }
+  if (gap > 0u)
+    memset(mark->reserve, 0, gap);
+
+  arena->head = mark->head;
+  arena->used_bytes = mark->used_bytes;
+  arena->reserve = mark->reserve;
+  arena->reserve_left = gap;
+
+  block = arena_alloc(arena, aligned);
+  if (block == NULL)
+    return 0;
+
+  hole->block = (unsigned char *)block;
+  hole->temp_low = temp_low;
+  hole->temp_high = temp_high;
+  hole->reserve_end = reserve_end;
+  return 1;
+}
+
+void arena_hole_close(Arena *arena, const ArenaHole *hole) {
+  if (arena == NULL || hole == NULL)
+    return;
+  if (hole->temp_high > hole->temp_low)
+    memset(hole->temp_low, 0, (size_t)(hole->temp_high - hole->temp_low));
+  arena->reserve_left = (size_t)(hole->reserve_end - arena->reserve);
+}
+
 void diag_init(Diag *diag) {
   memset(diag, 0, sizeof *diag);
 }

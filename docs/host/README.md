@@ -244,7 +244,7 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   `rt_*` plus `memcpy`, `memmove`, `memset`) before `run_reserve`.
   Single-entry `langc build` compiles with `TCC_OUTPUT_EXE` and links
   `build/rt/librt.a` (clean) or `build/rt/librt-fault.a` (fault shims,
-  `langc-fault` only); `src/run/rt_main.c` verifies `RT_ABI_VERSION 4u`
+  `langc-fault` only); `src/run/rt_main.c` verifies `RT_ABI_VERSION 5u`
   (`meta[8]`).
 
 ## Domain slot
@@ -285,11 +285,11 @@ how to replace the sample domain.
 | `sqlite:` / `libtcc:` / `hash:` / `tls:` `PROBE OK` | all 4 host capability probes pass (`probe/`) |
 | `db rows: 37 checked` | all 37 codebase database gate rows pass (`dbtool`, `add`, `export`, `rename`, 8 `query` forms, faults) |
 | `arm table: 55 checked (36 arms, 5 capOver, 14 codes)` | every fault arm, `capOver` and runner code (including `RUN_STATE`) is covered in `test/run/` |
-| `run vectors: 153 checked (16 files, 10 peak)` | all 153 `test/run/` vectors pass with 10 peak RSS checks |
-| `run engines: 152 both-engine rows, 0 mismatches, 1 eval-only kan rows` | native and eval engines match byte-for-byte on 152 rows (`runStuck` is eval-only, Q-S6-12 (a)) |
-| `run built: 151 exes passed, 2 refusals, 0 mismatches (5 peak)` | standalone `langc build` exes pass 151 vectors + 2 build refusals (5 peak checks) |
-| `build c99 ub: 151/151 entries passed` | `build/ubtool` accepts all 151 standalone `--c99` outputs |
-| `run ubsan: 151/151 exes passed, 0 reports, 0 mismatches` | strict UBSan passes on all 151 standalone run executables |
+| `run vectors: 162 checked (17 files, 14 peak)` | all 162 `test/run/` vectors pass with 14 peak RSS checks |
+| `run engines: 161 both-engine rows, 0 mismatches, 1 eval-only kan rows` | native and eval engines match byte-for-byte on 161 rows (`runStuck` is eval-only, Q-S6-12 (a)) |
+| `run built: 160 exes passed, 2 refusals, 0 mismatches (7 peak)` | standalone `langc build` exes pass 160 vectors + 2 build refusals (7 peak checks) |
+| `build c99 ub: 160/160 entries passed` | `build/ubtool` accepts all 160 standalone `--c99` outputs |
+| `run ubsan: 160/160 exes passed, 0 reports, 0 mismatches` | strict UBSan passes on all 160 standalone run executables |
 | `run start: test/run/fs.lang fsGlobStar, median N us` | median `langc run` libtcc compile/relocate time (5573 us in S7 U8; 1719 us in S6 U8) |
 | `rt archive: librt.a + librt-fault.a ok` | ELF runtime archives verified (`check-rt-nm` + `langc build` smoke) |
 | `db run/build: 32/32 checks passed` | `--db PATH run` and `--db PATH build` (`Entry` and `Serve`, names, >= 4 hex prefixes, unnamed closures, refusals, UB scans) |

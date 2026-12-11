@@ -825,12 +825,14 @@ const Value *ops_map_fold(Machine *m, const Value *const *a, uint32_t n) {
   const Value *map = a[2];
   const Value *out;
   const Value *acc;
+  FoldGc gc;
   uint32_t i;
   if (ev_blocked(m, map, OP_MAP_FOLD, 0, 0, a, n, &out))
     return out;
   if (!val_is(map, OP_GMAP_OF) || map->argc % 2u != 0u)
     return ev_internal(m, "a mapFold of a value that is not a map");
   acc = a[1];
+  ev_fold_begin(m, &gc);
   for (i = map->argc; i >= 2u && acc != NULL; i -= 2u) {
     const Value *step;
     if (!ev_spend(m, 1))
@@ -842,6 +844,8 @@ const Value *ops_map_fold(Machine *m, const Value *const *a, uint32_t n) {
     if (step == NULL)
       return NULL;
     acc = apply_value(m, step, acc);
+    if (acc != NULL)
+      acc = ev_fold_step(m, &gc, acc);
   }
   return acc;
 }

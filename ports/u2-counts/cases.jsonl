@@ -1,0 +1,6 @@
+{"id":"real-u2","mode":"raw","argv":["ports/u2-counts/fixtures/gate-u2.log","{OUT}"],"stdin":"","env":{"U2_COUNTS_WORK":"ports/u2-counts/fixtures"},"check_out":true}
+{"id":"real-close","mode":"raw","argv":["ports/u2-counts/fixtures/gate-close.log","{OUT}"],"stdin":"","env":{"U2_COUNTS_WORK":"ports/u2-counts/fixtures"},"check_out":true}
+{"id":"syn-missing","mode":"raw","argv":["ports/u2-counts/fixtures/missing-key.log","{OUT}"],"stdin":"","env":{"U2_COUNTS_WORK":"ports/u2-counts/fixtures"},"check_out":true}
+{"id":"syn-dup","mode":"raw","argv":["ports/u2-counts/fixtures/duplicate-key.log","{OUT}"],"stdin":"","env":{"U2_COUNTS_WORK":"ports/u2-counts/fixtures"},"check_out":true}
+{"id":"syn-extra-diff","mode":"raw","argv":["ports/u2-counts/fixtures/extra-and-diff.log","{OUT}"],"stdin":"","env":{"U2_COUNTS_WORK":"ports/u2-counts/fixtures"},"check_out":true}
+{"id":"syn-empty","mode":"raw","argv":["ports/u2-counts/fixtures/empty.log","{OUT}"],"stdin":"","env":{"U2_COUNTS_WORK":"ports/u2-counts/fixtures"},"check_out":true}

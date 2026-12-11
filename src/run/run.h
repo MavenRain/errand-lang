@@ -191,6 +191,10 @@ uint32_t run_stdio_code(int e);
    sharing, so the caller can rewind the arena and world to MARK (S7 U5).
    Returns the copied root, or NULL after calling run_fail. */
 const Value *run_state_copy(RunState *r, const ArenaMark *mark, const Value *root);
+/* Compacts live fold values (ACC and post-mark def values) into one block at
+   G->mark in a reserved-slice arena (S9 U3, Q-S9-12 (b)). Soft failures leave
+   the arena unchanged, double G->limit, and return ACC. */
+const Value *run_fold_compact(Machine *m, FoldGc *g, const Value *acc);
 
 /* Command count and interrupt state (sections 4.3 and 4.5).
    run_count_command counts one complete command: commands_done + 1 in

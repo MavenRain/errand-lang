@@ -382,6 +382,10 @@ static void run_cleanup(RunState *r) {
     r->wake_pipe[1] = -1;
   }
   world_release(&r->world);
+  if (r->m != NULL) {
+    r->m->fold_gc = NULL;
+    r->m->pat_log = NULL;
+  }
   if (r->reserve_base != NULL) {
     arena_unreserve(r->m->arena);
     (void)munmap(r->reserve_base, r->reserve_len);
@@ -925,6 +929,7 @@ static int run_serve_loop(RunState *r, const Value *serve_val) {
   ArenaMark am;
   size_t wm;
   const struct GlueRec *glue0;
+  const struct PatLog *pat_log0;
   int rc = 0;
 
   if (!val_is(frame_spec, OP_CTOR) || frame_spec->argc != 1u ||
@@ -949,6 +954,7 @@ static int run_serve_loop(RunState *r, const Value *serve_val) {
   am = arena_mark(m->arena);
   wm = world_mark(&r->world);
   glue0 = m->glue_recs;
+  pat_log0 = m->pat_log;
   m->reclaim_mark = &am;
 
   for (;;) {
@@ -994,6 +1000,7 @@ static int run_serve_loop(RunState *r, const Value *serve_val) {
         m->defs[i].value = NULL;
     }
     m->glue_recs = glue0;
+    m->pat_log = pat_log0;
     arena_rewind(m->arena, am);
     if (!world_rewind(&r->world, wm)) {
       rc = run_fail(r, CODE_RUN_INTERNAL, 125, "cannot rewind the world ledger");
@@ -1001,6 +1008,7 @@ static int run_serve_loop(RunState *r, const Value *serve_val) {
     }
     state = next;
   }
+  m->pat_log = pat_log0;
   m->reclaim_mark = NULL;
   return rc;
 }
@@ -1054,6 +1062,8 @@ static int run_main(Machine *m, uint32_t idx, const char *name, uint64_t budget,
   /* Start step 6: the reservation of section 5.4. */
   if (!run_reserve(&r))
     return run_fail(&r, CODE_RUN_RESERVE, 126, "cannot reserve the memory bound");
+  m->fold_gc = run_fold_compact;
+  m->pat_log = NULL;
 
   /* Start step 7: closed stdio streams, wake pipe, SIGPIPE disposition. */
   if (!init_start_streams_and_pipe(&r)) {
