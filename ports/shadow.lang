@@ -1,0 +1,80 @@
+-- Generic shadow runner for S9 hook ports (design.md section 6).
+-- CLI: shadow LOG NEWEXE OLDCMD...
+-- Runs OLDCMD and NEWEXE on the same stdin and env, passes through OLDCMD stdout/stderr/exit
+-- unchanged, and appends one JSONL record to LOG on any disagreement or fault arm.
+
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def miss : (A : Type 0) -> Option A := fun (A : Type 0) => none
+
+def emptyObj : Map Text Json := mapEmpty
+
+def natEqB : Nat -> Nat -> Bool := fun (a b : Nat) => intEq (natToInt a) (natToInt b)
+
+def twentySec : Duration := durationOf 20000000000
+
+def emptyBytesList : List Bytes := nil
+
+def tailBytes : List Bytes -> List Bytes := fun (xs : List Bytes) => second (fold (fun (x : Bytes) (acc : Prod (List Bytes) (List Bytes)) => pair (cons x (first acc)) (first acc)) (pair emptyBytesList emptyBytesList) xs)
+
+def dropTwo : List Bytes -> List Bytes := fun (xs : List Bytes) => tailBytes (tailBytes xs)
+
+def parseJsonBytes : Bytes -> Option Json := fun (b : Bytes) => option (miss Json) (fun (t : Text) => resultCase JsonErr Json (Option Json) (fun (_ : JsonErr) => miss Json) some (jsonParse t)) (bytesToText b)
+
+def shadowOutEq : Bytes -> Bytes -> Bool := fun (a b : Bytes) => boolIf (boolAnd (natEqB (bytesLen a) 0) (natEqB (bytesLen b) 0)) true (option (bytesEq a b) (fun (ja : Json) => option (bytesEq a b) (fun (jb : Json) => textEq (jsonPrint ja) (jsonPrint jb)) (parseJsonBytes b)) (parseJsonBytes a))
+
+def mismatchKind : Nat -> Nat -> Bytes -> Bytes -> Option Text := fun (oldCode newCode : Nat) (oldOut newOut : Bytes) => (fun (codeSame outSame : Bool) => boolIf (boolAnd codeSame outSame) (miss Text) (boolIf codeSame (some "stdout-mismatch") (boolIf outSame (some "exit-mismatch") (some "exit-and-stdout-mismatch")))) (natEqB oldCode newCode) (shadowOutEq oldOut newOut)
+
+def bytesSnippet : Bytes -> Text := fun (b : Bytes) => option "hex:{hexEncode (bytesSlice b 0 512)}" (fun (t : Text) => boolIf (intLe (natToInt (textLen t)) 2048) t "{textSlice t 0 2048}...[truncated]") (bytesToText b)
+
+def optNatJson : Option Nat -> Json := fun (on : Option Nat) => option jsonNull (fun (n : Nat) => jsonInt (natToInt n)) on
+
+def jIns : Text -> Json -> Map Text Json -> Map Text Json := fun (k : Text) (v : Json) (mp : Map Text Json) => mapInsert mp k v
+
+def mkLogLine : Text -> Option Nat -> Option Nat -> Bytes -> Bytes -> Bytes -> Bytes -> Text := fun (kind : Text) (oldExit newExit : Option Nat) (oldOut newOut newErr rawIn : Bytes) => jsonPrint (jsonObject (jIns "kind" (jsonText kind) (jIns "old_exit" (optNatJson oldExit) (jIns "new_exit" (optNatJson newExit) (jIns "old_stdout" (jsonText (bytesSnippet oldOut)) (jIns "new_stdout" (jsonText (bytesSnippet newOut)) (jIns "new_stderr" (jsonText (bytesSnippet newErr)) (jIns "payload_sha256" (jsonText (hexEncode (sha256ToBytes (sha256 rawIn)))) (jIns "payload" (jsonText (bytesSnippet rawIn)) emptyObj)))))))))
+
+def appendLog : Bytes -> Text -> Script Unit := fun (logPathB : Bytes) (line : Text) => option (scriptPure Unit unit) (fun (fp : FsPath) => scriptBind (Result FsErr Unit) Unit (fsAppend fp (textToBytes "{line}\n")) (fun (_ : Result FsErr Unit) => scriptPure Unit unit)) (fsPath logPathB)
+
+def writeIfNonEmpty : (Bytes -> Script (Result StdioErr Unit)) -> Bytes -> Script Unit := fun (wr : Bytes -> Script (Result StdioErr Unit)) (b : Bytes) => boolIf (natEqB (bytesLen b) 0) (scriptPure Unit unit) (scriptBind (Result StdioErr Unit) Unit (wr b) (fun (_ : Result StdioErr Unit) => scriptPure Unit unit))
+
+def emitOld : Nat -> Bytes -> Bytes -> Script ExitCode := fun (oldCode : Nat) (oldOut oldErr : Bytes) => scriptBind Unit ExitCode (writeIfNonEmpty writeStdout oldOut) (fun (_ : Unit) => scriptBind Unit ExitCode (writeIfNonEmpty writeStderr oldErr) (fun (_ : Unit) => scriptPure ExitCode (exitCodeClamp oldCode)))
+
+def failOpenLog : Bytes -> Text -> Bytes -> Script ExitCode := fun (logPathB : Bytes) (kind : Text) (rawIn : Bytes) => scriptBind Unit ExitCode (appendLog logPathB (mkLogLine kind (miss Nat) (miss Nat) b"" b"" b"" rawIn)) (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0))
+
+def logNewFault : Bytes -> Text -> Nat -> Bytes -> Bytes -> Bytes -> Bytes -> Script Unit := fun (logPathB : Bytes) (kind : Text) (oldCode : Nat) (oldOut newOut newErr rawIn : Bytes) => appendLog logPathB (mkLogLine kind (some oldCode) (miss Nat) oldOut newOut newErr rawIn)
+
+def runNewAndCompare : Bytes -> Bytes -> Nat -> Bytes -> Bytes -> Bytes -> Script ExitCode := fun (logPathB newExe : Bytes) (oldCode : Nat) (oldOut oldErr rawIn : Bytes) => option (scriptBind Unit ExitCode (logNewFault logPathB "new-bad-spec" oldCode oldOut b"" b"" rawIn) (fun (_ : Unit) => emitOld oldCode oldOut oldErr)) (fun (spNew : CmdSpec) => scriptBind ProcResult ExitCode (procRun spNew rawIn) (fun (rn : ProcResult) => scriptBind Unit ExitCode (fold (fun (newCode : Nat) (newOut newErr : Bytes) => option (scriptPure Unit unit) (fun (kind : Text) => appendLog logPathB (mkLogLine kind (some oldCode) (some newCode) oldOut newOut newErr rawIn)) (mismatchKind oldCode newCode oldOut newOut)) (fun (_ : Nat) (newOut newErr : Bytes) => logNewFault logPathB "new-signal" oldCode oldOut newOut newErr rawIn) (fun (_ : FsErr) => logNewFault logPathB "new-spawn" oldCode oldOut b"" b"" rawIn) (fun (newOut newErr : Bytes) => logNewFault logPathB "new-timeout" oldCode oldOut newOut newErr rawIn) (logNewFault logPathB "new-over" oldCode oldOut b"" b"" rawIn) rn) (fun (_ : Unit) => emitOld oldCode oldOut oldErr))) (cmdSpec [newExe] twentySec 262144 65536)
+
+def runShadow : Bytes -> Bytes -> List Bytes -> Bytes -> Script ExitCode := fun (logPathB newExe : Bytes) (oldCmd : List Bytes) (rawIn : Bytes) => option (failOpenLog logPathB "old-bad-spec" rawIn) (fun (spOld : CmdSpec) => scriptBind ProcResult ExitCode (procRun spOld rawIn) (fun (ro : ProcResult) => fold (fun (oldCode : Nat) (oldOut oldErr : Bytes) => runNewAndCompare logPathB newExe oldCode oldOut oldErr rawIn) (fun (_ : Nat) (_ _ : Bytes) => failOpenLog logPathB "old-signal" rawIn) (fun (_ : FsErr) => failOpenLog logPathB "old-spawn" rawIn) (fun (_ _ : Bytes) => failOpenLog logPathB "old-timeout" rawIn) (failOpenLog logPathB "old-over" rawIn) ro)) (cmdSpec oldCmd twentySec 262144 65536)
+
+def runWithArgs : Bytes -> Bytes -> List Bytes -> Script ExitCode := fun (logPathB newExe : Bytes) (oldCmd : List Bytes) => boolIf (natEqB (listLen oldCmd) 0) (scriptPure ExitCode (exitCodeOf 0)) (scriptBind (Capped StdioErr Bytes) ExitCode (readStdin 4194304) (fun (sr : Capped StdioErr Bytes) => fold (runShadow logPathB newExe oldCmd) (failOpenLog logPathB "stdin-cap-over" b"") (fun (_ : StdioErr) => failOpenLog logPathB "stdin-err" b"") sr))
+
+def main : Entry := entryOf 6291456 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (scriptPure ExitCode (exitCodeOf 0)) (fun (logPathB : Bytes) => option (scriptPure ExitCode (exitCodeOf 0)) (fun (newExe : Bytes) => runWithArgs logPathB newExe (dropTwo args)) (listGet args 1)) (listGet args 0))) onInt
+
+-- === Path laws (proof-driven, unchanged from RED) ===
+
+def lawShadowOutBothEmpty : Path Bool (shadowOutEq b"" b"") true := refl
+
+def lawShadowOutJsonKeyOrder : Path Bool (shadowOutEq b"{\"a\": 1, \"b\": 2}\n" b"{\"b\":2,\"a\":1}\n") true := refl
+
+def lawShadowOutJsonMismatch : Path Bool (shadowOutEq b"{\"a\":1}" b"{\"a\":2}") false := refl
+
+def lawShadowOutRawEq : Path Bool (shadowOutEq b"plain text\n" b"plain text\n") true := refl
+
+def lawShadowOutRawNe : Path Bool (shadowOutEq b"plain a" b"plain b") false := refl
+
+def lawShadowOutEmptyVsNon : Path Bool (shadowOutEq b"" b"{}") false := refl
+
+def lawMismatchKindExit : Path (Option Text) (mismatchKind 0 1 b"ok" b"ok") (some "exit-mismatch") := refl
+
+def lawMismatchKindStdout : Path (Option Text) (mismatchKind 0 0 b"{\"a\":1}" b"{\"a\":2}") (some "stdout-mismatch") := refl
+
+def lawMismatchKindBoth : Path (Option Text) (mismatchKind 0 2 b"a" b"b") (some "exit-and-stdout-mismatch") := refl
+
+def lawMismatchKindMatch : Path (Option Text) (mismatchKind 0 0 b"{\"a\": 1}" b"{\"a\":1}") (miss Text) := refl
+
+def lawDropTwo : Path (List Bytes) (dropTwo [b"a", b"b", b"c", b"d"]) [b"c", b"d"] := refl
+
+def lawDropTwoShort : Path (List Bytes) (dropTwo [b"a", b"b"]) nil := refl
+
+def lawLogLineValidJson : Path Bool (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false) (fun (_ : Json) => true) (jsonParse (mkLogLine "stdout-mismatch" (some 0) (some 0) b"{\"a\":1}" b"{\"a\":2}" b"" b"{}"))) true := refl

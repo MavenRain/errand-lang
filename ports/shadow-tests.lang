@@ -1,0 +1,42 @@
+-- Hermetic self-tests for ports/shadow.lang (zero python3, 7/7 checks).
+-- Pure effect test harness (no pure logic for Path laws).
+
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def natEqB : Nat -> Nat -> Bool := fun (a b : Nat) => intEq (natToInt a) (natToInt b)
+
+def tenSec : Duration := durationOf 10000000000
+
+def die : Text -> Script ExitCode := fun (msg : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr (textToBytes "FAIL shadow tests: {msg}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 1))
+
+def done : Script ExitCode := scriptBind (Result StdioErr Unit) ExitCode (writeStdout b"shadow tests: 7/7 passed\n") (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r))
+
+def hasText : Text -> Text -> Bool := fun (needle hay : Text) => option false (fun (_ : Nat) => true) (textFind needle hay)
+
+def runShadowCase : Text -> List Bytes -> Bytes -> Nat -> Bytes -> Script ExitCode -> Script ExitCode := fun (label : Text) (cmd : List Bytes) (inp : Bytes) (wantRc : Nat) (wantOut : Bytes) (next : Script ExitCode) => option (die "{label}: bad spec") (fun (sp : CmdSpec) => scriptBind ProcResult ExitCode (procRun sp inp) (fun (r : ProcResult) => fold (fun (code : Nat) (outB _ : Bytes) => boolIf (boolAnd (natEqB code wantRc) (bytesEq outB wantOut)) next (die "{label}: rc={intToText (natToInt code)} (want {intToText (natToInt wantRc)}) outLen={intToText (natToInt (bytesLen outB))} (want {intToText (natToInt (bytesLen wantOut))})")) (fun (_ : Nat) (_ _ : Bytes) => die "{label}: sig") (fun (_ : FsErr) => die "{label}: spawn") (fun (_ _ : Bytes) => die "{label}: timeout") (die "{label}: over") r)) (cmdSpec cmd tenSec 65536 16384)
+
+def checkLogAbsent : Text -> Script ExitCode -> Script ExitCode := fun (logP : Text) (next : Script ExitCode) => option (die "bad log path") (fun (fp : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead fp 65536) (fun (c : Capped FsErr Bytes) => fold (fun (_ : Bytes) => die "log file should not exist yet") (die "log cap") (fun (_ : FsErr) => next) c)) (fsPath (textToBytes logP))
+
+def checkLogLines : Text -> Nat -> List Text -> Script ExitCode -> Script ExitCode := fun (logP : Text) (wantN : Nat) (wantNeedles : List Text) (next : Script ExitCode) => option (die "bad log path") (fun (fp : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead fp 65536) (fun (c : Capped FsErr Bytes) => fold (fun (b : Bytes) => option (die "log utf8") (fun (t : Text) => (fun (lns : List Text) => (fun (nonEmpty : List Text) => boolIf (boolAnd (natEqB (listLen nonEmpty) wantN) (fold (fun (nd : Text) (ok : Bool) => boolAnd ok (hasText nd t)) true wantNeedles)) next (die "log mismatch: lines={intToText (natToInt (listLen nonEmpty))} (want {intToText (natToInt wantN)}) body={t}")) (filter (fun (l : Text) => boolNot (natEqB (textByteLen l) 0)) lns)) (textLines t)) (bytesToText b)) (die "log cap") (fun (_ : FsErr) => die "log missing") c)) (fsPath (textToBytes logP))
+
+def markerIn : Bytes := b"{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"general-purpose\",\"prompt\":\"ok [adhoc-type-ok]\"}}"
+
+def minimalIn : Bytes := b"{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"wf-builder\",\"prompt\":\"p\"}}"
+
+def oldMarkerJson : Bytes := b"{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"[agent-type] [adhoc-type-ok] honoured: 'general-purpose' spawned with the full tool surface (cold ~24k-token prefix).\"}}\n"
+
+def oldMismatchJson : Bytes := b"{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"old-only\"}}\n"
+
+def oldMarkerArg : Bytes := b"{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"[agent-type] [adhoc-type-ok] honoured: 'general-purpose' spawned with the full tool surface (cold ~24k-token prefix).\"}}"
+
+def oldMismatchArg : Bytes := b"{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"old-only\"}}"
+
+def markerSha : Text := hexEncode (sha256ToBytes (sha256 markerIn))
+
+def tests : Text -> Text -> Text -> Script ExitCode := fun (shExe atgExe td : Text) => (fun (logP : Text) => (fun (shB atgB logB : Bytes) => runShadowCase "1-match-silent" [shB, logB, atgB, atgB] minimalIn 0 b"" (runShadowCase "2-match-json-norm" [shB, logB, atgB, b"/bin/echo", oldMarkerArg] markerIn 0 oldMarkerJson (checkLogAbsent logP (runShadowCase "3-stdout-mismatch" [shB, logB, atgB, b"/bin/echo", oldMismatchArg] markerIn 0 oldMismatchJson (runShadowCase "4-exit-mismatch" [shB, logB, atgB, b"/usr/bin/false"] b"" 1 b"" (runShadowCase "5-new-spawn-fault" [shB, logB, b"/nonexistent-shadow-new-exe", b"/bin/echo", oldMarkerArg] markerIn 0 oldMarkerJson (runShadowCase "6-old-spawn-failopen" [shB, logB, atgB, b"/nonexistent-shadow-old-cmd"] markerIn 0 b"" (runShadowCase "7-bad-log-passthrough" [shB, b"/nonexistent-shadow-dir/sub/log.jsonl", atgB, b"/usr/bin/false"] b"" 1 b"" (checkLogLines logP 4 ["\"kind\":\"stdout-mismatch\"", "\"kind\":\"exit-mismatch\"", "\"kind\":\"new-spawn\"", "\"kind\":\"old-spawn\"", "\"payload_sha256\":\"{markerSha}\""] done))))))))) (textToBytes shExe) (textToBytes atgExe) (textToBytes logP)) "{td}/shadow-test.jsonl"
+
+def missingText : Option Text := none
+
+def argText : List Bytes -> Nat -> Option Text := fun (args : List Bytes) (i : Nat) => option missingText bytesToText (listGet args i)
+
+def main : Entry := entryOf 262144 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (die "need shadow exe") (fun (sh : Text) => option (die "need atg exe") (fun (atg : Text) => option (die "need scratch dir") (tests sh atg) (argText args 2)) (argText args 1)) (argText args 0))) onInt

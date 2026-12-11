@@ -3960,9 +3960,29 @@ s9u2_pin ports/u2-counts/fixtures/gate-u2.log c9c88145bbb57ff8345d8c61a9b671b9bc
 s9u2_pin ports/u2-counts/fixtures/gate-close.log a995a8b2e829e9bc682a64ceca4275604be9bf51d81899c0bc2c00ee4eb9e832
 s9u2_pin ports/u2-counts/cases.jsonl 17cf2e308c12b3189a58f82f6a0486bc208267e37049b635b7cd08840c0cf8fa
 s9u2_pin ports/u2-counts/expect.jsonl 641d9c9dab7170ac5a8cefe3a3fbb15acf6dd443e9600ed737b37304cb0c52b8
+s9u2_pin ports/agent-type-guard/old/agent-type-guard.py aca232fbcd2ab1de0483714d8170fc4cfa0861e2662afac230d0c76c7da4acf8
+s9u2_pin ports/agent-type-guard/cases.jsonl f4b71ecd9c02da4e4c0975df24edefb421ef0774476faddeceef859df22bf141
+s9u2_pin ports/agent-type-guard/expect.jsonl 2b06160274bbd01cc9799b6397a44ae2c81fc5343f96b7e99216dbff4a89512d
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/has-tools.md 281ebb4bf461b9280c59136d485cd948b1c15ff0d861bd6a65e4ac0ef288f3e4
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/no-tools.md 7d345b7d4d04ea586c6b73e3458389200714cf807c8f07c69a768b922f84e565
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/proj-wins-yes.md 8f9e9904118a4880ff6c26784ad7ebbb6577e463668bf3ab95f45b56bee3053d
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/proj-wins-no.md 15be706f6f31b7f65c61916055dc3c61995ae5c40588206547690f1555208bdd
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/no-fm.md 48e689ba11f721b33f17621c110b67a1eb8aaa5443995c07c7bbf05c8f1ba96c
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/tools-after-fm.md aecdf172b783b73dc77fb643820a83251c620557c8c402f3dc26ce62b1b54432
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/tools-yaml-list.md 0e865c69ef502a9ff1821f4ebaa9059aa6041067c471984a96cc53c1885a19f6
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/tools-last.md de72f944128637b921a6dde9aebef6b7844c7632344c91b2faa300bdfaef57ab
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/tools-next-key.md e2ba9ef9efc2925173729c1c32e0e188467cd5448d7efc7111117a4fcde3f824
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/tools-indented.md 118bb09dd627b986624fc9e81bad560d9fa571e460e8c05cc262fb8460e2e416
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/crlf-tools.md 91254d2f09255a5950229709273d260f2c6b00dfc36b77e10fdef3468ec3f3f9
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/unclosed-fm.md d87affc299b2c14628f1aeb2dd2159fae253b1a0de76e634efe859d17423ca8b
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/fm-past-4096.md 0405b83861fb657a67eb6c0ed882435430baad667535700d6321d846ebbe76eb
+s9u2_pin ports/agent-type-guard/fixtures/proj/.claude/agents/fm-mb-under-4096.md ea483700ef2a6657500fa79e812fdd30d0067453fa88475c7ae3f6237459da00
+s9u2_pin ports/agent-type-guard/fixtures/home/.claude/agents/home-no-tools.md a3aa94a14ae6a2deeabe32df82d1a9fc211c2f5b4ce6fcc5659245adb7902b0a
+s9u2_pin ports/agent-type-guard/fixtures/home/.claude/agents/proj-wins-yes.md ffdb71616fc98c5024cf2b62c405c5daebf7349ed71ef9ce5b6bc486354eabe4
+s9u2_pin ports/agent-type-guard/fixtures/home/.claude/agents/proj-wins-no.md 3c72ea1b90d3c834dbd166abdde715f039500b4b47c85a3ffcc7aa5ad6ab316c
 
 # 3. Check and canonical fmt --check on all ports/*.lang sources.
-for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang ports/output-tests.lang; do
+for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang ports/output-tests.lang ports/agent-type-guard/port.lang ports/shadow.lang ports/shadow-tests.lang; do
   s9u2_rc=0
   build/langc check "$s9u2_src" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
   if [ "$s9u2_rc" -eq 0 ] && [ ! -s "$tmp/s9u2.err" ]; then
@@ -3993,6 +4013,8 @@ s9u2_build() {
 s9u2_build ports/diff.lang checkExpect "$tmp/s9u2-checkexpect"
 s9u2_build ports/diff.lang diffLive "$tmp/s9u2-difflive"
 s9u2_build ports/u2-counts/port.lang main "$tmp/s9u2-u2counts"
+s9u2_build ports/agent-type-guard/port.lang main "$tmp/s9u2-atg"
+s9u2_build ports/shadow.lang main "$tmp/s9u2-shadow"
 
 # 5. Harness diffLive JSON comparison and negative refusal self-tests (zero python3).
 s9u2_run_harness() {
@@ -4052,7 +4074,27 @@ s9u2_run_harness "u2-counts neg exit" 1 "FAIL real-u2: exit 0 != 1" ports/u2-cou
 s9u2_run_harness "output isolation" 0 "output isolation: 4/4 passed" /dev/null \
   build/langc run ports/output-tests.lang main "$tmp/s9u2-checkexpect" "$tmp/s9u2-difflive" "$tmp/s9u2-work"
 
-s9u2_want=30
+# 8. agent-type-guard (S9 U4) vs expect.jsonl across all 3 forms, negative checks, and shadow tests (zero python3).
+s9u4_cfg_eval="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"ports/agent-type-guard/expect.jsonl\",\"port\":[\"build/langc\",\"--engine\",\"eval\",\"run\",\"ports/agent-type-guard/port.lang\",\"main\"]}"
+s9u4_cfg_nat="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"ports/agent-type-guard/expect.jsonl\",\"port\":[\"build/langc\",\"--engine\",\"native\",\"run\",\"ports/agent-type-guard/port.lang\",\"main\"]}"
+s9u4_cfg_exe="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"ports/agent-type-guard/expect.jsonl\",\"port\":[\"$tmp/s9u2-atg\"]}"
+
+s9u2_run_harness "agent-type-guard expect (port eval)" 0 "expect: 111/111 passed (0 failed)" ports/agent-type-guard/cases.jsonl "$tmp/s9u2-checkexpect" "$s9u4_cfg_eval"
+s9u2_run_harness "agent-type-guard expect (port native)" 0 "expect: 111/111 passed (0 failed)" ports/agent-type-guard/cases.jsonl "$tmp/s9u2-checkexpect" "$s9u4_cfg_nat"
+s9u2_run_harness "agent-type-guard expect (port exe)" 0 "expect: 111/111 passed (0 failed)" ports/agent-type-guard/cases.jsonl "$tmp/s9u2-checkexpect" "$s9u4_cfg_exe"
+
+awk 'NR==7{sub(/PreToolUse/, "PostToolUse")} {print}' ports/agent-type-guard/expect.jsonl >"$tmp/s9u4-bad-stdout.jsonl"
+s9u2_run_harness "agent-type-guard neg stdout" 1 "FAIL fat-deny: stdout mismatch" ports/agent-type-guard/cases.jsonl \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u4-bad-stdout.jsonl\",\"port\":[\"$tmp/s9u2-atg\"]}"
+
+awk 'NR==7{sub(/"exit":0/, "\"exit\":1")} {print}' ports/agent-type-guard/expect.jsonl >"$tmp/s9u4-bad-exit.jsonl"
+s9u2_run_harness "agent-type-guard neg exit" 1 "FAIL fat-deny: exit 0 != 1" ports/agent-type-guard/cases.jsonl \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u4-bad-exit.jsonl\",\"port\":[\"$tmp/s9u2-atg\"]}"
+
+s9u2_run_harness "shadow tests" 0 "shadow tests: 7/7 passed" /dev/null \
+  build/langc run ports/shadow-tests.lang main "$tmp/s9u2-shadow" "$tmp/s9u2-atg" "$tmp/s9u2-work"
+
+s9u2_want=64
 echo "ports (S9 U2): $s9u2_ok/$s9u2_total checks passed"
 [ "$s9u2_total" -eq "$s9u2_want" ] && [ "$s9u2_ok" -eq "$s9u2_want" ] || { echo "FAIL ports: want ${s9u2_want}/${s9u2_want}, got $s9u2_ok/$s9u2_total"; fail=$((fail + 1)); }
 

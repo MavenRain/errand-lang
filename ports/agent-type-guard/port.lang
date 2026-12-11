@@ -1,0 +1,223 @@
+-- Port of ~/.claude/hooks/agent-type-guard.py (S9 U4).
+-- PreToolUse(Task|Agent): route ad-hoc spawns through minimal-tool-surface agent defs.
+
+-- === hook-proto begin ===
+
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def miss : (A : Type 0) -> Option A := fun (A : Type 0) => none
+
+def emptyObj : Map Text Json := mapEmpty
+
+def natEqB : Nat -> Nat -> Bool := fun (a b : Nat) => intEq (natToInt a) (natToInt b)
+
+def failOpen : Script ExitCode := scriptPure ExitCode (exitCodeOf 0)
+
+def failClosed : Text -> Script ExitCode := fun (reason : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr (textToBytes "{reason}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 2))
+
+-- Python str.strip and re whitespace include these code points beyond ASCII.
+def hookWhitespace : Pattern Unit := or whitespace (or (inRange "\u{1c}" "\u{1f}") (or (inRange " " " ") (oneOf "      　")))
+
+def hookTrim : Text -> Text := fun (s : Text) => patReplaceAll (or (skipThen textStart (oneOrMore hookWhitespace)) (thenSkip (oneOrMore hookWhitespace) textEnd)) (fun (_ : List Unit) => "") s
+
+def hookStdin : Nat -> (Bytes -> Script ExitCode) -> Script ExitCode -> Script ExitCode := fun (cap : Nat) (onBytes : Bytes -> Script ExitCode) (onFail : Script ExitCode) => scriptBind (Capped StdioErr Bytes) ExitCode (readStdin cap) (fun (r : Capped StdioErr Bytes) => fold onBytes onFail (fun (_ : StdioErr) => onFail) r)
+
+def hookPayload : Bytes -> Option Json := fun (raw : Bytes) => option (miss Json) (fun (txt : Text) => boolIf (natEqB (textByteLen (hookTrim txt)) 0) (some (jsonObject emptyObj)) (resultCase JsonErr Json (Option Json) (fun (_ : JsonErr) => miss Json) some (jsonParse txt))) (bytesToText raw)
+
+def patDecZero : Pattern Unit := patMap (fun (_ : Option Unit) => unit) (thenSkip (optional (literal "-")) (thenSkip (oneOrMore (literal "0")) (thenSkip (optional (thenSkip (literal ".") (oneOrMore (literal "0")))) (optional (thenSkip (oneOf "eE") (thenSkip (optional (oneOf "+-")) (oneOrMore digit)))))))
+
+def jsonDecimalZero : Text -> Bool := fun (d : Text) => option false (fun (_ : Unit) => true) (patMatchWhole patDecZero d)
+
+def jsonIsFalsy : Json -> Bool := fun (j : Json) => boolIf (jsonIsNull j) true (option (option (option (option (option (option false (fun (mp : Map Text Json) => natEqB (mapSize mp) 0) (jsonAsObject j)) (fun (xs : List Json) => natEqB (listLen xs) 0) (jsonAsArray j)) (fun (s : Text) => natEqB (textByteLen s) 0) (jsonAsText j)) jsonDecimalZero (jsonAsDecimal j)) (fun (n : Int) => intEq n 0) (jsonAsInt j)) boolNot (jsonAsBool j))
+
+def hookText : Text -> Json -> Option Text := fun (key : Text) (j : Json) => option (some "") (fun (v : Json) => option (boolIf (jsonIsFalsy v) (some "") (miss Text)) some (jsonAsText v)) (jsonField j key)
+
+def hookObj : Text -> Json -> Option Json := fun (key : Text) (j : Json) => option (some (jsonObject emptyObj)) (fun (v : Json) => option (boolIf (jsonIsFalsy v) (some (jsonObject emptyObj)) (miss Json)) (fun (_ : Map Text Json) => some v) (jsonAsObject v)) (jsonField j key)
+
+def hookWrap : Text -> Map Text Json -> Text := fun (ev : Text) (fields : Map Text Json) => jsonPrint (jsonObject (mapInsert emptyObj "hookSpecificOutput" (jsonObject (mapInsert fields "hookEventName" (jsonText ev)))))
+
+def hookJsonDeny : Text -> Text := fun (reason : Text) => hookWrap "PreToolUse" (mapInsert (mapInsert emptyObj "permissionDecision" (jsonText "deny")) "permissionDecisionReason" (jsonText reason))
+
+def hookJsonContext : Text -> Text := fun (ctx : Text) => hookWrap "PreToolUse" (mapInsert emptyObj "additionalContext" (jsonText ctx))
+
+def hookEmit : Text -> Script ExitCode := fun (jsonTxt : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes "{jsonTxt}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0))
+
+def hookDeny : Text -> Script ExitCode := fun (reason : Text) => hookEmit (hookJsonDeny reason)
+
+def hookContext : Text -> Script ExitCode := fun (ctx : Text) => hookEmit (hookJsonContext ctx)
+
+def hookSilent : Script ExitCode := failOpen
+
+-- === hook-proto end ===
+
+def markerText : Text := "[adhoc-type-ok]"
+
+def containsText : Text -> Text -> Bool := fun (needle hay : Text) => option false (fun (_ : Nat) => true) (textFind needle hay)
+
+def rawModeText : Option Bytes -> Text := fun (ob : Option Bytes) => option "deny" (fun (b : Bytes) => option "deny" (fun (t : Text) => t) (bytesToText b)) ob
+
+def normalizeMode : Option Bytes -> Text := fun (ob : Option Bytes) => (fun (m : Text) => boolIf (boolOr (textEq m "off") (boolOr (textEq m "0") (boolOr (textEq m "false") (textEq m "no")))) "off" (boolIf (textEq m "nudge") "nudge" "deny")) (textLower (hookTrim (rawModeText ob)))
+
+def isMinimalOrFork : Text -> Bool := fun (t : Text) => boolOr (textEq t "fork") (boolOr (textEq t "wf-mechanical") (boolOr (textEq t "wf-reviewer") (boolOr (textEq t "wf-verifier") (boolOr (textEq t "wf-builder") (boolOr (textEq t "wf-closer") (boolOr (textEq t "safe-run-auditor") (boolOr (textEq t "web-summarize") (boolOr (textEq t "statusline-setup") (textEq t "claude-code-guide")))))))))
+
+def isFat : Text -> Bool := fun (t : Text) => boolOr (textEq t "") (boolOr (textEq t "general-purpose") (boolOr (textEq t "claude") (boolOr (textEq t "Explore") (textEq t "Plan"))))
+
+def uWordChar : Pattern Unit := or wordChar (or (inRange "À" "Ö") (or (inRange "Ø" "ö") (or (inRange "ø" "˿") (or (inRange "Ͱ" "Ͽ") (or (inRange "Ѐ" "ӿ") (inRange "Ḁ" "ỿ"))))))
+
+def nonUWordChar : Pattern Unit := anyCharExcept uWordChar
+
+def patWord : Pattern Unit -> Pattern Unit := fun (p : Pattern Unit) => thenSkip nonUWordChar (thenSkip p nonUWordChar)
+
+def patUrlScheme : Pattern Unit := thenSkip nonUWordChar (thenSkip (literal "http") (thenSkip (optional (literal "s")) (thenSkip (literal "://") uWordChar)))
+
+def patBuilder : Pattern Unit := patWord (or (literal "edit") (or (literal "implement") (or (literal "fix") (or (literal "patch") (or (literal "apply") (or (literal "write") (or (literal "repair") (or (literal "refactor") (or (literal "build") (or (literal "add") (or (literal "create") (or (literal "port") (literal "migrate")))))))))))))
+
+def patVerifier : Pattern Unit := patWord (or (literal "verify") (or (literal "refute") (or (thenSkip (literal "adjudicat") (zeroOrMore uWordChar)) (or (literal "judge") (or (literal "confirm") (or (literal "attack") (or (literal "disprove") (literal "check"))))))))
+
+def patReviewer : Pattern Unit := patWord (or (literal "review") (or (literal "defect") (or (literal "finding") (or (literal "hunt") (or (literal "scan") (or (literal "audit") (or (literal "bug") (thenSkip (literal "vulnerab") (zeroOrMore uWordChar)))))))))
+
+def patCloser : Pattern Unit := patWord (or (literal "stage") (or (literal "git add") (or (literal "commit message") (or (thenSkip (literal "copy artifact") (optional (literal "s"))) (or (thenSkip (literal "refresh ") (thenSkip (optional (literal "the ")) (literal "index"))) (or (literal "tally") (literal "count")))))))
+
+def patWeb : Pattern Unit := or patUrlScheme (patWord (or (literal "url") (or (thenSkip (literal "web") (thenSkip (optional (literal " ")) (literal "page"))) (thenSkip (literal "summari") (thenSkip (oneOf "sz") (thenSkip (literal "e ") (thenSkip (optional (literal "the ")) (or (literal "site") (or (literal "page") (literal "link"))))))))))
+
+def suggest : Text -> Text := fun (txt : Text) => (fun (padded : Text) => boolIf (patContains patBuilder padded) "wf-builder" (boolIf (patContains patVerifier padded) "wf-verifier" (boolIf (patContains patReviewer padded) "wf-reviewer" (boolIf (patContains patCloser padded) "wf-closer" (boolIf (patContains patWeb padded) "web-summarize" "wf-mechanical"))))) " {textLower txt} "
+
+def routingTable : Text := "  wf-mechanical  read-only search / extract / structured return  (Read Bash Grep Glob; opus xhigh)\n  wf-reviewer    find defects in a diff or slice               (Read Bash Grep Glob; fable xhigh, opus xhigh fallback)\n  wf-verifier    refute or adjudicate a claim                  (Read Bash Grep Glob; fable xhigh, opus xhigh fallback)\n  wf-builder     edit / implement / fix files                  (+Edit Write; fable xhigh, opus xhigh fallback)\n  wf-closer      git add, commit-msg file, copy, rerun, count  (+Edit Write; sonnet high)\n  web-summarize  read web pages only                           (WebFetch WebSearch Read; sonnet high)\n  safe-run-auditor  static is-it-safe-to-run review           (Read Grep Glob)"
+
+def denyReason : Text -> Text -> Text := fun (shown picked : Text) => "agent-type guard (deny): subagent_type '{shown}' spawns the full tool surface (every tool schema + the ~3.3k-token skill catalog) in a cold prefix no sibling shares, and inherits the session model. Ad-hoc agents were 25% of subagent spend in the 2026-09-08 audit.\nRe-issue the SAME call with subagent_type '{picked}' (picked from the prompt wording; choose another row if it fits better):\n{routingTable}\nThe Agent tool has no per-call tool list: the small `tools:` list lives in the definition, so naming the type IS the tool list. Keep the prompt exact and hand it a return schema or a file to write. If the spawn truly needs the general-purpose surface, append {markerText} to the prompt (or set AGENT_TYPE_GUARD=nudge for the call)."
+
+def patDefName : Pattern (List Unit) := between 1 80 (or wordChar (oneOf ".-"))
+
+def defNameValid : Text -> Bool := fun (s : Text) => option false (fun (_ : List Unit) => true) (patMatchWhole patDefName s)
+
+def normNewlines : Text -> Text := fun (s : Text) => textReplace "\r" "\n" (textReplace "\r\n" "\n" s)
+
+def extractFrontmatter : Text -> Text := fun (head : Text) => boolIf (textStartsWith "---\n" head) ((fun (rest : Text) => option "" (fun (endIdx : Nat) => textSlice rest 0 endIdx) (textFind "\n---" rest)) (textSlice head 4 (textLen head))) ""
+
+def patToolsLine : Pattern Unit := thenSkip lineStart (thenSkip (literal "tools:") (thenSkip (zeroOrMore hookWhitespace) (anyCharExcept hookWhitespace)))
+
+def defHasTools : Text -> Bool := fun (raw : Text) => (fun (head : Text) => patContains patToolsLine (extractFrontmatter head)) (textSlice (normNewlines raw) 0 4096)
+
+def joinAgentPath : Text -> Text -> Text := fun (base subType : Text) => boolIf (textEndsWith "/" base) "{base}.claude/agents/{subType}.md" "{base}/.claude/agents/{subType}.md"
+
+def noToolsMsg : Text -> Text := fun (subType : Text) => "[agent-type] definition '{subType}' declares no `tools:` line, so it inherits every tool schema (+ skill catalog) into its prefix. Add a `tools:` list to the definition, or spawn a wf-* type."
+
+def tryDefPath : Text -> Text -> Script ExitCode -> Script ExitCode := fun (subType pathTxt : Text) (onMissing : Script ExitCode) => option onMissing (fun (fp : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead fp 262144) (fun (c : Capped FsErr Bytes) => fold (fun (b : Bytes) => option hookSilent (fun (t : Text) => boolIf (defHasTools t) hookSilent (hookContext (noToolsMsg subType))) (bytesToText b)) hookSilent (fun (_ : FsErr) => onMissing) c)) (fsPath (textToBytes pathTxt))
+
+def checkHomeDef : Text -> Script ExitCode := fun (subType : Text) => scriptBind (Option Bytes) ExitCode (env b"HOME") (fun (oh : Option Bytes) => option hookSilent (fun (hb : Bytes) => option hookSilent (fun (home : Text) => boolIf (natEqB (textByteLen home) 0) hookSilent (tryDefPath subType (joinAgentPath home subType) hookSilent)) (bytesToText hb)) oh)
+
+def checkDefFiles : Text -> Json -> Script ExitCode := fun (subType : Text) (payload : Json) => boolIf (defNameValid subType) (option hookSilent (fun (cwdTxt : Text) => boolIf (natEqB (textByteLen cwdTxt) 0) (checkHomeDef subType) (tryDefPath subType (joinAgentPath cwdTxt subType) (checkHomeDef subType))) (hookText "cwd" payload)) hookSilent
+
+def shownOf : Text -> Text := fun (subType : Text) => boolIf (textEq subType "") "general-purpose" subType
+
+def handleFat : Text -> Text -> Text -> Text -> Script ExitCode := fun (subType prompt desc mode : Text) => (fun (shown picked : Text) => boolIf (textEq mode "deny") (hookDeny (denyReason shown picked)) (hookContext "[agent-type] '{shown}' carries the full tool surface in a cold prefix; next time spawn '{picked}' (AGENT_TYPE_GUARD=nudge is on).")) (shownOf subType) (suggest "{desc} {prompt}")
+
+def handleInput : Json -> Json -> Text -> Script ExitCode := fun (ti payload : Json) (mode : Text) => option hookSilent (fun (subRaw : Text) => option hookSilent (fun (prompt : Text) => option hookSilent (fun (desc : Text) => (fun (subType : Text) => boolIf (isMinimalOrFork subType) hookSilent (boolIf (boolOr (containsText markerText prompt) (containsText markerText desc)) (hookContext "[agent-type] {markerText} honoured: '{shownOf subType}' spawned with the full tool surface (cold ~24k-token prefix).") (boolIf (isFat subType) (handleFat subType prompt desc mode) (checkDefFiles subType payload)))) (hookTrim subRaw)) (hookText "description" ti)) (hookText "prompt" ti)) (hookText "subagent_type" ti)
+
+def isTargetTool : Text -> Bool := fun (t : Text) => boolOr (textEq t "Agent") (textEq t "Task")
+
+def handlePayload : Json -> Text -> Script ExitCode := fun (payload : Json) (mode : Text) => option hookSilent (fun (_ : Map Text Json) => option hookSilent (fun (tnJ : Json) => option hookSilent (fun (tn : Text) => boolIf (isTargetTool tn) (option hookSilent (fun (ti : Json) => handleInput ti payload mode) (hookObj "tool_input" payload)) hookSilent) (jsonAsText tnJ)) (jsonField payload "tool_name")) (jsonAsObject payload)
+
+def runHook : Bytes -> Script ExitCode := fun (raw : Bytes) => option hookSilent (fun (payload : Json) => scriptBind (Option Bytes) ExitCode (env b"AGENT_TYPE_GUARD") (fun (om : Option Bytes) => (fun (mode : Text) => boolIf (textEq mode "off") hookSilent (handlePayload payload mode)) (normalizeMode om))) (hookPayload raw)
+
+def main : Entry := entryOf 5242880 0 (hookStdin 4194304 runHook failOpen) onInt
+
+-- === Path laws (proof-driven, unchanged from RED) ===
+
+def lawHookPayloadEmpty : Path Bool (option false (fun (j : Json) => textEq (jsonPrint j) "\{}") (hookPayload b"  \n\t ")) true := refl
+
+def lawHookPayloadBadJson : Path Bool (option true (fun (_ : Json) => false) (hookPayload b"{not json")) true := refl
+
+def lawHookPayloadBom : Path Bool (option true (fun (_ : Json) => false) (hookPayload b"\xef\xbb\xbf{}")) true := refl
+
+def lawHookTextFalsy : Path (Option Text) (hookText "k" (jsonObject (mapInsert emptyObj "k" (jsonInt 0)))) (some "") := refl
+
+def lawHookTextTruthyBad : Path (Option Text) (hookText "k" (jsonObject (mapInsert emptyObj "k" (jsonInt 5)))) (miss Text) := refl
+
+def lawHookObjFalsy : Path Bool (option false (fun (j : Json) => textEq (jsonPrint j) "\{}") (hookObj "tool_input" (jsonObject (mapInsert emptyObj "tool_input" (jsonArray nil))))) true := refl
+
+def lawHookObjTruthyBad : Path Bool (option true (fun (_ : Json) => false) (hookObj "tool_input" (jsonObject (mapInsert emptyObj "tool_input" (jsonInt 5))))) true := refl
+
+def lawModeOff : Path Text (normalizeMode (some b" OFF ")) "off" := refl
+
+def lawModeZero : Path Text (normalizeMode (some b"0")) "off" := refl
+
+def lawModeNudge : Path Text (normalizeMode (some b" NUDGE ")) "nudge" := refl
+
+def lawModeBogus : Path Text (normalizeMode (some b"bogus")) "deny" := refl
+
+def lawModeEmpty : Path Text (normalizeMode (some b"")) "deny" := refl
+
+def lawModeUnset : Path Text (normalizeMode (miss Bytes)) "deny" := refl
+
+def lawSuggestBuilder : Path Text (suggest "implement the fix") "wf-builder" := refl
+
+def lawSuggestPriority : Path Text (suggest "review and fix") "wf-builder" := refl
+
+def lawSuggestVerifier : Path Text (suggest "adjudicating the claim") "wf-verifier" := refl
+
+def lawSuggestVerifierOverWeb : Path Text (suggest "check the url") "wf-verifier" := refl
+
+def lawSuggestReviewer : Path Text (suggest "bug-report vulnerability") "wf-reviewer" := refl
+
+def lawSuggestCloser : Path Text (suggest "refresh the index") "wf-closer" := refl
+
+def lawSuggestWebUrl : Path Text (suggest "see https://example.com") "web-summarize" := refl
+
+def lawSuggestWebSlashSpace : Path Text (suggest "https:// x") "wf-mechanical" := refl
+
+def lawSuggestBoundaryPrefix : Path Text (suggest "prefix fixes bug_report fix2") "wf-mechanical" := refl
+
+def lawSuggestUnicodeAccent : Path Text (suggest "préfix") "wf-mechanical" := refl
+
+def lawSuggestCurlyQuotes : Path Text (suggest "“fix”") "wf-builder" := refl
+
+def lawSuggestCaseFold : Path Text (suggest "REVIEW THIS") "wf-reviewer" := refl
+
+def lawSuggestSplitWord : Path Text (suggest "re view") "wf-mechanical" := refl
+
+def lawDefNameOk : Path Bool (defNameValid "my_agent-1.v2") true := refl
+
+def lawDefNameSlash : Path Bool (defNameValid "a/b") false := refl
+
+def lawDefNameSpace : Path Bool (defNameValid "has space") false := refl
+
+def lawDefNameEmpty : Path Bool (defNameValid "") false := refl
+
+def lawFmToolsSimple : Path Bool (defHasTools "---\ntools: Read\n---\n") true := refl
+
+def lawFmToolsCrlf : Path Bool (defHasTools "---\r\ntools: Read\r\n---\r\n") true := refl
+
+def lawFmToolsYamlList : Path Bool (defHasTools "---\ntools:\n  - Read\n---\n") true := refl
+
+def lawFmToolsNextKey : Path Bool (defHasTools "---\ntools:\nmodel: opus\n---\n") true := refl
+
+def lawFmToolsLastEmpty : Path Bool (defHasTools "---\nname: x\ntools:\n---\n") false := refl
+
+def lawFmToolsIndented : Path Bool (defHasTools "---\n tools: Read\n---\n") false := refl
+
+def lawFmToolsAfterClose : Path Bool (defHasTools "---\nname: x\n---\ntools: Read\n") false := refl
+
+def lawFmToolsUnclosed : Path Bool (defHasTools "---\ntools: Read\n") false := refl
+
+def lawEmitDenyShape : Path Text (hookJsonDeny "r") "\{\"hookSpecificOutput\":\{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"r\"}}" := refl
+
+def lawEmitCtxShape : Path Text (hookJsonContext "c") "\{\"hookSpecificOutput\":\{\"additionalContext\":\"c\",\"hookEventName\":\"PreToolUse\"}}" := refl
+
+def lawReviewModeUnicodeWhitespace : Path Text (normalizeMode (some b"\xc2\xa0off\xc2\xa0")) "off" := refl
+
+def lawReviewDecimalZeroExponent : Path (Option Text) (option (miss Text) (hookText "k") (hookPayload b"{\"k\":0e3}")) (some "") := refl
+
+def lawReviewDecimalNegativeZeroExponent : Path (Option Text) (option (miss Text) (hookText "k") (hookPayload b"{\"k\":-0.00e-12}")) (some "") := refl
+
+def lawReviewDecimalNonzeroExponent : Path (Option Text) (option (miss Text) (hookText "k") (hookPayload b"{\"k\":1e3}")) (miss Text) := refl
+
+def lawReviewFmUnicodeWhitespaceOnly : Path Bool (defHasTools "---\ntools:  \n---\n") false := refl
+
+def lawReviewTrimUnicodeType : Path Text (hookTrim " general-purpose　") "general-purpose" := refl
+
+def lawReviewTrimInternalWhitespace : Path Text (hookTrim "\u{1c}a b") "a b" := refl
+
+def lawReviewTrimOnlyWhitespace : Path Text (hookTrim "\u{1c}        　") "" := refl
+
+def lawReviewTrimPreserveZeroWidth : Path Text (hookTrim "​off﻿") "​off﻿" := refl
