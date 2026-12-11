@@ -1,0 +1,7 @@
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def step : Prod Int Int -> Prod Int Int := fun (acc : Prod Int Int) => pair (intAdd (first acc) 1) (intAdd (second acc) (intMul (first acc) (first acc)))
+
+def sumSquares : Nat -> Int := fun (n : Nat) => second (fold step (pair 1 0) n)
+
+def main : Entry := entryOf 0 0 (scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes "{intToText (sumSquares 10)}\n")) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r))) onInt

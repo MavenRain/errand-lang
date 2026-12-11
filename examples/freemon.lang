@@ -9,5 +9,4 @@ def freeMapAt : Path (FreeMon Size) (fmMap Size Size (fun (s : Size) => szS s) f
 def freeBindEta : Path (FreeMon Size) (fmBind Size Size (fun (s : Size) => fmEta Size s) freePair) freePair := refl
 -- The monoid laws are path constructors of the family.
 def freeUnitL : Path (FreeMon Size) (fmMul Size (fmUnit Size) freePair) freePair := fun (i : I) => fmUnitL Size freePair i
-def freeAssoc : (x : FreeMon Size) -> (y : FreeMon Size) -> (z : FreeMon Size) -> Path (FreeMon Size) (fmMul Size (fmMul Size x y) z) (fmMul Size x (fmMul Size y z)) :=
-  fun (x : FreeMon Size) (y : FreeMon Size) (z : FreeMon Size) => fun (i : I) => fmAssoc Size x y z i
+def freeAssoc : (x y z : FreeMon Size) -> Path (FreeMon Size) (fmMul Size (fmMul Size x y) z) (fmMul Size x (fmMul Size y z)) := fun (x y z : FreeMon Size) (i : I) => fmAssoc Size x y z i

@@ -5,4 +5,4 @@ def same : Path Nat price cost := refl
 def back : Path Nat cost price := sym same
 def bumped : Path (Option Nat) (bind (addFits price 1) (fun (w : AddFits price 1) => some (natAdd price 1 w))) (bind (addFits cost 1) (fun (w : AddFits cost 1) => some (natAdd cost 1 w))) := cong (fun (n : Nat) => bind (addFits n 1) (fun (w : AddFits n 1) => some (natAdd n 1 w))) same
 def start : Nat := same @ i0
-def backEnd : Nat := (sym same) @ i1
+def backEnd : Nat := sym same @ i1

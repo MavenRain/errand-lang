@@ -16,15 +16,15 @@ def mulNone : Path (Option (MulFits 4294967296 4294967296)) (mulFits 4294967296 
 def addPath : Path Nat (natAdd 18446744073709551614 1 fits) 18446744073709551615 := refl
 def mulPath : Path Nat (natMul 4294967295 4294967297 fits) 18446744073709551615 := refl
 -- Entries with a Nat result: the Wasm module and `langc eval` must agree.
-def addOr : (a : Nat) -> (b : Nat) -> Nat := fun (a : Nat) (b : Nat) => option 7 (fun (w : AddFits a b) => natAdd a b w) (addFits a b)
-def mulOr : (a : Nat) -> (b : Nat) -> Nat := fun (a : Nat) (b : Nat) => option 7 (fun (w : MulFits a b) => natMul a b w) (mulFits a b)
-def addSeen : (a : Nat) -> (b : Nat) -> Nat := fun (a : Nat) (b : Nat) => option 0 (fun (w : AddFits a b) => 1) (addFits a b)
-def mulSeen : (a : Nat) -> (b : Nat) -> Nat := fun (a : Nat) (b : Nat) => option 0 (fun (w : MulFits a b) => 1) (mulFits a b)
-def addBind : (a : Nat) -> (b : Nat) -> Nat := fun (a : Nat) (b : Nat) => option 7 (fun (n : Nat) => n) (bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w)))
-def mulBind : (a : Nat) -> (b : Nat) -> Nat := fun (a : Nat) (b : Nat) => option 7 (fun (n : Nat) => n) (bind (mulFits a b) (fun (w : MulFits a b) => some (natMul a b w)))
+def addOr : (a b : Nat) -> Nat := fun (a b : Nat) => option 7 (fun (w : AddFits a b) => natAdd a b w) (addFits a b)
+def mulOr : (a b : Nat) -> Nat := fun (a b : Nat) => option 7 (fun (w : MulFits a b) => natMul a b w) (mulFits a b)
+def addSeen : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (w : AddFits a b) => 1) (addFits a b)
+def mulSeen : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (w : MulFits a b) => 1) (mulFits a b)
+def addBind : (a b : Nat) -> Nat := fun (a b : Nat) => option 7 (fun (n : Nat) => n) (bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w)))
+def mulBind : (a b : Nat) -> Nat := fun (a b : Nat) => option 7 (fun (n : Nat) => n) (bind (mulFits a b) (fun (w : MulFits a b) => some (natMul a b w)))
 -- Entries with an Option result: `langc eval` only.
-def addOpt : (a : Nat) -> (b : Nat) -> Option Nat := fun (a : Nat) (b : Nat) => bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w))
-def mulOpt : (a : Nat) -> (b : Nat) -> Option Nat := fun (a : Nat) (b : Nat) => bind (mulFits a b) (fun (w : MulFits a b) => some (natMul a b w))
+def addOpt : (a b : Nat) -> Option Nat := fun (a b : Nat) => bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w))
+def mulOpt : (a b : Nat) -> Option Nat := fun (a b : Nat) => bind (mulFits a b) (fun (w : MulFits a b) => some (natMul a b w))
 -- Rule D-9: a history field takes natAdd (F t) e w with the evidence of addFits.
 state State := makeState history (earned : Nat)
 def init : State := makeState 0

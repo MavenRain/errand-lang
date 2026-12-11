@@ -1,0 +1,11 @@
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def writeLine : Bytes -> Script Unit := fun (b : Bytes) => scriptBind (Result StdioErr Unit) Unit (writeStdout (bytesConcat b b"\n")) (fun (_ : Result StdioErr Unit) => scriptPure Unit unit)
+
+def keep : Int -> Bytes -> Script (Sum ExitCode Int) := fun (n : Int) (line : Bytes) => boolIf (intEq (natToInt (bytesLen line)) 0) (scriptPure (Sum ExitCode Int) (inr n)) (scriptBind Unit (Sum ExitCode Int) (writeLine (bytesConcat (textToBytes (intToText (intAdd n 1))) (bytesConcat b": " line))) (fun (_ : Unit) => scriptPure (Sum ExitCode Int) (inr (intAdd n 1))))
+
+def step : Int -> StdinFrame -> Script (Sum ExitCode Int) := fun (n : Int) (f : StdinFrame) => fold (fun (line : Bytes) => keep n line) (scriptBind Unit (Sum ExitCode Int) (writeLine b"skip: line over 32 bytes") (fun (_ : Unit) => scriptPure (Sum ExitCode Int) (inr n))) f
+
+def finish : Int -> StdinEnd -> Script ExitCode := fun (n : Int) (e : StdinEnd) => scriptBind Unit ExitCode (writeLine (bytesConcat b"kept " (textToBytes (intToText n)))) (fun (_ : Unit) => scriptPure ExitCode (fold (exitCodeOf 0) (exitCodeOf 2) (fun (_ : Nat) => exitCodeOf 3) e))
+
+def main : Serve := serveOf 512 4 (frameLines 32) 256 (pack Int (pair 0 (pair step finish))) onInt

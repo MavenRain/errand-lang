@@ -3130,6 +3130,807 @@ if [ "$s7u7_mcp_rc" -ne 0 ] || [ -s "$tmp/s7u7.err" ] || [ "$s7u7_mcp_line" != "
   fail=$((fail + 1))
 fi
 
+# S8 U4: fmt (errand-lang S8). fmttool unit under TinyCC and under clang
+# UBSan/ASan, the fmttool fixed sets, the byte fixed point of the 34 examples,
+# the same Core hashes before and after fmt, and the `langc fmt` CLI contract.
+s8u4_ok=0
+s8u4_total=0
+# s8u4_row NAME RC OUT ERR CMD...: OUT is `empty` or the exact stdout text; ERR
+# is `empty` or a prefix of stderr line 1.
+s8u4_row() {
+  s8u4_name=$1
+  s8u4_want_rc=$2
+  s8u4_want_out=$3
+  s8u4_want_err=$4
+  shift 4
+  s8u4_total=$((s8u4_total + 1))
+  s8u4_rc=0
+  "$@" >"$tmp/s8u4.out" 2>"$tmp/s8u4.err" || s8u4_rc=$?
+  s8u4_good=1
+  [ "$s8u4_rc" -eq "$s8u4_want_rc" ] || s8u4_good=0
+  if [ "$s8u4_want_out" = empty ]; then
+    [ ! -s "$tmp/s8u4.out" ] || s8u4_good=0
+  else
+    [ "$(cat "$tmp/s8u4.out")" = "$s8u4_want_out" ] || s8u4_good=0
+  fi
+  if [ "$s8u4_want_err" = empty ]; then
+    [ ! -s "$tmp/s8u4.err" ] || s8u4_good=0
+  else
+    case "$(head -n 1 "$tmp/s8u4.err")" in "$s8u4_want_err"*) ;; *) s8u4_good=0 ;; esac
+  fi
+  if [ "$s8u4_good" -eq 1 ]; then
+    s8u4_ok=$((s8u4_ok + 1))
+  else
+    echo "FAIL fmt $s8u4_name: exit $s8u4_rc, stdout '$(head -n 1 "$tmp/s8u4.out")', stderr '$(head -n 1 "$tmp/s8u4.err")'"
+    fail=$((fail + 1))
+  fi
+}
+# s8u4_same NAME A B: A is not empty and A and B hold the same bytes.
+s8u4_same() {
+  s8u4_total=$((s8u4_total + 1))
+  if [ -s "$2" ] && cmp -s "$2" "$3"; then
+    s8u4_ok=$((s8u4_ok + 1))
+  else
+    echo "FAIL fmt $1: $2 is empty or is not $3"
+    fail=$((fail + 1))
+  fi
+}
+# s8u4_hashes PROG KIT OUT: adds PROG to a fresh DB and writes the definition
+# hashes and the names to OUT. A failed add or a failed read leaves OUT empty.
+s8u4_hashes() {
+  rm -f "$tmp/s8u4.db"
+  build/langc $2 --db "$tmp/s8u4.db" add "$1" >/dev/null 2>&1 &&
+    sqlite3 "$tmp/s8u4.db" "SELECT hex(hash), kind FROM defs ORDER BY 1; SELECT namespace, name, hex(hash) FROM names ORDER BY 1, 2" >"$3" 2>/dev/null ||
+    : >"$3"
+}
+
+s8u4_san="${ne_ub_flags:--std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all} -fsanitize=address -fno-omit-frame-pointer"
+s8u4_row "fmttool unit (tcc)" 0 "fmttool unit: ok" empty build/fmttool unit
+s8u4_row "fmttool sanitizer compile" 0 empty empty clang $s8u4_san -Isrc test/fmttool.c src/fmt.c src/front/base.c src/front/lexer.c src/front/parser.c -o "$tmp/fmttool.san"
+s8u4_row "fmttool unit (sanitizer)" 0 "fmttool unit: ok" empty "$tmp/fmttool.san" unit
+
+# The fixed sets: parse, format, parse again, the same declarations, and a
+# second format gives the same bytes. A file that does not parse is skipped.
+s8u4_tests=$(rg --files -g '*.lang' test | rg -v '^test/tokens/' | sort)
+for s8u4_tool in build/fmttool "$tmp/fmttool.san"; do
+  s8u4_row "fixed examples ($s8u4_tool)" 0 "34 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/*.lang
+  s8u4_row "fixed seed ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/seed/inventory.lang
+  s8u4_row "fixed domain ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain domain/domain.lang
+  s8u4_row "fixed test ($s8u4_tool)" 0 "351 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
+  s8u4_row "fixed test --domain ($s8u4_tool)" 0 "351 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain $s8u4_tests
+done
+
+# Each example is a byte fixed point. A copy with one more space at the end of
+# each code line is not canonical, fmt gives back the bytes of the example,
+# and the copy has the same Core hashes as the example.
+for s8u4_prog in examples/*.lang; do
+  s8u4_kit=$(kit examples/kit.txt "${s8u4_prog#examples/}")
+  s8u4_row "check $s8u4_prog" 0 empty empty build/langc fmt --check "$s8u4_prog"
+  awk '/^[ \t]*--/ || /^[ \t]*$/ { print; next } { print $0 " " }' "$s8u4_prog" >"$tmp/s8u4-wide.lang"
+  s8u4_row "check wide $s8u4_prog" 1 empty "langc: FMT_DIFF:" build/langc fmt --check "$tmp/s8u4-wide.lang"
+  build/langc fmt "$tmp/s8u4-wide.lang" >"$tmp/s8u4-back.lang" 2>/dev/null || true
+  s8u4_same "fmt wide $s8u4_prog" "$tmp/s8u4-back.lang" "$s8u4_prog"
+  s8u4_hashes "$s8u4_prog" "$s8u4_kit" "$tmp/s8u4.h1"
+  s8u4_hashes "$tmp/s8u4-wide.lang" "$s8u4_kit" "$tmp/s8u4.h2"
+  s8u4_same "hashes $s8u4_prog" "$tmp/s8u4.h1" "$tmp/s8u4.h2"
+done
+s8u4_row "check examples/seed/inventory.lang" 0 empty empty build/langc fmt --check examples/seed/inventory.lang
+
+# test/fmt/NAME.lang is the S7 text of a kit example (the `*` Sigma form, one
+# binder for each `fun` and each arrow, spare parentheses). fmt changes tokens
+# there, gives test/fmt/NAME.want, and keeps the Core hashes.
+for s8u4_base in paths sigma; do
+  s8u4_row "check test/fmt/$s8u4_base.lang" 1 empty "langc: FMT_DIFF:" build/langc fmt --check "test/fmt/$s8u4_base.lang"
+  build/langc fmt "test/fmt/$s8u4_base.lang" >"$tmp/s8u4-$s8u4_base.lang" 2>/dev/null || true
+  s8u4_same "fmt test/fmt/$s8u4_base.lang" "$tmp/s8u4-$s8u4_base.lang" "test/fmt/$s8u4_base.want"
+  s8u4_hashes "test/fmt/$s8u4_base.lang" --kit "$tmp/s8u4.h1"
+  s8u4_hashes "$tmp/s8u4-$s8u4_base.lang" --kit "$tmp/s8u4.h2"
+  s8u4_same "hashes test/fmt/$s8u4_base.lang" "$tmp/s8u4.h1" "$tmp/s8u4.h2"
+done
+
+# The `langc fmt` CLI contract: exit 0 ok, exit 1 refusal, exit 2 usage or IO.
+s8u4_f=examples/functions.lang
+build/langc fmt "$s8u4_f" >"$tmp/s8u4-print.lang" 2>/dev/null || true
+s8u4_same "print" "$tmp/s8u4-print.lang" "$s8u4_f"
+awk '!done && !/^[ \t]*--/ && !/^[ \t]*$/ { print $0 " "; done = 1; next } { print }' "$s8u4_f" >"$tmp/s8u4-one.lang"
+s8u4_row "check one byte" 1 empty "langc: FMT_DIFF:" build/langc fmt --check "$tmp/s8u4-one.lang"
+: >"$tmp/s8u4-empty.lang"
+printf 'def a : Nat := ?\n' >"$tmp/s8u4-badlex.lang"
+printf 'def a := 1\n' >"$tmp/s8u4-badparse.lang"
+s8u4_row "empty print" 0 empty empty build/langc fmt "$tmp/s8u4-empty.lang"
+s8u4_row "empty check" 0 empty empty build/langc fmt --check "$tmp/s8u4-empty.lang"
+s8u4_row "lex refusal" 1 empty "langc: LEX_CHAR:" build/langc fmt "$tmp/s8u4-badlex.lang"
+s8u4_row "lex refusal check" 1 empty "langc: LEX_CHAR:" build/langc fmt --check "$tmp/s8u4-badlex.lang"
+s8u4_row "parse refusal" 1 empty "langc: PARSE_EXPECT:" build/langc fmt "$tmp/s8u4-badparse.lang"
+s8u4_row "parse refusal check" 1 empty "langc: PARSE_EXPECT:" build/langc fmt --check "$tmp/s8u4-badparse.lang"
+s8u4_row "missing file" 2 empty "langc: IO:" build/langc fmt "$tmp/s8u4-none.lang"
+s8u4_row "missing file check" 2 empty "langc: IO:" build/langc fmt --check "$tmp/s8u4-none.lang"
+s8u4_row "usage no path" 2 empty "langc: USAGE:" build/langc fmt
+s8u4_row "usage check no path" 2 empty "langc: USAGE:" build/langc fmt --check
+s8u4_row "usage two checks" 2 empty "langc: USAGE:" build/langc fmt --check --check "$s8u4_f"
+s8u4_row "usage check after the path" 2 empty "langc: USAGE:" build/langc fmt "$s8u4_f" --check
+s8u4_row "usage two paths" 2 empty "langc: USAGE:" build/langc fmt "$s8u4_f" "$s8u4_f"
+s8u4_row "usage check on check" 2 empty "langc: USAGE:" build/langc check --check "$s8u4_f"
+s8u4_row "usage --kit" 2 empty "langc: USAGE:" build/langc --kit fmt "$s8u4_f"
+s8u4_row "usage --db" 2 empty "langc: USAGE:" build/langc --db "$tmp/s8u4-x.db" fmt "$s8u4_f"
+s8u4_row "usage --db makes no file" 0 empty empty test ! -e "$tmp/s8u4-x.db"
+s8u4_row "usage --engine" 2 empty "langc: USAGE:" build/langc --engine eval fmt "$s8u4_f"
+
+s8u4_want=176
+echo "fmt (S8 U4): $s8u4_ok/$s8u4_total checks passed"
+[ "$s8u4_total" -eq "$s8u4_want" ] && [ "$s8u4_ok" -eq "$s8u4_want" ] || { echo "FAIL fmt: want ${s8u4_want}/${s8u4_want}, got $s8u4_ok/$s8u4_total"; fail=$((fail + 1)); }
+
+# S8 U5: check --json (errand-lang S8, Q-S8-4 to Q-S8-8 (a), docs/CHECK-JSON.md).
+# checkjsontool unit under TinyCC and clang UBSan/ASan, source-derived hint
+# table coverage, schema rows for ok/lex/parse/check/IO, 34 examples + Entry/
+# Serve parity, plain text and stderr byte parity, and CLI usage rows.
+s8u5_ok=0
+s8u5_total=0
+s8u5_pass() {
+  s8u5_total=$((s8u5_total + 1))
+  s8u5_ok=$((s8u5_ok + 1))
+}
+s8u5_fail() {
+  s8u5_total=$((s8u5_total + 1))
+  echo "FAIL check-json $1: $2"
+  fail=$((fail + 1))
+}
+# s8u5_row NAME RC OUT ERR CMD...: plain command row (OUT is `empty` or exact).
+s8u5_row() {
+  s8u5_name=$1
+  s8u5_want_rc=$2
+  s8u5_want_out=$3
+  s8u5_want_err=$4
+  shift 4
+  s8u5_rc=0
+  "$@" >"$tmp/s8u5.out" 2>"$tmp/s8u5.err" || s8u5_rc=$?
+  s8u5_good=1
+  [ "$s8u5_rc" -eq "$s8u5_want_rc" ] || s8u5_good=0
+  if [ "$s8u5_want_out" = empty ]; then
+    [ ! -s "$tmp/s8u5.out" ] || s8u5_good=0
+  else
+    [ "$(cat "$tmp/s8u5.out")" = "$s8u5_want_out" ] || s8u5_good=0
+  fi
+  if [ "$s8u5_want_err" = empty ]; then
+    [ ! -s "$tmp/s8u5.err" ] || s8u5_good=0
+  else
+    case "$(head -n 1 "$tmp/s8u5.err")" in "$s8u5_want_err"*) ;; *) s8u5_good=0 ;; esac
+  fi
+  if [ "$s8u5_good" -eq 1 ]; then
+    s8u5_pass
+  else
+    s8u5_fail "$s8u5_name" "exit $s8u5_rc, stdout '$(head -n 1 "$tmp/s8u5.out")', stderr '$(head -n 1 "$tmp/s8u5.err")'"
+  fi
+}
+# s8u5_json NAME RC MODE WANT ERR CMD...: runs CMD, validates errand-check-v1
+# schema via checkjsontool parse-json, checks MODE (`exact` or `sub`) against
+# WANT, and checks stderr (`empty` or prefix).
+s8u5_json() {
+  s8u5_name=$1
+  s8u5_want_rc=$2
+  s8u5_mode=$3
+  s8u5_want=$4
+  s8u5_want_err=$5
+  shift 5
+  s8u5_rc=0
+  "$@" >"$tmp/s8u5.out" 2>"$tmp/s8u5.err" || s8u5_rc=$?
+  s8u5_good=1
+  s8u5_why=""
+  [ "$s8u5_rc" -eq "$s8u5_want_rc" ] || { s8u5_good=0; s8u5_why="exit $s8u5_rc != $s8u5_want_rc"; }
+  if [ "$s8u5_good" -eq 1 ] && ! build/checkjsontool parse-json "$tmp/s8u5.out" 2>"$tmp/s8u5.parse"; then
+    s8u5_good=0
+    s8u5_why=$(cat "$tmp/s8u5.parse")
+  fi
+  if [ "$s8u5_good" -eq 1 ]; then
+    s8u5_got=$(cat "$tmp/s8u5.out")
+    if [ "$s8u5_mode" = exact ]; then
+      [ "$s8u5_got" = "$s8u5_want" ] || { s8u5_good=0; s8u5_why="stdout mismatch: $s8u5_got"; }
+    else
+      case "$s8u5_got" in *"$s8u5_want"*) ;; *) s8u5_good=0; s8u5_why="missing '$s8u5_want' in $s8u5_got" ;; esac
+    fi
+  fi
+  if [ "$s8u5_good" -eq 1 ]; then
+    if [ "$s8u5_want_err" = empty ]; then
+      [ ! -s "$tmp/s8u5.err" ] || { s8u5_good=0; s8u5_why="unexpected stderr: $(head -n 1 "$tmp/s8u5.err")"; }
+    else
+      case "$(head -n 1 "$tmp/s8u5.err")" in "$s8u5_want_err"*) ;; *) s8u5_good=0; s8u5_why="stderr '$(head -n 1 "$tmp/s8u5.err")'" ;; esac
+    fi
+  fi
+  if [ "$s8u5_good" -eq 1 ]; then
+    s8u5_pass
+  else
+    s8u5_fail "$s8u5_name" "$s8u5_why"
+  fi
+}
+
+s8u5_san="${ne_ub_flags:--std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all} -fsanitize=address -fno-omit-frame-pointer"
+s8u5_row "checkjsontool unit (tcc)" 0 "checkjsontool unit: ok" empty build/checkjsontool unit
+s8u5_row "checkjsontool sanitizer compile" 0 empty empty \
+  clang $s8u5_san -Isrc -Ivendor/bearssl/inc test/checkjsontool.c src/check_json.c \
+  src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c \
+  src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c \
+  src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c \
+  src/front/check.c build/domain.c build/bearssl-cc/libbearssl.a -o "$tmp/checkjsontool.san"
+s8u5_row "checkjsontool unit (sanitizer)" 0 "checkjsontool unit: ok" empty "$tmp/checkjsontool.san" unit
+
+# Source-derived hint table coverage (Q-S8-7 (a)): no hand-kept code list.
+if build/checkjsontool hints >"$tmp/s8u5-tbl.codes" && [ -s "$tmp/s8u5-tbl.codes" ] && env LC_ALL=C sort -c -u "$tmp/s8u5-tbl.codes"; then
+  s8u5_pass
+else
+  s8u5_fail "hints sorted" "checkjsontool hints failed or not strictly sorted"
+fi
+awk '
+function emit_codes(s,   rest, arg, c) {
+  while (match(s, /(diag_fail(_at)?|FAIL)\([^,]+,/)) {
+    rest = substr(s, RSTART + RLENGTH)
+    if (match(rest, /^[^,)]+/)) {
+      arg = substr(rest, RSTART, RLENGTH)
+      while (match(arg, /"[A-Z][A-Z0-9_]*"/)) {
+        c = substr(arg, RSTART + 1, RLENGTH - 2)
+        print c
+        arg = substr(arg, RSTART + RLENGTH)
+      }
+    }
+    s = rest
+  }
+}
+FILENAME ~ /src\/main\.c$/ {
+  if (/^static int read_source\(/) in_main = 1
+  else if (/^  if \(opt->command == CMD_FMT\) \{/) in_main = 2
+  else if (/^  if \(opt->command == CMD_CHECK && opt->check_json\) \{/) in_main = 2
+  if (in_main) emit_codes($0)
+  if (in_main == 1 && /^\}/) in_main = 0
+  if (in_main == 2 && /^  \}/) in_main = 0
+  next
+}
+{ emit_codes($0) }
+' src/front/check.c src/front/lexer.c src/front/parser.c src/front/eval.c \
+  src/front/pattern.c src/fmt.c src/main.c | env LC_ALL=C sort -u >"$tmp/s8u5-src.codes"
+s8u5_missing=$(env LC_ALL=C comm -23 "$tmp/s8u5-src.codes" "$tmp/s8u5-tbl.codes")
+if [ -s "$tmp/s8u5-src.codes" ] && [ -z "$s8u5_missing" ]; then
+  s8u5_pass
+else
+  s8u5_fail "coverage missing" "codes without hint row: $s8u5_missing"
+fi
+s8u5_extra=$(env LC_ALL=C comm -13 "$tmp/s8u5-src.codes" "$tmp/s8u5-tbl.codes")
+if [ -s "$tmp/s8u5-tbl.codes" ] && [ -z "$s8u5_extra" ]; then
+  s8u5_pass
+else
+  s8u5_fail "coverage extra" "hint rows without source code: $s8u5_extra"
+fi
+s8u5_ht_want=3b930d9ce87e786eb18422678a5e69692bf5511e5015ff5f84bdd84d99ea359b
+s8u5_ht_rc=0
+build/checkjsontool hints-table >"$tmp/s8u5-hints.tsv" 2>"$tmp/s8u5-hints.err" || s8u5_ht_rc=$?
+s8u5_ht_got=$(shasum -a 256 <"$tmp/s8u5-hints.tsv" | cut -c1-64)
+if [ "$s8u5_ht_rc" -eq 0 ] && [ ! -s "$tmp/s8u5-hints.err" ] && [ "$s8u5_ht_got" = "$s8u5_ht_want" ]; then
+  s8u5_pass
+else
+  s8u5_fail "hints table sha256" "rc=$s8u5_ht_rc got=$s8u5_ht_got want=$s8u5_ht_want"
+fi
+
+# Schema rows for ok, Entry/Serve, lex, parse, check, and I/O faults.
+: >"$tmp/s8u5-empty.lang"
+printf 'def a : Nat := 1\ndef b : Nat := a\n' >"$tmp/s8u5-ok.lang"
+printf '%s\n%s\n' \
+  'def firstEntry : Entry := entryOf 128 0 (scriptPure ExitCode (exitCodeOf 0)) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))' \
+  'def lineServe : Serve := serveOf 4096 8 (frameLines 1024) 512 (pack Nat (pair 0 (pair (fun (s : Nat) (_ : StdinFrame) => scPure (Sum ExitCode Nat) (inr s)) (fun (_ : Nat) (_ : StdinEnd) => scPure ExitCode (exitCodeOf 0))))) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))' \
+  >"$tmp/s8u5-entries.lang"
+printf '%s\n' \
+  'def capEntry : Entry := entryOf 128 999 (scriptPure ExitCode (exitCodeOf 0)) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))' \
+  >"$tmp/s8u5-cap.lang"
+printf 'def a : Nat := 1\ndef b : Nat := ?\n' >"$tmp/s8u5-lex-char.lang"
+printf 'def s : Text := "unclosed\n' >"$tmp/s8u5-lex-str.lang"
+printf 'def b : Bytes := b"\\xGG"\n' >"$tmp/s8u5-lex-bytes.lang"
+printf 'def s : Text := "\377"\n' >"$tmp/s8u5-lex-utf8.lang"
+printf 'def := 1\n' >"$tmp/s8u5-parse-nodef.lang"
+awk 'BEGIN { printf "def d : Nat := "; for (i = 0; i < 1050; i++) printf "("; printf "1"; for (i = 0; i < 1050; i++) printf ")"; printf "\n" }' >"$tmp/s8u5-parse-depth.lang"
+printf 'def a : Nat := 1\ndef b : Nat := 2\n\ndef bad : Nat := true\n' >"$tmp/s8u5-prefix.lang"
+printf 'def dup : Nat := 1\n\ndef dup : Nat := 2\n' >"$tmp/s8u5-dup.lang"
+dd if=/dev/zero bs=1048577 count=1 2>/dev/null | tr '\000' ' ' >"$tmp/s8u5-big.lang"
+
+s8u5_json "ok empty" 0 exact \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":0,"typed":0,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
+  empty build/langc check --json "$tmp/s8u5-empty.lang"
+s8u5_json "ok guest simple" 0 exact \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
+  empty build/langc check --json "$tmp/s8u5-ok.lang"
+s8u5_json "ok entries and serve" 0 exact \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":572208386},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":572212354}],"diagnostics":[]}' \
+  empty build/langc check --json "$tmp/s8u5-entries.lang"
+s8u5_json "ok entry cleanup cap" 0 exact \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":1,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"capEntry","budget":128,"cleanup":256,"statecap":null,"peak":572208386}],"diagnostics":[]}' \
+  empty build/langc check --json "$tmp/s8u5-cap.lang"
+s8u5_json "ok kit" 0 exact \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":8,"typed":8,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
+  empty build/langc --kit check --json examples/functions.lang
+s8u5_json "refuse lex char" 1 exact \
+  "{\"schema\":\"errand-check-v1\",\"ok\":false,\"counts\":{\"parsed\":0,\"typed\":0,\"laws\":0,\"domain\":{\"defs\":0,\"laws\":0}},\"entries\":[],\"diagnostics\":[{\"code\":\"LEX_CHAR\",\"def\":\"\",\"line\":2,\"col\":16,\"message\":\"$tmp/s8u5-lex-char.lang:2:16: unexpected byte 0x3f\",\"hint\":\"Remove the unexpected character or separate the number literal from the following identifier.\"}]}" \
+  "langc: LEX_CHAR: -:" build/langc check --json "$tmp/s8u5-lex-char.lang"
+s8u5_json "refuse lex string" 1 sub \
+  '"code":"LEX_STRING","def":"","line":1,"col":17,' \
+  "langc: LEX_STRING: -:" build/langc check --json "$tmp/s8u5-lex-str.lang"
+s8u5_json "refuse lex bytes" 1 sub \
+  '"code":"LEX_BYTES","def":"","line":1,"col":22,' \
+  "langc: LEX_BYTES: -:" build/langc check --json "$tmp/s8u5-lex-bytes.lang"
+s8u5_json "refuse lex utf8" 1 sub \
+  '"code":"LEX_UTF8","def":"","line":1,"col":18,' \
+  "langc: LEX_UTF8: -:" build/langc check --json "$tmp/s8u5-lex-utf8.lang"
+s8u5_json "refuse parse in def" 1 exact \
+  '{"schema":"errand-check-v1","ok":false,"counts":{"parsed":0,"typed":0,"laws":0,"domain":{"defs":0,"laws":0}},"entries":[],"diagnostics":[{"code":"PARSE_EXPECT","def":"x","line":2,"col":1,"message":"test/parse/unclosed.lang:2:1: expected '\'')'\'', found end of input","hint":"Insert the expected token or close the open delimiter at the reported line and column."}]}' \
+  "langc: PARSE_EXPECT: x:" build/langc check --json test/parse/unclosed.lang
+s8u5_json "refuse parse before def" 1 sub \
+  '"code":"PARSE_EXPECT","def":"","line":1,"col":5,' \
+  "langc: PARSE_EXPECT: -:" build/langc check --json "$tmp/s8u5-parse-nodef.lang"
+s8u5_json "refuse parse depth" 1 sub \
+  '"code":"PARSE_DEPTH","def":"d","line":1,' \
+  "langc: PARSE_DEPTH: d:" build/langc check --json "$tmp/s8u5-parse-depth.lang"
+s8u5_json "refuse check rec" 1 exact \
+  '{"schema":"errand-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_REC","def":"loop","line":1,"col":1,"message":"def rec is refused (rule R3); use fold or unfold","hint":"Remove rec and rewrite the loop with structural fold or guarded unfold."}]}' \
+  "langc: REFUSE_REC: loop:" build/langc check --json test/check/rec.lang
+s8u5_json "refuse check prefix" 1 sub \
+  '"counts":{"parsed":3,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"TYPE_MISMATCH","def":"bad","line":4,"col":1,' \
+  "langc: TYPE_MISMATCH: bad:" build/langc check --json "$tmp/s8u5-prefix.lang"
+s8u5_json "refuse check dup name" 1 sub \
+  '"counts":{"parsed":2,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_NAME","def":"dup","line":3,"col":1,' \
+  "langc: REFUSE_NAME: dup:" build/langc check --json "$tmp/s8u5-dup.lang"
+s8u5_json "refuse check guest kit" 1 sub \
+  '"counts":{"parsed":8,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_KIT","def":"next","line":3,"col":1,' \
+  "langc: REFUSE_KIT: next:" build/langc check --json examples/functions.lang
+s8u5_json "fault io missing" 2 exact \
+  "{\"schema\":\"errand-check-v1\",\"ok\":false,\"counts\":{\"parsed\":0,\"typed\":0,\"laws\":0,\"domain\":{\"defs\":0,\"laws\":0}},\"entries\":[],\"diagnostics\":[{\"code\":\"IO\",\"def\":\"\",\"line\":null,\"col\":null,\"message\":\"cannot open $tmp/s8u5-none.lang\",\"hint\":\"Verify that the file path exists and is readable.\"}]}" \
+  "langc: IO: -:" build/langc check --json "$tmp/s8u5-none.lang"
+s8u5_json "fault io size" 2 exact \
+  "{\"schema\":\"errand-check-v1\",\"ok\":false,\"counts\":{\"parsed\":0,\"typed\":0,\"laws\":0,\"domain\":{\"defs\":0,\"laws\":0}},\"entries\":[],\"diagnostics\":[{\"code\":\"IO_SIZE\",\"def\":\"\",\"line\":null,\"col\":null,\"message\":\"$tmp/s8u5-big.lang is larger than 1048576 bytes\",\"hint\":\"Reduce the source file size so it does not exceed the 1048576-byte limit.\"}]}" \
+  "langc: IO_SIZE: -:" build/langc check --json "$tmp/s8u5-big.lang"
+s8u5_json "fault io escaping" 2 sub \
+  '\"q\"\\s.lang' \
+  "langc: IO: -:" build/langc check --json "$tmp/no-such-\"q\"\\s.lang"
+
+# All 34 examples plus multi-Entry (test/run/fs.lang) and multi-Serve
+# (test/run/serve.lang): valid schema and exact entries parity with text check.
+s8u5_check_entries_parity() {
+  s8u5_p_prog=$1
+  s8u5_p_kit=$2
+  s8u5_p_rc1=0
+  s8u5_p_rc2=0
+  build/langc $s8u5_p_kit check "$s8u5_p_prog" >"$tmp/s8u5-p.txt" 2>"$tmp/s8u5-p.terr" || s8u5_p_rc1=$?
+  build/langc $s8u5_p_kit check --json "$s8u5_p_prog" >"$tmp/s8u5-p.json" 2>"$tmp/s8u5-p.jerr" || s8u5_p_rc2=$?
+  s8u5_p_want=$(awk '
+    BEGIN { printf "\"entries\":[" ; first = 1 }
+    $1 == "entry" {
+      b = $3; sub(/^budget=/, "", b)
+      c = $4; sub(/^cleanup=/, "", c)
+      p = $5; sub(/^peak=/, "", p)
+      if (!first) printf ","
+      first = 0
+      printf "{\"kind\":\"entry\",\"name\":\"%s\",\"budget\":%s,\"cleanup\":%s,\"statecap\":null,\"peak\":%s}", $2, b, c, p
+    }
+    $1 == "serve" {
+      b = $3; sub(/^budget=/, "", b)
+      c = $4; sub(/^cleanup=/, "", c)
+      s = $5; sub(/^statecap=/, "", s)
+      p = $6; sub(/^peak=/, "", p)
+      if (!first) printf ","
+      first = 0
+      printf "{\"kind\":\"serve\",\"name\":\"%s\",\"budget\":%s,\"cleanup\":%s,\"statecap\":%s,\"peak\":%s}", $2, b, c, s, p
+    }
+    END { printf "],\"diagnostics\":[]" }
+  ' "$tmp/s8u5-p.txt")
+  s8u5_p_got=$(cat "$tmp/s8u5-p.json")
+  if [ "$s8u5_p_rc1" -eq 0 ] && [ "$s8u5_p_rc2" -eq 0 ] && [ ! -s "$tmp/s8u5-p.terr" ] && [ ! -s "$tmp/s8u5-p.jerr" ] &&
+     build/checkjsontool parse-json "$tmp/s8u5-p.json" 2>/dev/null; then
+    case "$s8u5_p_got" in
+      *'"ok":true,'*"$s8u5_p_want"*) s8u5_pass ;;
+      *) s8u5_fail "parity $s8u5_p_prog" "entries mismatch" ;;
+    esac
+  else
+    s8u5_fail "parity $s8u5_p_prog" "rc=($s8u5_p_rc1,$s8u5_p_rc2)"
+  fi
+}
+for s8u5_prog in examples/*.lang; do
+  s8u5_check_entries_parity "$s8u5_prog" "$(kit examples/kit.txt "${s8u5_prog#examples/}")"
+done
+s8u5_check_entries_parity test/run/fs.lang ""
+s8u5_check_entries_parity test/run/serve.lang ""
+
+# Plain text mode byte parity and stderr parity between text and JSON modes.
+printf 'entry firstEntry budget=128 cleanup=0 peak=572208386\nserve lineServe budget=4096 cleanup=8 statecap=512 peak=572212354\nok\n' >"$tmp/s8u5-want-text.out"
+build/langc check "$tmp/s8u5-entries.lang" >"$tmp/s8u5-got-text.out" 2>"$tmp/s8u5-got-text.err" && [ ! -s "$tmp/s8u5-got-text.err" ] && cmp -s "$tmp/s8u5-got-text.out" "$tmp/s8u5-want-text.out" && s8u5_pass || s8u5_fail "text parity entries" "plain check output changed"
+s8u5_row "text parity kit" 0 "ok" empty build/langc --kit check examples/functions.lang
+s8u5_stderr_parity() {
+  s8u5_sp_name=$1
+  s8u5_sp_rc=$2
+  s8u5_sp_prog=$3
+  s8u5_r1=0
+  s8u5_r2=0
+  build/langc check "$s8u5_sp_prog" >"$tmp/s8u5-sp1.out" 2>"$tmp/s8u5-sp1.err" || s8u5_r1=$?
+  build/langc check --json "$s8u5_sp_prog" >"$tmp/s8u5-sp2.out" 2>"$tmp/s8u5-sp2.err" || s8u5_r2=$?
+  if [ "$s8u5_r1" -eq "$s8u5_sp_rc" ] && [ "$s8u5_r2" -eq "$s8u5_sp_rc" ] && [ ! -s "$tmp/s8u5-sp1.out" ] && [ -s "$tmp/s8u5-sp1.err" ] && cmp -s "$tmp/s8u5-sp1.err" "$tmp/s8u5-sp2.err"; then
+    s8u5_pass
+  else
+    s8u5_fail "stderr parity $s8u5_sp_name" "rc=($s8u5_r1,$s8u5_r2) or stderr differs"
+  fi
+}
+s8u5_stderr_parity lex 1 "$tmp/s8u5-lex-char.lang"
+s8u5_stderr_parity parse 1 test/parse/unclosed.lang
+s8u5_stderr_parity check 1 test/check/rec.lang
+s8u5_stderr_parity io 2 "$tmp/s8u5-none.lang"
+
+# docs/CHECK-JSON.md section 7 examples must equal live check --json stdout byte for byte (Q-S8-13 (a)).
+rm -f "$tmp"/s8u5-doc*.json
+s8u5_dn=$(awk -v d="$tmp" '$0 == "```json" { n++; f = 1; next } f && $0 == "```" { f = 0; next } f { print > (d "/s8u5-doc" n ".json") } END { print n + 0 }' docs/CHECK-JSON.md 2>/dev/null) || s8u5_dn=0
+if [ "$s8u5_dn" = 4 ]; then
+  s8u5_pass
+else
+  s8u5_fail "docs/CHECK-JSON.md blocks" "got $s8u5_dn json blocks, want 4"
+fi
+s8u5_doc_eq() {
+  s8u5_de_n=$1
+  s8u5_de_rc=$2
+  shift 2
+  s8u5_de_got=0
+  "$@" >"$tmp/s8u5-de.out" 2>"$tmp/s8u5-de.err" || s8u5_de_got=$?
+  if [ "$s8u5_de_got" -eq "$s8u5_de_rc" ] && [ -f "$tmp/s8u5-doc$s8u5_de_n.json" ] && cmp -s "$tmp/s8u5-de.out" "$tmp/s8u5-doc$s8u5_de_n.json"; then
+    s8u5_pass
+  else
+    s8u5_fail "docs/CHECK-JSON.md example $s8u5_de_n" "rc=$s8u5_de_got (want $s8u5_de_rc) or stdout differs from doc block"
+  fi
+}
+s8u5_doc_eq 1 0 build/langc check --json "$tmp/s8u5-entries.lang"
+s8u5_doc_eq 2 1 build/langc check --json test/check/rec.lang
+s8u5_doc_eq 3 1 build/langc check --json test/parse/unclosed.lang
+mkdir -p "$tmp/s8u5-empty-dir"
+s8u5_abs_langc="$(pwd)/build/langc"
+s8u5_de_got=0
+( cd "$tmp/s8u5-empty-dir" && "$s8u5_abs_langc" check --json missing.lang ) >"$tmp/s8u5-de.out" 2>"$tmp/s8u5-de.err" || s8u5_de_got=$?
+if [ "$s8u5_de_got" -eq 2 ] && [ -f "$tmp/s8u5-doc4.json" ] && cmp -s "$tmp/s8u5-de.out" "$tmp/s8u5-doc4.json"; then
+  s8u5_pass
+else
+  s8u5_fail "docs/CHECK-JSON.md example 4" "rc=$s8u5_de_got (want 2) or stdout differs from doc block"
+fi
+
+# CLI usage rows: exit 2, empty stdout (no JSON), langc: USAGE: on stderr.
+s8u5_f=examples/functions.lang
+s8u5_row "usage json no path" 2 empty "langc: USAGE:" build/langc check --json
+s8u5_row "usage dup json" 2 empty "langc: USAGE:" build/langc check --json --json "$s8u5_f"
+s8u5_row "usage trailing dup json" 2 empty "langc: USAGE:" build/langc check --json "$s8u5_f" --json
+s8u5_row "usage json after path" 2 empty "langc: USAGE:" build/langc check "$s8u5_f" --json
+s8u5_row "usage extra arg" 2 empty "langc: USAGE:" build/langc check --json "$s8u5_f" "$s8u5_f"
+s8u5_row "usage prefix json" 2 empty "langc: USAGE:" build/langc --json check "$s8u5_f"
+s8u5_row "usage json on fmt" 2 empty "langc: USAGE:" build/langc fmt --json "$s8u5_f"
+s8u5_row "usage json on eval" 2 empty "langc: USAGE:" build/langc eval --json "$s8u5_f" id
+s8u5_row "usage json on add" 2 empty "langc: USAGE:" build/langc add --json "$s8u5_f"
+s8u5_row "usage native on check json" 2 empty "langc: USAGE:" build/langc --engine native check --json "$s8u5_f"
+
+s8u5_want=83
+echo "check --json (S8 U5): $s8u5_ok/$s8u5_total checks passed"
+[ "$s8u5_total" -eq "$s8u5_want" ] && [ "$s8u5_ok" -eq "$s8u5_want" ] || { echo "FAIL check-json: want ${s8u5_want}/${s8u5_want}, got $s8u5_ok/$s8u5_total"; fail=$((fail + 1)); }
+
+# S8 U6: SKILL.md (errand-lang S8, Q-S8-9 (a)). Frontmatter, the fixed section
+# set, the 7 verbs, 5 fenced blocks byte-equal to examples/skill/g1..g5.lang,
+# and for each example: check, check --json, fmt --check, and run rows with a
+# pinned exit code and exact stdout on the default engine and on the evaluator.
+s8u6_ok=0
+s8u6_total=0
+s8u6_pass() {
+  s8u6_total=$((s8u6_total + 1))
+  s8u6_ok=$((s8u6_ok + 1))
+}
+s8u6_fail() {
+  s8u6_total=$((s8u6_total + 1))
+  echo "FAIL skill $1: $2"
+  fail=$((fail + 1))
+}
+s8u6_head=$(awk 'NR == 1 && $0 == "---" { a = 1 } NR == 2 && $0 == "name: errand-lang" { b = 1 } NR == 3 && /^description: [A-Z]/ && length($0) >= 60 && $0 !~ /: .*: / { c = 1 } NR == 4 && $0 == "---" { d = 1 } END { print a + b + c + d }' SKILL.md 2>/dev/null) || s8u6_head=0
+if [ "$s8u6_head" = 4 ]; then s8u6_pass; else s8u6_fail frontmatter "got $s8u6_head of 4 frontmatter lines"; fi
+s8u6_secs=$(awk '/^```/ { f = !f; next } !f && /^#/ { printf "%s|", $0 }' SKILL.md 2>/dev/null) || s8u6_secs=
+if [ "$s8u6_secs" = '# errand-lang|## When to use|## The loop|## Commands|## Diagnostics|## Examples|' ]; then s8u6_pass; else s8u6_fail sections "got $s8u6_secs"; fi
+rm -f "$tmp"/s8u6-b*.lang
+s8u6_nblk=$(awk -v d="$tmp" '$0 == "```errand" { n++; f = 1; next } f && $0 == "```" { f = 0; next } f { print > (d "/s8u6-b" n ".lang") } END { print n + 0 }' SKILL.md 2>/dev/null) || s8u6_nblk=0
+if [ "$s8u6_nblk" = 5 ]; then s8u6_pass; else s8u6_fail blocks "got $s8u6_nblk fenced errand blocks, want 5"; fi
+s8u6_verbs=0
+for s8u6_v in 'langc fmt [--check] PROG' 'langc check [--json] PROG' 'add PROG' 'query FORM ARG' 'run PROG NAME' 'build PROG NAME' 'langc [--db PATH] mcp'; do
+  if rg -q -F -- "$s8u6_v" SKILL.md; then s8u6_verbs=$((s8u6_verbs + 1)); fi
+done
+if [ "$s8u6_verbs" -eq 7 ]; then s8u6_pass; else s8u6_fail verbs "got $s8u6_verbs of 7 verb forms"; fi
+for s8u6_n in 1 2 3 4 5; do
+  s8u6_p="examples/skill/g$s8u6_n.lang"
+  if [ -f "$tmp/s8u6-b$s8u6_n.lang" ] && cmp -s "$tmp/s8u6-b$s8u6_n.lang" "$s8u6_p"; then
+    s8u6_pass
+  else
+    s8u6_fail "block g$s8u6_n" "the fenced block is not byte-equal to $s8u6_p"
+  fi
+  s8u6_rc=0
+  s8u6_out=$(build/langc check "$s8u6_p" 2>&1) || s8u6_rc=$?
+  if [ "$s8u6_rc" -eq 0 ] && [ "$(printf '%s\n' "$s8u6_out" | tail -n 1)" = ok ]; then
+    s8u6_pass
+  else
+    s8u6_fail "check g$s8u6_n" "rc=$s8u6_rc: $s8u6_out"
+  fi
+  s8u6_rc=0
+  build/langc check --json "$s8u6_p" >"$tmp/s8u6.json" 2>"$tmp/s8u6.err" || s8u6_rc=$?
+  if [ "$s8u6_rc" -eq 0 ] && [ ! -s "$tmp/s8u6.err" ] \
+    && build/checkjsontool parse-json "$tmp/s8u6.json" >/dev/null 2>&1 \
+    && rg -q -F '"schema":"errand-check-v1","ok":true' "$tmp/s8u6.json" \
+    && rg -q -F '"name":"main"' "$tmp/s8u6.json" \
+    && rg -q -F '"diagnostics":[]' "$tmp/s8u6.json"; then
+    s8u6_pass
+  else
+    s8u6_fail "check --json g$s8u6_n" "rc=$s8u6_rc: $(head -c 200 "$tmp/s8u6.json")"
+  fi
+  s8u6_rc=0
+  s8u6_out=$(build/langc fmt --check "$s8u6_p" 2>&1) || s8u6_rc=$?
+  if [ "$s8u6_rc" -eq 0 ] && [ -z "$s8u6_out" ]; then
+    s8u6_pass
+  else
+    s8u6_fail "fmt --check g$s8u6_n" "rc=$s8u6_rc: $s8u6_out"
+  fi
+done
+# s8u6_run NAME RC WANT STDIN ARGS...: runs `langc run ARGS` (the default
+# engine) and `langc --engine eval run ARGS` with stdin from STDIN. WANT is
+# the exact stdout in printf form. Stderr must be empty.
+s8u6_run() {
+  s8u6_name=$1
+  s8u6_want_rc=$2
+  s8u6_want=$3
+  s8u6_in=$4
+  shift 4
+  printf "$s8u6_want" >"$tmp/s8u6.want"
+  for s8u6_e in default eval; do
+    s8u6_rc=0
+    if [ "$s8u6_e" = default ]; then
+      build/langc run "$@" <"$s8u6_in" >"$tmp/s8u6.out" 2>"$tmp/s8u6.err" || s8u6_rc=$?
+    else
+      build/langc --engine eval run "$@" <"$s8u6_in" >"$tmp/s8u6.out" 2>"$tmp/s8u6.err" || s8u6_rc=$?
+    fi
+    if [ "$s8u6_rc" -eq "$s8u6_want_rc" ] && [ ! -s "$tmp/s8u6.err" ] && cmp -s "$tmp/s8u6.out" "$tmp/s8u6.want"; then
+      s8u6_pass
+    else
+      s8u6_fail "run $s8u6_name [$s8u6_e]" "rc=$s8u6_rc (want $s8u6_want_rc) out=$(head -c 200 "$tmp/s8u6.out") err=$(head -n 1 "$tmp/s8u6.err")"
+    fi
+  done
+}
+# 16 bytes (the cap of g3), 17 bytes (1 byte over the cap), and 6 stdin lines
+# for g5: 2 empty lines, 1 line over the 32-byte frame cap, no last newline.
+printf '0123456789abcde\n' >"$tmp/s8u6-cap.txt"
+printf '0123456789abcdef\n' >"$tmp/s8u6-over.txt"
+printf 'alpha\n\nbeta\nthis line is longer than thirty-two bytes in all\n\ngamma' >"$tmp/s8u6-lines.txt"
+rm -f "$tmp/s8u6-none.txt"
+s8u6_run g1 0 '385\n' /dev/null examples/skill/g1.lang main
+s8u6_run g2 0 'ERRAND 42\n' /dev/null examples/skill/g2.lang main
+s8u6_run "g3 at the cap" 0 '0123456789abcde\n' /dev/null examples/skill/g3.lang main "$tmp/s8u6-cap.txt"
+s8u6_run "g3 capOver" 3 'capOver: the file is larger than 16 bytes\n' /dev/null examples/skill/g3.lang main "$tmp/s8u6-over.txt"
+s8u6_run "g3 missing file" 1 'read failed\n' /dev/null examples/skill/g3.lang main "$tmp/s8u6-none.txt"
+s8u6_run "g3 no argument" 2 'usage: g3 PATH\n' /dev/null examples/skill/g3.lang main
+s8u6_run g4 0 'exit 0: hello from a child\n' /dev/null examples/skill/g4.lang main
+s8u6_run g5 0 '1: alpha\n2: beta\nskip: line over 32 bytes\n3: gamma\nkept 3\n' "$tmp/s8u6-lines.txt" examples/skill/g5.lang main
+
+s8u6_want=40
+echo "skill (S8 U6): $s8u6_ok/$s8u6_total checks passed"
+[ "$s8u6_total" -eq "$s8u6_want" ] && [ "$s8u6_ok" -eq "$s8u6_want" ] || { echo "FAIL skill: want ${s8u6_want}/${s8u6_want}, got $s8u6_ok/$s8u6_total"; fail=$((fail + 1)); }
+
+# S8 U7: tokens (15 twins pinned by sha256, toktool TinyCC + UBSan/ASan,
+# docs/TOKENS.md table verified with 0 drift, negative rows; no python3/rustc).
+s8u7_total=0
+s8u7_ok=0
+s8u7_pass() { s8u7_total=$((s8u7_total + 1)); s8u7_ok=$((s8u7_ok + 1)); }
+s8u7_fail() { s8u7_total=$((s8u7_total + 1)); echo "FAIL tokens $1: $2"; fail=$((fail + 1)); }
+
+s8u7_pin() {
+  s8u7_got=$(shasum -a 256 "test/tokens/$1" 2>/dev/null | cut -c1-64)
+  if [ "$s8u7_got" = "$2" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "sha256 $1" "got=$s8u7_got want=$2"
+  fi
+}
+s8u7_pin g1.lang f8120c68bf1e14b3edb3a29b6f471647e79f961a8e0f986a7aaef414d8ec51f4
+s8u7_pin g1.py   634f24208bc4bdc9e84b1732a03019f7ae29ce4f86574dcbf2e62544116f44e9
+s8u7_pin g1.rs   6c236d78660ac693c60ee068cb9fe9222774c53fff76c1e3b6a606a45cfa3e28
+s8u7_pin g2.lang 4454942ad9fc25f942ead1f2921685c08a453893e0227ca27501b587dd6e3010
+s8u7_pin g2.py   eacb689eb1965edbd0d180e30ab1f554d98eed2907b30ead80414cd375511f2e
+s8u7_pin g2.rs   a4627803ba8226654d53e4336ad36bebe906460c1a17d1488c754cc3732058ff
+s8u7_pin g3.lang fa32773ab30e4c67c76bb4b67a661f8606d3e7c44ca492524f2ca3328ca86121
+s8u7_pin g3.py   5f88ac32ae4379aa126cae0391793190d9927b5dc8523c7fa0e717d55af4f198
+s8u7_pin g3.rs   661a1373f84cc9c8d59b55a427d954f412d5fe5640c5f598529f10f589b5bbc9
+s8u7_pin g4.lang b55f1572d7bf174d123d777e60c5f9886511e7dc32ecbe3bb326a8def38c8d5d
+s8u7_pin g4.py   fb80b1d1a6f0d57a7a724c8c533ad6c53570d947c12e7e21c8fde0389a54d9fd
+s8u7_pin g4.rs   0010a6ffa5a72a2ec73a1bc15904d28b410353e120d2b95c8236e4b4c520326f
+s8u7_pin g5.lang e49034bc4abe1fc1429bec94b86e85af5a03a8b61bf0c1e5315fdd92ad65828f
+s8u7_pin g5.py   6b704238a6133242dbb30bbc59b4a856b589944eb3805c55e557496160e1a0c9
+s8u7_pin g5.rs   aca182bcff891650c189322d0628673865874edaaaa7082fe0b29ac74fcf64b3
+
+s8u7_nfiles=$(rg --files test/tokens | wc -l | tr -d ' ')
+if [ "$s8u7_nfiles" = "15" ]; then
+  s8u7_pass
+else
+  s8u7_fail "file count" "got=$s8u7_nfiles want=15"
+fi
+
+for s8u7_n in 1 2 3 4 5; do
+  if cmp -s "examples/skill/g$s8u7_n.lang" "test/tokens/g$s8u7_n.lang"; then
+    s8u7_pass
+  else
+    s8u7_fail "cmp g$s8u7_n.lang" "differs from examples/skill/g$s8u7_n.lang"
+  fi
+  s8u7_rc=0
+  s8u7_out=$(build/langc check "test/tokens/g$s8u7_n.lang" 2>&1) || s8u7_rc=$?
+  s8u7_last=$(printf '%s\n' "$s8u7_out" | tail -n 1)
+  if [ "$s8u7_rc" -eq 0 ] && [ "$s8u7_last" = "ok" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "check g$s8u7_n.lang" "rc=$s8u7_rc out=$s8u7_out"
+  fi
+  s8u7_rc=0
+  s8u7_out=$(build/langc fmt --check "test/tokens/g$s8u7_n.lang" 2>&1) || s8u7_rc=$?
+  if [ "$s8u7_rc" -eq 0 ] && [ -z "$s8u7_out" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "fmt --check g$s8u7_n.lang" "rc=$s8u7_rc out=$s8u7_out"
+  fi
+done
+
+s8u7_san="${ne_ub_flags:--std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all} -fsanitize=address -fno-omit-frame-pointer"
+s8u7_rc=0
+clang $s8u7_san -Isrc test/toktool.c -o "$tmp/toktool.san" >"$tmp/s8u7.out" 2>"$tmp/s8u7.err" || s8u7_rc=$?
+if [ "$s8u7_rc" -eq 0 ] && [ ! -s "$tmp/s8u7.out" ] && [ ! -s "$tmp/s8u7.err" ]; then
+  s8u7_pass
+else
+  s8u7_fail "toktool sanitizer compile" "rc=$s8u7_rc err=$(head -n 1 "$tmp/s8u7.err")"
+fi
+
+mkdir -p "$tmp/s8u7-rules"
+for s8u7_rt in g1 g2 g3 g4 g5; do
+  for s8u7_re in lang py rs; do
+    printf 'a\n' >"$tmp/s8u7-rules/${s8u7_rt}.${s8u7_re}"
+  done
+done
+printf "a1234++\n's't'm'd're've'll'S'RE abc \n  ++\n   9  " >"$tmp/s8u7-rules/g1.lang"
+
+for s8u7_tool in build/toktool "$tmp/toktool.san"; do
+  s8u7_rc=0
+  s8u7_out=$("$s8u7_tool" --unit 2>&1) || s8u7_rc=$?
+  if [ "$s8u7_rc" -eq 0 ] && [ "$s8u7_out" = "toktool unit: ok" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "unit ($s8u7_tool)" "rc=$s8u7_rc out=$s8u7_out"
+  fi
+  s8u7_rc=0
+  s8u7_out=$("$s8u7_tool" --verify docs/TOKENS.md test/tokens 2>&1) || s8u7_rc=$?
+  if [ "$s8u7_rc" -eq 0 ] && [ "$s8u7_out" = "tokens: 5 tasks x 3 langs verified (0 drift)" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "verify ($s8u7_tool)" "rc=$s8u7_rc out=$s8u7_out"
+  fi
+  s8u7_rc=0
+  s8u7_row=$("$s8u7_tool" "$tmp/s8u7-rules" | rg '^\| g1 \| errand \|') || s8u7_rc=$?
+  if [ "$s8u7_rc" -eq 0 ] && [ "$s8u7_row" = "| g1 | errand | 21 | 47 | 4 |" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "rules 1..7 ($s8u7_tool)" "rc=$s8u7_rc got=[$s8u7_row]"
+  fi
+done
+
+s8u7_neg() {
+  s8u7_tag=$1
+  s8u7_wrc=$2
+  shift 2
+  s8u7_rc=0
+  "$@" >"$tmp/s8u7-neg.out" 2>"$tmp/s8u7-neg.err" || s8u7_rc=$?
+  if [ "$s8u7_rc" -eq "$s8u7_wrc" ] && [ ! -s "$tmp/s8u7-neg.out" ] && [ -s "$tmp/s8u7-neg.err" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "neg $s8u7_tag" "rc=$s8u7_rc (want $s8u7_wrc) out=$(head -c 80 "$tmp/s8u7-neg.out") err=$(head -n 1 "$tmp/s8u7-neg.err")"
+  fi
+}
+
+cp docs/TOKENS.md "$tmp/s8u7-drift.md"
+sd '\| 168 \|' '| 169 |' "$tmp/s8u7-drift.md"
+s8u7_neg "drift (tcc)" 1 build/toktool --verify "$tmp/s8u7-drift.md" test/tokens
+s8u7_neg "drift (san)" 1 "$tmp/toktool.san" --verify "$tmp/s8u7-drift.md" test/tokens
+
+mkdir -p "$tmp/s8u7-missing"
+cp test/tokens/g*.lang test/tokens/g*.py test/tokens/g*.rs "$tmp/s8u7-missing/"
+rm -f "$tmp/s8u7-missing/g5.rs"
+s8u7_neg "missing twin" 1 build/toktool "$tmp/s8u7-missing"
+
+mkdir -p "$tmp/s8u7-extra"
+cp test/tokens/g*.lang test/tokens/g*.py test/tokens/g*.rs "$tmp/s8u7-extra/"
+printf 'a\n' >"$tmp/s8u7-extra/extra.lang"
+s8u7_neg "extra file (tcc)" 1 build/toktool "$tmp/s8u7-extra"
+s8u7_neg "extra file (san)" 1 "$tmp/toktool.san" "$tmp/s8u7-extra"
+
+mkdir -p "$tmp/s8u7-nonascii"
+cp test/tokens/g*.lang test/tokens/g*.py test/tokens/g*.rs "$tmp/s8u7-nonascii/"
+printf '\200' >>"$tmp/s8u7-nonascii/g1.lang"
+s8u7_neg "non-ASCII" 1 build/toktool "$tmp/s8u7-nonascii"
+
+mkdir -p "$tmp/s8u7-nul"
+cp test/tokens/g*.lang test/tokens/g*.py test/tokens/g*.rs "$tmp/s8u7-nul/"
+printf '\000' >>"$tmp/s8u7-nul/g1.lang"
+s8u7_neg "NUL byte" 1 build/toktool "$tmp/s8u7-nul"
+
+mkdir -p "$tmp/s8u7-empty"
+cp test/tokens/g*.lang test/tokens/g*.py test/tokens/g*.rs "$tmp/s8u7-empty/"
+: >"$tmp/s8u7-empty/g1.lang"
+s8u7_neg "empty file" 1 build/toktool "$tmp/s8u7-empty"
+
+cp docs/TOKENS.md "$tmp/s8u7-baddoc.md"
+printf '\000' >>"$tmp/s8u7-baddoc.md"
+s8u7_neg "malformed doc" 1 build/toktool --verify "$tmp/s8u7-baddoc.md" test/tokens
+s8u7_neg "missing doc" 1 build/toktool --verify "$tmp/s8u7-nodoc.md" test/tokens
+s8u7_neg "usage no args" 2 build/toktool
+s8u7_neg "usage bad flag" 2 build/toktool --bogus
+
+if rg -Fq 'pieces (pre-tokenizer estimate, not model tokens)' docs/TOKENS.md; then
+  s8u7_pass
+else
+  s8u7_fail "label" "docs/TOKENS.md missing exact Q-S8-11 label"
+fi
+
+if rg -n '^check:' Makefile | rg -Fq 'tokens-twins'; then
+  s8u7_fail "Makefile" "tokens-twins must not be a check prerequisite"
+else
+  s8u7_pass
+fi
+
+s8u7_want=60
+
+# Compare AGENTS.md S8 count text against the gate want values (Q-S8-13 (a)).
+s8u7_agents_count() {
+  s8u7_ac_label=$1
+  s8u7_ac_want=$2
+  s8u7_ac_needle="${s8u7_ac_want}/${s8u7_ac_want} \`${s8u7_ac_label}\` checks"
+  s8u7_ac_hits=$(rg -c -F -- "$s8u7_ac_needle" AGENTS.md || true)
+  if [ "${s8u7_ac_hits:-0}" = "1" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "AGENTS.md $s8u7_ac_label count" "want 1 match for [$s8u7_ac_needle], got ${s8u7_ac_hits:-0}"
+  fi
+}
+s8u7_agents_count fmt "$s8u4_want"
+s8u7_agents_count "check --json" "$s8u5_want"
+s8u7_agents_count skill "$s8u6_want"
+s8u7_agents_count tokens "$s8u7_want"
+
+# Compare README.md piece-count table rows against live toktool output (Q-S8-13 (a)).
+build/toktool test/tokens >"$tmp/s8u7-readme-tok.md" 2>"$tmp/s8u7-readme-tok.err" || true
+awk -F '|' '
+/^\| (g[1-5]|total) \|/ {
+  t = $2; gsub(/^[ \t]+|[ \t]+$/, "", t)
+  l = $3; gsub(/^[ \t]+|[ \t]+$/, "", l)
+  v[t, l] = $4 + 0
+}
+function min3(a, b, c,   m) { m = a; if (b < m) m = b; if (c < m) m = c; return m }
+function max3(a, b, c,   m) { m = a; if (b > m) m = b; if (c > m) m = c; return m }
+END {
+  printf "g2..g4|`g2`..`g4`: %d to %d (`python` %d to %d, `rust` %d to %d)\n", \
+    min3(v["g2","errand"], v["g3","errand"], v["g4","errand"]), \
+    max3(v["g2","errand"], v["g3","errand"], v["g4","errand"]), \
+    min3(v["g2","python"], v["g3","python"], v["g4","python"]), \
+    max3(v["g2","python"], v["g3","python"], v["g4","python"]), \
+    min3(v["g2","rust"], v["g3","rust"], v["g4","rust"]), \
+    max3(v["g2","rust"], v["g3","rust"], v["g4","rust"])
+  printf "g4/g5|`g4` %d / `g5` %d (`python` %d / %d, `rust` %d / %d)\n", \
+    v["g4","errand"], v["g5","errand"], v["g4","python"], v["g5","python"], v["g4","rust"], v["g5","rust"]
+  printf "total|`g1`..`g5` total: %d (`python` %d, `rust` %d)\n", \
+    v["total","errand"], v["total","python"], v["total","rust"]
+  printf "g1|`g1` numeric loop: `errand` %d (`python` %d, `rust` %d)\n", \
+    v["g1","errand"], v["g1","python"], v["g1","rust"]
+}
+' "$tmp/s8u7-readme-tok.md" >"$tmp/s8u7-readme-want.txt"
+while IFS='|' read -r s8u7_rk s8u7_rv; do
+  s8u7_rhits=$(rg -c -F -- "$s8u7_rv" README.md || true)
+  if [ -n "$s8u7_rv" ] && [ "${s8u7_rhits:-0}" = "1" ]; then
+    s8u7_pass
+  else
+    s8u7_fail "README.md pieces $s8u7_rk" "want 1 match for [$s8u7_rv], got ${s8u7_rhits:-0}"
+  fi
+done <"$tmp/s8u7-readme-want.txt"
+
+echo "tokens (S8 U7): $s8u7_ok/$s8u7_total checks passed"
+[ "$s8u7_total" -eq "$s8u7_want" ] && [ "$s8u7_ok" -eq "$s8u7_want" ] || { echo "FAIL tokens: want ${s8u7_want}/${s8u7_want}, got $s8u7_ok/$s8u7_total"; fail=$((fail + 1)); }
+
 # design/DESIGN.md keeps the USER request byte-exact, so the scan skips it.
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then
   echo "FAIL: an em-dash or en-dash is in the kit"

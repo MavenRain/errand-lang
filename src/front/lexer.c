@@ -18,6 +18,10 @@ typedef struct {
   int interp_depth; /* open `{` interpolation holes inside Text literals */
   int interp_line;
   int interp_col;
+  Trivia *trivia;      /* NULL: the caller wants no trivia */
+  size_t trivia_count;
+  size_t trivia_cap;
+  int content_line;    /* the last line that holds a token or a comment */
 } Lexer;
 
 static const struct {
@@ -117,7 +121,23 @@ static Token *push(Lexer *lx, TokKind kind, size_t start, int line, int col) {
   tok->byte_len = 0u;
   tok->line = line;
   tok->col = col;
+  lx->content_line = lx->line;
   return tok;
+}
+
+/* Records one trivia item. The table has one slot for each line, and one
+   line gives at most one item. */
+static void note_trivia(Lexer *lx, TriviaKind kind, int line, int col, size_t start, size_t len) {
+  Trivia *item;
+  if (lx->trivia == NULL || lx->trivia_count >= lx->trivia_cap) return;
+  item = &lx->trivia[lx->trivia_count];
+  lx->trivia_count++;
+  item->kind = kind;
+  item->line = line;
+  item->col = col;
+  item->text = lx->text + start;
+  item->len = len;
+  item->tok_index = lx->count;
 }
 
 /* Skips white space and `--` comments to the end of the line. */
@@ -126,13 +146,79 @@ static void skip_trivia(Lexer *lx) {
     char c = peek(lx, 0);
     int space = lx->pos < lx->len && (c == ' ' || c == '\t' || c == '\n' || c == '\r');
     int comment = c == '-' && peek(lx, 1) == '-';
+    size_t start = lx->pos;
+    size_t end;
+    int line = lx->line;
+    int col = lx->col;
     if (!space && !comment) return;
     if (space) {
+      if (c == '\n' && lx->content_line != line) note_trivia(lx, TRIVIA_BLANK, line, 1, start, 0u);
       advance(lx, 1);
       continue;
     }
     while (lx->pos < lx->len && lx->text[lx->pos] != '\n') advance(lx, 1);
+    end = lx->pos;
+    while (end > start && lx->text[end - 1u] == '\r') end--;
+    note_trivia(lx, TRIVIA_COMMENT, line, col, start, end - start);
+    lx->content_line = line;
   }
+}
+
+static const char *text_escape_of(unsigned char b) {
+  switch (b) {
+    case '\\': return "\\\\";
+    case '"': return "\\\"";
+    case '\n': return "\\n";
+    case '\t': return "\\t";
+    case '\r': return "\\r";
+    case '{': return "\\{";
+    default: return NULL;
+  }
+}
+
+int lit_text_escape(const unsigned char *bytes, size_t len, LitSink sink, void *ctx) {
+  size_t i = 0u;
+  size_t run = 0u; /* the start of the bytes that go out directly */
+  while (i < len) {
+    unsigned char b = bytes[i];
+    const char *esc = text_escape_of(b);
+    char hex[16];
+    size_t w = 1u;
+    if (esc == NULL && (b < 0x20u || b == 0x7Fu)) {
+      snprintf(hex, sizeof hex, "\\u{%x}", (unsigned)b);
+      esc = hex;
+    }
+    if (esc == NULL && b >= 0x80u) {
+      w = utf8_step(bytes, len, i, NULL);
+      if (w == 0u || w > 4u) return 0;
+    }
+    if (esc != NULL) {
+      if (i > run) sink(ctx, (const char *)bytes + run, i - run);
+      sink(ctx, esc, strlen(esc));
+      run = i + 1u;
+    }
+    i += w;
+  }
+  if (len > run) sink(ctx, (const char *)bytes + run, len - run);
+  return 1;
+}
+
+void lit_bytes_escape(const unsigned char *bytes, size_t len, LitSink sink, void *ctx) {
+  size_t run = 0u;
+  for (size_t i = 0u; i < len; i++) {
+    unsigned char b = bytes[i];
+    const char *esc = b == '{' ? NULL : text_escape_of(b);
+    char hex[8];
+    if (esc == NULL && (b < 0x20u || b >= 0x7Fu)) {
+      snprintf(hex, sizeof hex, "\\x%02x", (unsigned)b);
+      esc = hex;
+    }
+    if (esc == NULL) continue;
+    if (i > run) sink(ctx, (const char *)bytes + run, i - run);
+    sink(ctx, esc, strlen(esc));
+    run = i + 1u;
+  }
+  if (len > run) sink(ctx, (const char *)bytes + run, len - run);
 }
 
 static TokKind keyword_kind(const char *text, size_t len) {
@@ -179,7 +265,7 @@ static int lex_buf_push(LexBuf *b, unsigned char c) {
 static unsigned char *lex_buf_freeze(Lexer *lx, LexBuf *b, int line, int col) {
   unsigned char *copy = arena_alloc(lx->arena, b->len + 1u);
   if (copy == NULL) {
-    diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory for literal bytes", lx->source, line, col);
+    diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory for literal bytes", lx->source, line, col);
     return NULL;
   }
   if (b->len > 0u) memcpy(copy, b->data, b->len);
@@ -201,7 +287,7 @@ static int lex_nat(Lexer *lx) {
     advance(lx, 1);
   }
   if (is_ident_start(peek(lx, 0))) {
-    return diag_fail(lx->diag, "LEX_CHAR", NULL, "%s:%d:%d: a letter follows a number literal", lx->source, lx->line, lx->col);
+    return diag_fail_at(lx->diag, "LEX_CHAR", NULL, lx->line, lx->col, "%s:%d:%d: a letter follows a number literal", lx->source, lx->line, lx->col);
   }
   tok = push(lx, TOK_NAT, start, line, col);
   tok->nat = value;
@@ -216,7 +302,7 @@ static int lex_neg_int(Lexer *lx) {
   advance(lx, 1); /* '-' */
   while (is_digit(peek(lx, 0))) advance(lx, 1);
   if (is_ident_start(peek(lx, 0))) {
-    return diag_fail(lx->diag, "LEX_CHAR", NULL, "%s:%d:%d: a letter follows an Int literal", lx->source, lx->line, lx->col);
+    return diag_fail_at(lx->diag, "LEX_CHAR", NULL, lx->line, lx->col, "%s:%d:%d: a letter follows an Int literal", lx->source, lx->line, lx->col);
   }
   push(lx, TOK_INT, start, line, col);
   return 1;
@@ -226,13 +312,13 @@ static int lex_text_escape(Lexer *lx, LexBuf *buf, int line, int col) {
   char e;
   advance(lx, 1); /* '\' */
   if (lx->pos >= lx->len) {
-    return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: unclosed Text literal after backslash", lx->source, line, col);
+    return diag_fail_at(lx->diag, "LEX_STRING", NULL, line, col, "%s:%d:%d: unclosed Text literal after backslash", lx->source, line, col);
   }
   e = peek(lx, 0);
   if (e == 'n' || e == 't' || e == 'r' || e == '\\' || e == '"' || e == '{') {
     unsigned char out = e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : (unsigned char)e;
     advance(lx, 1);
-    return lex_buf_push(buf, out) ? 1 : diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory", lx->source, line, col);
+    return lex_buf_push(buf, out) ? 1 : diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory", lx->source, line, col);
   }
   if (e == 'u') {
     uint32_t cp = 0u;
@@ -242,34 +328,34 @@ static int lex_text_escape(Lexer *lx, LexBuf *buf, int line, int col) {
     size_t i;
     advance(lx, 1);
     if (lx->pos >= lx->len || peek(lx, 0) != '{') {
-      return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: expected '{' after \\u in Text literal", lx->source, lx->line, lx->col);
+      return diag_fail_at(lx->diag, "LEX_STRING", NULL, lx->line, lx->col, "%s:%d:%d: expected '{' after \\u in Text literal", lx->source, lx->line, lx->col);
     }
     advance(lx, 1);
     while (lx->pos < lx->len && peek(lx, 0) != '}') {
       int d = hex_digit(peek(lx, 0));
       if (d < 0 || digits >= 6) {
-        return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: invalid \\u{...} escape in Text literal", lx->source, lx->line, lx->col);
+        return diag_fail_at(lx->diag, "LEX_STRING", NULL, lx->line, lx->col, "%s:%d:%d: invalid \\u{...} escape in Text literal", lx->source, lx->line, lx->col);
       }
       cp = (cp << 4) | (uint32_t)d;
       digits++;
       advance(lx, 1);
     }
     if (digits == 0 || lx->pos >= lx->len || peek(lx, 0) != '}') {
-      return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: invalid \\u{...} escape in Text literal", lx->source, lx->line, lx->col);
+      return diag_fail_at(lx->diag, "LEX_STRING", NULL, lx->line, lx->col, "%s:%d:%d: invalid \\u{...} escape in Text literal", lx->source, lx->line, lx->col);
     }
     advance(lx, 1); /* '}' */
     width = utf8_encode(cp, enc);
     if (width == 0u) {
-      return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: \\u{%x} is not a valid Unicode scalar value", lx->source, line, col, (unsigned)cp);
+      return diag_fail_at(lx->diag, "LEX_STRING", NULL, line, col, "%s:%d:%d: \\u{%x} is not a valid Unicode scalar value", lx->source, line, col, (unsigned)cp);
     }
     for (i = 0u; i < width; i++) {
       if (!lex_buf_push(buf, enc[i])) {
-        return diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory", lx->source, line, col);
+        return diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory", lx->source, line, col);
       }
     }
     return 1;
   }
-  return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: unknown escape '\\%c' in Text literal", lx->source, lx->line, lx->col, e);
+  return diag_fail_at(lx->diag, "LEX_STRING", NULL, lx->line, lx->col, "%s:%d:%d: unknown escape '\\%c' in Text literal", lx->source, lx->line, lx->col, e);
 }
 
 static int lex_text_seg(Lexer *lx, int cont) {
@@ -295,7 +381,7 @@ static int lex_text_seg(Lexer *lx, int cont) {
     }
     if (b == '\n' || b == '\r') {
       free(buf.data);
-      return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: unclosed Text literal before end of line", lx->source, line, col);
+      return diag_fail_at(lx->diag, "LEX_STRING", NULL, line, col, "%s:%d:%d: unclosed Text literal before end of line", lx->source, line, col);
     }
     if (b == '{') {
       int hole_line = lx->line;
@@ -321,12 +407,12 @@ static int lex_text_seg(Lexer *lx, int cont) {
     }
     if (b < 0x20u || b == 0x7Fu) {
       free(buf.data);
-      return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: unescaped control byte 0x%02x in Text literal", lx->source, lx->line, lx->col, (unsigned)b);
+      return diag_fail_at(lx->diag, "LEX_STRING", NULL, lx->line, lx->col, "%s:%d:%d: unescaped control byte 0x%02x in Text literal", lx->source, lx->line, lx->col, (unsigned)b);
     }
     if (b < 0x80u) {
       if (!lex_buf_push(&buf, b)) {
         free(buf.data);
-        return diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory", lx->source, line, col);
+        return diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory", lx->source, line, col);
       }
       advance(lx, 1);
       continue;
@@ -336,49 +422,49 @@ static int lex_text_seg(Lexer *lx, int cont) {
       size_t i;
       if (w == 0u) {
         free(buf.data);
-        return diag_fail(lx->diag, "LEX_UTF8", NULL, "%s:%d:%d: invalid UTF-8 byte sequence in Text literal", lx->source, lx->line, lx->col);
+        return diag_fail_at(lx->diag, "LEX_UTF8", NULL, lx->line, lx->col, "%s:%d:%d: invalid UTF-8 byte sequence in Text literal", lx->source, lx->line, lx->col);
       }
       for (i = 0u; i < w; i++) {
         if (!lex_buf_push(&buf, (unsigned char)lx->text[lx->pos + i])) {
           free(buf.data);
-          return diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory", lx->source, line, col);
+          return diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory", lx->source, line, col);
         }
       }
       advance(lx, w);
     }
   }
   free(buf.data);
-  return diag_fail(lx->diag, "LEX_STRING", NULL, "%s:%d:%d: unclosed Text literal at end of input", lx->source, line, col);
+  return diag_fail_at(lx->diag, "LEX_STRING", NULL, line, col, "%s:%d:%d: unclosed Text literal at end of input", lx->source, line, col);
 }
 
 static int lex_bytes_escape(Lexer *lx, LexBuf *buf, int line, int col) {
   char e;
   advance(lx, 1); /* '\' */
   if (lx->pos >= lx->len) {
-    return diag_fail(lx->diag, "LEX_BYTES", NULL, "%s:%d:%d: unclosed Bytes literal after backslash", lx->source, line, col);
+    return diag_fail_at(lx->diag, "LEX_BYTES", NULL, line, col, "%s:%d:%d: unclosed Bytes literal after backslash", lx->source, line, col);
   }
   e = peek(lx, 0);
   if (e == 'n' || e == 't' || e == 'r' || e == '\\' || e == '"') {
     unsigned char out = e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : (unsigned char)e;
     advance(lx, 1);
-    return lex_buf_push(buf, out) ? 1 : diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory", lx->source, line, col);
+    return lex_buf_push(buf, out) ? 1 : diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory", lx->source, line, col);
   }
   if (e == 'x') {
     int hi;
     int lo;
     advance(lx, 1);
     if (lx->pos + 1u >= lx->len) {
-      return diag_fail(lx->diag, "LEX_BYTES", NULL, "%s:%d:%d: incomplete \\xHH escape in Bytes literal", lx->source, lx->line, lx->col);
+      return diag_fail_at(lx->diag, "LEX_BYTES", NULL, lx->line, lx->col, "%s:%d:%d: incomplete \\xHH escape in Bytes literal", lx->source, lx->line, lx->col);
     }
     hi = hex_digit(peek(lx, 0));
     lo = hex_digit(peek(lx, 1));
     if (hi < 0 || lo < 0) {
-      return diag_fail(lx->diag, "LEX_BYTES", NULL, "%s:%d:%d: invalid \\xHH escape in Bytes literal", lx->source, lx->line, lx->col);
+      return diag_fail_at(lx->diag, "LEX_BYTES", NULL, lx->line, lx->col, "%s:%d:%d: invalid \\xHH escape in Bytes literal", lx->source, lx->line, lx->col);
     }
     advance(lx, 2);
-    return lex_buf_push(buf, (unsigned char)((hi << 4) | lo)) ? 1 : diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory", lx->source, line, col);
+    return lex_buf_push(buf, (unsigned char)((hi << 4) | lo)) ? 1 : diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory", lx->source, line, col);
   }
-  return diag_fail(lx->diag, "LEX_BYTES", NULL, "%s:%d:%d: unknown escape '\\%c' in Bytes literal", lx->source, lx->line, lx->col, e);
+  return diag_fail_at(lx->diag, "LEX_BYTES", NULL, lx->line, lx->col, "%s:%d:%d: unknown escape '\\%c' in Bytes literal", lx->source, lx->line, lx->col, e);
 }
 
 static int lex_bytes_lit(Lexer *lx) {
@@ -403,7 +489,7 @@ static int lex_bytes_lit(Lexer *lx) {
     }
     if (b == '\n' || b == '\r') {
       free(buf.data);
-      return diag_fail(lx->diag, "LEX_BYTES", NULL, "%s:%d:%d: unclosed Bytes literal before end of line", lx->source, line, col);
+      return diag_fail_at(lx->diag, "LEX_BYTES", NULL, line, col, "%s:%d:%d: unclosed Bytes literal before end of line", lx->source, line, col);
     }
     if (b == '\\') {
       if (!lex_bytes_escape(lx, &buf, line, col)) {
@@ -414,16 +500,16 @@ static int lex_bytes_lit(Lexer *lx) {
     }
     if (b < 0x20u || b >= 0x7Fu) {
       free(buf.data);
-      return diag_fail(lx->diag, "LEX_BYTES", NULL, "%s:%d:%d: non-ASCII or control byte 0x%02x in Bytes literal (use \\xHH)", lx->source, lx->line, lx->col, (unsigned)b);
+      return diag_fail_at(lx->diag, "LEX_BYTES", NULL, lx->line, lx->col, "%s:%d:%d: non-ASCII or control byte 0x%02x in Bytes literal (use \\xHH)", lx->source, lx->line, lx->col, (unsigned)b);
     }
     if (!lex_buf_push(&buf, b)) {
       free(buf.data);
-      return diag_fail(lx->diag, "OOM", NULL, "%s:%d:%d: out of memory", lx->source, line, col);
+      return diag_fail_at(lx->diag, "OOM", NULL, line, col, "%s:%d:%d: out of memory", lx->source, line, col);
     }
     advance(lx, 1);
   }
   free(buf.data);
-  return diag_fail(lx->diag, "LEX_BYTES", NULL, "%s:%d:%d: unclosed Bytes literal at end of input", lx->source, line, col);
+  return diag_fail_at(lx->diag, "LEX_BYTES", NULL, line, col, "%s:%d:%d: unclosed Bytes literal at end of input", lx->source, line, col);
 }
 
 static int lex_symbol(Lexer *lx) {
@@ -467,21 +553,30 @@ static int lex_symbol(Lexer *lx) {
     default: break;
   }
   if (kind == TOK_EOF) {
-    return diag_fail(lx->diag, "LEX_CHAR", NULL, "%s:%d:%d: unexpected byte 0x%02x", lx->source, line, col, (unsigned)(unsigned char)c);
+    return diag_fail_at(lx->diag, "LEX_CHAR", NULL, line, col, "%s:%d:%d: unexpected byte 0x%02x", lx->source, line, col, (unsigned)(unsigned char)c);
   }
   advance(lx, width);
   push(lx, kind, start, line, col);
   return 1;
 }
 
-static int lex_text(Arena *arena, const char *source, const char *text, size_t len, int internal, TokenList *out, Diag *diag) {
+static int lex_text(Arena *arena, const char *source, const char *text, size_t len, int internal, TokenList *out, TriviaList *trivia, Diag *diag) {
   /* Each token takes at least one byte, and one EOF token follows. */
   Token *tokens = arena_alloc(arena, (len + 1) * sizeof(Token));
+  Trivia *notes = NULL;
+  size_t lines = 1u;
   if (tokens == NULL) return diag_fail(diag, "OOM", NULL, "%s: no memory for the tokens", source);
+  if (trivia != NULL) {
+    /* One line gives at most one trivia item. */
+    for (size_t i = 0u; i < len; i++) lines += text[i] == '\n';
+    notes = arena_alloc(arena, lines * sizeof(Trivia));
+    if (notes == NULL) return diag_fail(diag, "OOM", NULL, "%s: no memory for the comments", source);
+  }
   Lexer lx = {
     .arena = arena, .text = text, .len = len, .pos = 0, .line = 1, .col = 1,
     .out = tokens, .count = 0, .diag = diag, .source = source, .internal = internal,
     .interp_depth = 0, .interp_line = 0, .interp_col = 0,
+    .trivia = notes, .trivia_count = 0, .trivia_cap = lines, .content_line = 0,
   };
   for (;;) {
     skip_trivia(&lx);
@@ -505,18 +600,26 @@ static int lex_text(Arena *arena, const char *source, const char *text, size_t l
     if (!ok) return 0;
   }
   if (lx.interp_depth > 0) {
-    return diag_fail(lx.diag, "LEX_STRING", NULL, "%s:%d:%d: unclosed interpolation hole in Text literal", lx.source, lx.interp_line, lx.interp_col);
+    return diag_fail_at(lx.diag, "LEX_STRING", NULL, lx.interp_line, lx.interp_col, "%s:%d:%d: unclosed interpolation hole in Text literal", lx.source, lx.interp_line, lx.interp_col);
   }
   push(&lx, TOK_EOF, lx.pos, lx.line, lx.col);
   out->items = tokens;
   out->count = lx.count;
+  if (trivia != NULL) {
+    trivia->items = notes;
+    trivia->count = lx.trivia_count;
+  }
   return 1;
 }
 
 int lex_source(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, Diag *diag) {
-  return lex_text(arena, source, text, len, 0, out, diag);
+  return lex_text(arena, source, text, len, 0, out, NULL, diag);
 }
 
 int lex_internal(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, Diag *diag) {
-  return lex_text(arena, source, text, len, 1, out, diag);
+  return lex_text(arena, source, text, len, 1, out, NULL, diag);
+}
+
+int lex_source_trivia(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, TriviaList *trivia, Diag *diag) {
+  return lex_text(arena, source, text, len, 0, out, trivia, diag);
 }

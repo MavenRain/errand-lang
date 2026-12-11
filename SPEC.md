@@ -1,6 +1,6 @@
 # errand-lang specification
 
-Status: S7 complete (2026-12-10, staged, before milestone S8). `errand-lang` is a
+Status: S8 complete (2026-12-11, staged, before milestone S9). `errand-lang` is a
 working name.
 
 ## 1. Purpose
@@ -126,6 +126,52 @@ families `FsErr`, `FsKind`, `StdioErr`, `ProcResult`, `HttpErr`, `TrustErr`,
 `Iso8601Err`, `Interrupt`, `Capped`, `Script` (26 constructors on one line)
 and `Entry` with their monad defs, command defs and response decoders
 (`domain/README.md`).
+
+### 2.1 Canonical surface form (`langc fmt`, S8, Q-S8-0 to Q-S8-3 (a))
+
+`langc fmt` (`src/fmt.c`) lexes and parses `PROG` into the surface AST and
+prints canonical surface text from the AST and a lexer side table. It runs
+no checker, no Core lowering and no database access.
+
+- Comments (Q-S8-1 (a)): the lexer records each `--` comment (to end of
+  line) and each blank line in a side table (line, column, text). The token
+  stream and the parser do not change. `langc fmt` prints each comment block
+  directly before the declaration that follows it. A comment inside a
+  declaration moves before that declaration with its text and order kept. A
+  comment block after the last declaration stays at the end of the file.
+- Blank lines (Q-S8-1 (a), Q-S8-2 (a)): where the source has one or more
+  consecutive blank lines between top-level items, canonical output prints
+  one blank line. Leading blank lines at the start of the file and trailing
+  blank lines at the end of the file are removed. Every non-empty canonical
+  file ends with one LF (`0x0a`).
+- Declaration layout (Q-S8-2 (a)): each declaration prints on one line
+  (`def NAME : TYPE := TERM`, or `[law ]def [rec ]NAME : TYPE := TERM`,
+  `axiom NAME : TYPE`, `[sealed ][state ]family ...`, `cofamily ...`, and
+  `and` continuations), with no line-width wrapping logic.
+- Parentheses, binders, lambdas and `Sigma` (Q-S8-2 (a)): parentheses are
+  minimal by operator precedence. A `List` literal `[...]` directly after
+  `fun ... =>` or at a constructor boundary is parenthesized so the parser
+  does not read `[` as a cubical system. Adjacent binders that share one
+  type print as one group `(x y : A)`. Curried `fun` heads merge into one
+  head (`fun x y => body`). `Sigma` prints as `Sigma (x : A) B` (never
+  `(x : A) * B`).
+- Literals (Q-S8-2 (a)): `Nat` and `Int` literals print in decimal with no
+  leading zeros (zero prints as `0`). `Text` literals and interpolation
+  segments print with the `src/db/export.c` escape rules (`\\`, `\"`, `\n`,
+  `\t`, `\r`, `\{`; control bytes below `0x20` and `0x7F` as `\u{HEX}` in
+  lowercase hex without leading zeros; printable ASCII `0x20` to `0x7E` and
+  valid UTF-8 multibyte sequences directly), with interpolation holes
+  printed at term level inside `{...}`. `Bytes` literals print as `b"..."`
+  with the `src/db/export.c` escape rules (`\\`, `\"`, `\n`, `\t`, `\r`;
+  printable ASCII `0x20` to `0x7E` directly; all other bytes as `\xHH` in
+  two lowercase hex digits).
+- Fixed-point law (Q-S8-3 (a)): `fmt(x) == x` byte for byte on each file in
+  `examples/*.lang` and each SKILL example. On every other `.lang` file that
+  parses (using the permissive origin where domain-only forms occur),
+  `fmt(fmt(x)) == fmt(x)`, the reparsed AST equals the parsed AST with line
+  and column positions ignored, and comment text is kept. Each example gives
+  the same Core definition hashes in a fresh database before and after
+  `fmt`.
 
 ## 3. Type formers
 
@@ -625,11 +671,13 @@ C99 lowering (E-2; writer `src/c99.c`, Value-model writer
 | Native executable (`langc build`) | Same C99 lowering, linked with the runtime archive `build/rt/librt.a` (or `build/rt/librt-fault.a`, with the fault shims) into one executable; `src/run/rt_main.c` checks `RT_ABI_VERSION 4u` (`3u` in S6, `4u` since S7) | S6 |
 | Evaluator (`src/front/eval.c`) | Reference oracle for the differential gate (0 mismatches against native) | S0 to S11 |
 
-The CLI forms of the S6 and S7 targets (`src/main.c` usage text):
+The CLI forms of the S6, S7 and S8 targets (`src/main.c` usage text):
 
 | Form | Effect | Exit on a fault |
 |---|---|---|
 | `langc [--kit] check PROG` | Parses and checks PROG; prints `entry NAME budget=N cleanup=N peak=N` and `serve NAME budget=N cleanup=N statecap=N peak=N` in source order before `ok` (Q-S7-11 (a)) | 1 (parse or check refusal) or 2 (usage, file I/O) |
+| `langc [--kit] check --json PROG` | Parses and checks PROG and writes one single-line UTF-8 JSON object (`errand-check-v1`) plus LF to stdout; `--json` must follow `check` directly (`docs/CHECK-JSON.md`, Q-S8-4 to Q-S8-8 (a)); plain `check` text bytes and MCP `check` output do not change | 0 (ok); 1 (lex, parse, check or OOM refusal: JSON line on stdout plus `langc:` line on stderr); 2 (I/O fault: JSON line with zero counts on stdout plus stderr; usage fault: empty stdout, `langc: USAGE:` and usage text on stderr) |
+| `langc fmt [--check] PROG` | Lexes, parses and prints the canonical surface form of PROG to stdout (section 2.1, Q-S8-0 to Q-S8-2 (a)); `--check` must follow `fmt` directly, writes nothing to stdout and exits 0 when PROG is byte-equal to its canonical form; no `--kit`, `--db`, stdin `-` or in-place write flag | 0 (ok); 1 (`FMT_DIFF` when `--check` sees a difference, or lex, parse or OOM refusal: empty stdout plus `langc:` line on stderr); 2 (usage error, including misplaced or duplicate `--check`, or file I/O fault) |
 | `langc run PROG NAME [ARGS...]` | Runs program `Entry` or `Serve` definition NAME of PROG on the native engine (Q-S7-11 (a)) | 126 (start fault, no fallback to evaluator) or 125 (run bound or `RUN_STATE`) |
 | `langc --db PATH run NAME [ARGS...]` | Exports `Entry` or `Serve` definition NAME from the database, then runs it as in file mode | 126 (also for a database name fault) or 125 (run bound or `RUN_STATE`) |
 | `langc [--kit] build PROG -o OUT [--c99]` | 2-arg IR form, kept (Q-S6-13 (a)) | 1 or 2 |

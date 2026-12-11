@@ -71,8 +71,8 @@ static int oom(Parser *p) {
 }
 
 static int fail_at(Parser *p, const Token *tok, const char *what) {
-  return diag_fail(p->diag, "PARSE_EXPECT", p->def, "%s:%d:%d: expected %s, found %s",
-                   p->source, tok->line, tok->col, what, tok_kind_name(tok->kind));
+  return diag_fail_at(p->diag, "PARSE_EXPECT", p->def, tok->line, tok->col, "%s:%d:%d: expected %s, found %s",
+                      p->source, tok->line, tok->col, what, tok_kind_name(tok->kind));
 }
 
 static int expect(Parser *p, TokKind kind, const char *what) {
@@ -82,8 +82,8 @@ static int expect(Parser *p, TokKind kind, const char *what) {
 static int enter(Parser *p) {
   p->depth++;
   if (p->depth <= PARSE_MAX_DEPTH) return 1;
-  return diag_fail(p->diag, "PARSE_DEPTH", p->def, "%s:%d:%d: terms nest deeper than %d levels",
-                   p->source, cur(p)->line, cur(p)->col, PARSE_MAX_DEPTH);
+  return diag_fail_at(p->diag, "PARSE_DEPTH", p->def, cur(p)->line, cur(p)->col, "%s:%d:%d: terms nest deeper than %d levels",
+                      p->source, cur(p)->line, cur(p)->col, PARSE_MAX_DEPTH);
 }
 
 static const char *token_text(Parser *p, const Token *tok) {

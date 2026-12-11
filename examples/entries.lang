@@ -1,5 +1,5 @@
 -- Entries: first-order Nat and Flag definitions. The target exports them.
-def addPrice : (a : Nat) -> (b : Nat) -> Option Nat := fun (a : Nat) (b : Nat) => bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w))
+def addPrice : (a b : Nat) -> Option Nat := fun (a b : Nat) => bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w))
 def ratio : (a k : Nat) -> Option Nat := fun (a k : Nat) => map (fun (d : NonZero Nat) => natDiv a d) (nonZero k)
 def remainder : (a k : Nat) -> Option Nat := fun (a k : Nat) => map (fun (d : NonZero Nat) => natMod a d) (nonZero k)
 def discount : (a d : Nat) -> Nat := fun (a d : Nat) => natSub a d

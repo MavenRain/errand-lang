@@ -1,0 +1,7 @@
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def say : Bytes -> ExitCode -> Script ExitCode := fun (b : Bytes) (code : ExitCode) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout b) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => code) r))
+
+def readCapped : FsPath -> Script ExitCode := fun (p : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead p 16) (fun (r : Capped FsErr Bytes) => fold (fun (b : Bytes) => say b (exitCodeOf 0)) (say b"capOver: the file is larger than 16 bytes\n" (exitCodeOf 3)) (fun (_ : FsErr) => say b"read failed\n" (exitCodeOf 1)) r)
+
+def main : Entry := entryOf 16 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (say b"usage: g3 PATH\n" (exitCodeOf 2)) (fun (arg : Bytes) => option (say b"bad path\n" (exitCodeOf 2)) readCapped (fsPath arg)) (listGet args 0))) onInt

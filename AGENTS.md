@@ -1,4 +1,4 @@
-# AGENTS.md (DRAFT, S7)
+# AGENTS.md
 
 Guidance for coding agents (claude, codex, antigravity) in this repo and on
 this computer.
@@ -11,16 +11,27 @@ Bash, when the base signature covers the task (`docs/PLAN.md` section 5).
 S6 ships native libtcc `build/langc run` (file and `--db PATH`) and
 standalone `build/langc build` (file and `--db PATH`, `--c99`) for `Entry`
 scripts. S7 ships `Serve` definitions (stdin frames, one bounded step for
-each frame) and the `build/langc [--db PATH] mcp` server, before S8 agent
-ergonomics and S9 global adoption.
+each frame) and the `build/langc [--db PATH] mcp` server. S8 ships
+`build/langc fmt [--check]`, `build/langc check --json`, `SKILL.md` and
+`docs/TOKENS.md`, before S9 global adoption.
 
 ## The loop
+
+`SKILL.md` has the short form of this loop and 5 graded examples
+(`examples/skill/g1..g5.lang`).
 
 1. Write text (a scratch file).
 2. `build/langc [--kit] check FILE` checks the file and prints one
    `entry NAME budget=N cleanup=N peak=N` line for each `Entry` definition
    and one `serve NAME budget=N cleanup=N statecap=N peak=N` line for each
-   `Serve` definition before `ok` (`langc check --json` joins in S8).
+   `Serve` definition before `ok`. `build/langc [--kit] check --json FILE`
+   writes one `errand-check-v1` JSON line on stdout as an alternative
+   (`docs/CHECK-JSON.md`): exit 0 with `"ok":true`, or exit 1 with one
+   diagnostic object (`code`, `def`, `line`, `col`, `message`, `hint`).
+   Correct the named definition and check again.
+   `build/langc fmt FILE` prints the canonical source on stdout; save it as
+   the file. `build/langc fmt --check FILE` prints nothing and exits 0 for a
+   canonical file, or exits 1 with `FMT_DIFF`.
 3. `build/langc [--kit] [--db PATH] add FILE` checks and stores definitions
    in `errand.db` in one atomic SQLite transaction. A refusal (parse, check
    or database constraint) prints one 6-field JSON fault line on stdout
@@ -57,8 +68,9 @@ ergonomics and S9 global adoption.
   arm-table rows with 14 codes, 153 run vectors across 16 files with 152
   both-engine rows, 151 built exes with 5 peaks, 151/151 C99 UB scans and
   151/151 UBSan exes, 32/32 DB run/build checks, 27/27 serve checks,
-  256/256 `mcptool` checks, 42/42 `mcp` checks, 4 probes `PROBE OK`, 3
-  regression suites passed).
+  256/256 `mcptool` checks, 42/42 `mcp` checks, 176/176 `fmt` checks,
+  83/83 `check --json` checks, 40/40 `skill` checks, 60/60 `tokens` checks,
+  4 probes `PROBE OK`, 3 regression suites passed).
 - No em-dashes or en-dashes, except in `design/DESIGN.md` (verbatim).
 - Do not edit `design/DESIGN.md`.
 

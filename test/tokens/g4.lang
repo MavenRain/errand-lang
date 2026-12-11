@@ -1,0 +1,11 @@
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def say : Bytes -> ExitCode -> Script ExitCode := fun (b : Bytes) (code : ExitCode) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout b) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => code) r))
+
+def twoSeconds : Duration := durationOf 2000000000
+
+def echoSpec : Option CmdSpec := cmdSpec (cons b"/bin/echo" (cons b"hello from a child" nil)) twoSeconds 64 64
+
+def report : ProcResult -> Script ExitCode := fun (r : ProcResult) => fold (fun (code : Nat) (out _ : Bytes) => say (bytesConcat b"exit " (bytesConcat (textToBytes (intToText (natToInt code))) (bytesConcat b": " out))) (exitCodeOf 0)) (fun (_ : Nat) (_ _ : Bytes) => say b"killed by a signal\n" (exitCodeOf 1)) (fun (_ : FsErr) => say b"spawn failed\n" (exitCodeOf 1)) (fun (_ _ : Bytes) => say b"timed out\n" (exitCodeOf 1)) (say b"output over the cap\n" (exitCodeOf 1)) r
+
+def main : Entry := entryOf 128 0 (option (say b"bad command\n" (exitCodeOf 2)) (fun (sp : CmdSpec) => scriptBind ProcResult ExitCode (procRun sp b"") report) echoSpec) onInt

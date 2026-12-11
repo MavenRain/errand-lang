@@ -10,7 +10,7 @@ the host. The language started from lang-template (`tcc-wasm`); slice S6
 replaced the seeded Wasm writer with UB-free C99 and libtcc native
 execution.
 
-Status: S7 complete (2026-12-10, staged). `docs/PLAN.md` holds the plan,
+Status: S8 complete (2026-12-11, staged). `docs/PLAN.md` holds the plan,
 the rulings, the slices and the open questions.
 
 ## Running and building scripts
@@ -88,22 +88,28 @@ build/langc [--kit] [--db PATH] query FORM ARG
   `name`, `kind`, `constraint`, `hint`; `name` and `constraint` keep at most
   199 bytes) and exits 1.
 
-## When to use errand-lang (DRAFT, S8 fills the counts)
+## When to use errand-lang
 
-| Task | Use | Why |
-|---|---|---|
-| A script that runs commands, reads and writes files, and parses JSON or text | errand-lang | The checker makes you handle each failure; no stack trace at run time |
-| A gate, runner or hook that must not stop halfway | errand-lang | Each process has a time-out and output caps; each loop ends |
-| A task that must find or reuse a definition | errand-lang | `langc query` finds callers, dependents and signature matches |
-| A library port, numeric work, or a long-lived service with its own dependencies | Rust or the language of that project | errand-lang has a small base by design |
-| A one-off interactive command | the shell | No script is kept |
+| Task | Use | Why | Pieces (pre-tokenizer estimate, see `docs/TOKENS.md`) |
+|---|---|---|---|
+| A script that runs commands, reads and writes files, and parses JSON or text | errand-lang | The checker makes you handle each failure; no stack trace at run time | `g2`..`g4`: 264 to 317 (`python` 203 to 705, `rust` 341 to 1889) |
+| A gate, runner or hook that must not stop halfway | errand-lang | Each process has a time-out and output caps; each loop ends | `g4` 317 / `g5` 344 (`python` 705 / 312, `rust` 1042 / 583) |
+| A task that must find or reuse a definition | errand-lang | `langc query` finds callers, dependents and signature matches | `g1`..`g5` total: 1391 (`python` 1541, `rust` 3999) |
+| A library port, numeric work, or a long-lived service with its own dependencies | Rust or the language of that project | errand-lang has a small base by design | `g1` numeric loop: `errand` 168 (`python` 110, `rust` 144) |
+| A one-off interactive command | the shell | No script is kept | n/a |
+
+Piece counts in the table are offline 7-rule pre-tokenizer pieces (not BPE
+model tokens) from `docs/TOKENS.md`; S9 adds real corpus ports.
+
+`SKILL.md` has the agent loop (`check --json`, `fmt`, `add`, `query`, `run`,
+`build`, `mcp`) and 5 graded examples (`examples/skill/g1..g5.lang`).
 
 ## Files
 
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
 - `design/DESIGN.md`: the USER request, verbatim. It is the only source of
   the rulings.
-- `SPEC.md`: the specification (updated through S7).
+- `SPEC.md`: the specification (updated through S8).
 - `docs/MCP.md`: the `langc mcp` server (protocol revisions, limits and
   the 9 tools).
 - `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and
@@ -112,7 +118,12 @@ build/langc [--kit] [--db PATH] query FORM ARG
 - `probe/CAPABILITY.md`: the host capability probe, S1 probes, BearSSL 0.6
   probe, S5 runtime measurements, S6 native backend measurements and S7
   serve and MCP measurements.
-- `AGENTS.md`: guidance for coding agents (DRAFT).
+- `docs/CHECK-JSON.md`: the `langc check --json` output (`errand-check-v1`).
+- `docs/TOKENS.md`: offline pre-tokenizer piece counts for `test/tokens/g1..g5`
+  across errand-lang, Python, and Rust.
+- `SKILL.md`: the agent skill (frontmatter, the loop, the commands, the
+  diagnostics and 5 graded examples in `examples/skill/`).
+- `AGENTS.md`: guidance for coding agents.
 - `docs/host/README.md`: how to build and test the compiler and gate.
 
 ## License

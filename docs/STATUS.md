@@ -1,31 +1,89 @@
 # errand-lang status
 
-> Write here: one paragraph. Say which milestone the build implements, and
-> which milestone it does not complete yet.
+Slices S0 to S8 are complete (S8 staged on S7 commit `0d606a9`). Slices S9
+(corpus script ports and agent rules), S10 (discovery, funding, OpenAPI and
+x402), and S11 (adoption metrics) are not started yet.
 
 ## Implemented
 
-> Write here: one item for each feature that works. Name the former (F1 to
-> F15), the core type or the core operation.
+- Cubical TT kernel and R1 checker (S2): dependent functions and pairs (`Pi`,
+  `Sigma`), universes, inductive families (F1 to F15, general W-types),
+  paths, `hcomp`, `transp`, `Glue`, `unglue`, and totality checks (`def rec`
+  is refused).
+- Content-addressed SQLite codebase (S3): Poseidon2 over BN254 Fr, atomic
+  `add`, read-only `export`, constant-time `rename`, and 8 `query` forms
+  (`name`, `hash`, `refs`, `callers`, `type`, `dependents`,
+  `find-by-signature`, `history`).
+- Base groups and `Script` cell monad (S4, S5): B1 values, B2 collections,
+  B3 text, B4 text patterns, B5 JSON, B6 paths and files, B7 processes, B8
+  environment and signals, B9 time, B10 crypto, and B11 HTTP/HTTPS over
+  BearSSL 0.6; `Entry` runner with declared memory budget and cleanup bound.
+- UB-free C99 backend and native execution (S6): Core to C99 lowering,
+  in-memory libtcc `langc run`, standalone `langc build` linked with
+  `build/rt/librt.a` (`RT_ABI_VERSION 4u`), and `--c99` output.
+- Streaming `Serve` cocell and MCP server (S7): `Frame`, `StdinFrame`,
+  `StdinEnd`, and `Serve` with per-step arena and world reclaim plus state
+  deep copy; `langc [--db PATH] mcp` JSON-RPC 2.0 server with 9 tools
+  (`docs/MCP.md`).
+- Canonical formatter (S8): `langc fmt` and `langc fmt --check` (`src/fmt.c`)
+  with a lexer comment side table, structural AST equality, Core hash parity,
+  and `FMT_DIFF` exit 1.
+- Structured check diagnostics (S8): `langc [--kit] check --json`
+  (`src/check_json.c`, schema `errand-check-v1` in `docs/CHECK-JSON.md`) with
+  line and column positions, a 62-code sorted hint table pinned by sha256,
+  and a fallback hint.
+- Agent skill and examples (S8): `SKILL.md` with 5 graded runnable examples
+  (`examples/skill/g1..g5.lang`), `AGENTS.md`, and the `README.md`
+  when-to-use table.
+- Offline token efficiency table (S8): `docs/TOKENS.md` with 15 pinned twin
+  files (`test/tokens/g1..g5.{lang,py,rs}`), deterministic 7-rule
+  pre-tokenizer `build/toktool` (`test/toktool.c`), and the on-demand
+  `make tokens-twins` parity target.
 
-- <feature>.
+## Remaining work
 
-## Remaining M0 work
-
-> Write here: one numbered item for each missing feature. Say what each item
-> needs first.
-
-1. <work item>.
+1. Slice S9 (adoption): port top corpus scripts from `docs/CORPUS.md`, add
+   agent rules, and add MCP `check_json` and `fmt` tools (Q-S8-8 (a)).
+2. Slice S10 (discovery and funding): add `FUNDING.yml`, `funding.json`,
+   `llms.txt`, OpenAPI description, `langc serve` with x402, and registry
+   entry (listing waits on the USER).
+3. Slice S11 (measurement): reproducible weekly agent traffic, payments, and
+   adoption counts.
 
 ## Known limits
 
-> Write here: one item for each limit of the current build, with its cause
-> (a fuel budget, a host limit, a stack size).
-
-- <limit>.
+- Entry arena bound: `Entry` runs do not reclaim arena memory between `fold`
+  steps. Large single-run folds hit `RUN_OOM` near 25000 steps. A closed
+  numeral literal fold bound of `24000` hits `OOM` at run time, while a
+  run-time computed bound of `24000` passes.
+- Pre-tokenizer counts: `docs/TOKENS.md` and the `README.md` table report
+  offline 7-rule pre-tokenizer piece counts, not BPE model tokens.
+- MCP `check` output: the MCP `check` tool keeps its plain-text output bytes
+  in S8 (`docs/MCP.md`); MCP `check_json` and `fmt` tools wait for S9
+  (Q-S8-8 (a)).
+- Carried open items awaiting USER ruling: `test/ubtool.c` named function
+  pointer declarators, `REP_CS` multi-entry check, Q-S4-21 to Q-S4-23,
+  R-U8-15 (`/redirect`), and S7 U9 SPEC finding 6 (exit 126 vs 125).
+- Host and toolchain limits: TinyCC `tcc_error` `exit(1)` paths inside
+  `langc build` are not in the gate; Darwin UBSan standalone link emits an
+  alignment warning on `__DATA,__common`.
+- Fail-closed S8 U8 audit notes: `src/main.c` ignores the `check_json_write`
+  return value on the file-fault path (exit stays 1 or 2); the read loop in
+  `test/checkjsontool.c` has no `ferror` check (a read error becomes a schema
+  failure).
 
 ## Internal boundaries
 
-> Write here: one paragraph for each module group. Say which module holds
-> which job, which tests check which tables, and which types a program
-> cannot use.
+- Front end (`src/front/`): lexer with trivia side table, parser, evaluator,
+  checker, pattern compiler, and C99 lowerer. Guest programs cannot use
+  kit-only primitives or `def rec`.
+- Codebase database (`src/db/`): SQLite storage, Poseidon2 hashing, atomic
+  `add`, `export`, `rename`, and `query`.
+- Runtime (`src/run/`, `build/rt/librt.a`, `build/rt/librt-fault.a`): host
+  OS wrappers, arena and world reclaim, state deep copy, `Entry` and `Serve`
+  loops, and BearSSL TLS. `Makefile` target `check-rt-nm` forbids MCP,
+  formatter, and check-JSON symbols in both runtime archives.
+- Agent tools and offline test harnesses: `src/fmt.c`, `src/check_json.c`,
+  `src/mcp.c`, `src/mcp_proto.c`, `test/fmttool.c`, `test/checkjsontool.c`,
+  `test/toktool.c`, and `test/mcptool.c`. `test/gate.sh` checks all tables,
+  examples, and count pins without invoking `python3` or `rustc`.

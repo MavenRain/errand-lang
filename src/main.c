@@ -11,9 +11,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "check_json.h"
 #include "db/store.h"
 #include "db/export.h"
 #include "db/query.h"
+#include "fmt.h"
 #include "front/check.h"
 #include "front/front.h"
 #include "front/gen_lower.h"
@@ -37,6 +39,7 @@ typedef enum {
   CMD_QUERY, /* notary-lang S3 U4 */
   CMD_RUN, /* errand-lang S5 U4 */
   CMD_IRRUN, /* errand-lang S6 U3 */
+  CMD_FMT, /* errand-lang S8 U3 */
 } Command;
 
 /* errand-lang S6 U4 (Q-S6-7 (a)): the hidden --engine flag. S6 U5 adds the
@@ -58,6 +61,8 @@ typedef struct {
   const char *db_path; /* notary-lang S3 U3: --db PATH, default errand.db */
   Engine engine; /* errand-lang S6 U4: hidden --engine NAME, default eval */
   int db_set; /* errand-lang S6 U7: 1 when --db is given; run and build then take NAME from the db */
+  int fmt_check; /* errand-lang S8 U3: fmt --check */
+  int check_json; /* errand-lang S8 U5: check --json */
 } Options;
 
 static const struct {
@@ -75,10 +80,12 @@ static const struct {
   {"query", CMD_QUERY},
   {"run", CMD_RUN},
   {"irrun", CMD_IRRUN},
+  {"fmt", CMD_FMT},
 };
 
 static int usage(FILE *err) {
-  fputs("usage: langc [--kit] check PROG\n"
+  fputs("usage: langc [--kit] check [--json] PROG\n"
+        "       langc fmt [--check] PROG\n"
         "       langc [--kit] eval PROG NAME [ARGS...]\n"
         "       langc run PROG NAME [ARGS...]\n"
         "       langc --db PATH run NAME [ARGS...]\n"
@@ -143,6 +150,14 @@ static int parse_options(int argc, char **argv, Engine engine, int db_set, Optio
   if (argc < 3 || !find_command(argv[1], &opt->command)) {
     return diag_fail(diag, "USAGE", NULL, "expected a command and a program path");
   }
+  /* Only the command option position is reserved. Later words can be
+     script arguments, Text values, query arguments, or output paths. */
+  if (opt->command != CMD_FMT && strcmp(argv[2], "--check") == 0) {
+    return diag_fail(diag, "USAGE", NULL, "--check is valid only with fmt");
+  }
+  if (opt->command != CMD_CHECK && strcmp(argv[2], "--json") == 0) {
+    return diag_fail(diag, "USAGE", NULL, "--json is valid only with check");
+  }
   opt->prog_path = argv[2];
   if (db_set && opt->command == CMD_RUN) {
     /* S6 U7: `--db P run NAME [ARGS...]`. */
@@ -165,10 +180,37 @@ static int parse_options(int argc, char **argv, Engine engine, int db_set, Optio
       }
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_CHECK:
+      if (strcmp(argv[2], "--json") == 0) {
+        for (int i = 3; i < argc; i++) {
+          if (strcmp(argv[i], "--json") == 0) {
+            return diag_fail(diag, "USAGE", NULL, "duplicate --json");
+          }
+        }
+        if (argc < 4) return diag_fail(diag, "USAGE", NULL, "check --json needs a program path");
+        if (argc > 4) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        opt->check_json = 1;
+        opt->prog_path = argv[3];
+        return 1;
+      }
+      return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_ABI:
     case CMD_ADD:
     case CMD_EXPORT:
       /* abi has one form: the name of each entry, one for each line. */
+      return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
+    case CMD_FMT:
+      if (strcmp(argv[2], "--check") == 0) {
+        for (int i = 3; i < argc; i++) {
+          if (strcmp(argv[i], "--check") == 0) {
+            return diag_fail(diag, "USAGE", NULL, "duplicate --check");
+          }
+        }
+        if (argc < 4) return diag_fail(diag, "USAGE", NULL, "fmt --check needs a program path");
+        if (argc > 4) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        opt->fmt_check = 1;
+        opt->prog_path = argv[3];
+        return 1;
+      }
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_EVAL:
     case CMD_RUN:
@@ -533,6 +575,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_BUILD:
     case CMD_ADD:
     case CMD_EXPORT:
+    case CMD_FMT:
       break;
   }
   if (!opt->c99) return native_write(&prog, opt->out_path, stderr) ? 0 : 1;
@@ -766,6 +809,37 @@ static int run(const Options *opt_in, Arena *arena, Diag *diag) {
   const Options *opt = &local;
   char *text = NULL;
   size_t len = 0;
+  if (opt->command == CMD_FMT) {
+    FmtBuf out;
+    if (!read_source(arena, opt->prog_path, &text, &len, diag)) {
+      return diag->code != NULL && strcmp(diag->code, "OOM") == 0 ? 1 : 2;
+    }
+    if (!fmt_source(arena, opt->prog_path, ORIGIN_PROGRAM, text, len, &out, diag)) return 1;
+    if (opt->fmt_check) {
+      if (out.len == len && (len == 0u || memcmp(out.data, text, len) == 0)) return 0;
+      diag_fail(diag, "FMT_DIFF", NULL, "%s is not in the canonical form", opt->prog_path);
+      return 1;
+    }
+    if ((out.len > 0u && fwrite(out.data, 1u, out.len, stdout) != out.len) || fflush(stdout) != 0) {
+      diag_fail(diag, "IO", NULL, "cannot write formatted output");
+      return 2;
+    }
+    return 0;
+  }
+  if (opt->command == CMD_CHECK && opt->check_json) {
+    if (!read_source(arena, opt->prog_path, &text, &len, diag)) {
+      int rc = diag->code != NULL && strcmp(diag->code, "OOM") == 0 ? 1 : 2;
+      check_json_write(stdout, 0, NULL, NULL, diag);
+      fflush(stdout);
+      return rc;
+    }
+    int rc = check_json_run(arena, opt->mode, opt->prog_path, text, len, stdout, diag);
+    if (fflush(stdout) != 0 && rc == 0) {
+      diag_fail(diag, "IO", NULL, "cannot write check json output");
+      return 2;
+    }
+    return rc;
+  }
   /* S6 U7: run and build with --db read the closure text of NAME, not a file. */
   int db_mode = local.db_set && (local.command == CMD_RUN || local.command == CMD_BUILD);
   int db_rc = db_mode ? db_load_target(&local, arena, &text, &len, diag) : 0;
@@ -808,6 +882,7 @@ static int run(const Options *opt_in, Arena *arena, Diag *diag) {
       break;
     case CMD_ABI:
     case CMD_IRRUN:
+    case CMD_FMT:
       break;
   }
   return run_target(opt, &machine, diag);
@@ -860,6 +935,14 @@ static int mcp_command(int argc, const Prefix *pf, Diag *diag) {
   return 2;
 }
 
+/* errand-lang S8 U3 (Q-S8-0 (a)): `langc fmt` takes no prefix flags. */
+static int fmt_prefix_ok(const Prefix *pf, Diag *diag) {
+  if (pf->kit) return diag_fail(diag, "USAGE", NULL, "flag '--kit' does not apply to fmt");
+  if (pf->db_set) return diag_fail(diag, "USAGE", NULL, "flag '--db' does not apply to fmt");
+  if (pf->engine != NULL) return diag_fail(diag, "USAGE", NULL, "flag '--engine' does not apply to fmt");
+  return 1;
+}
+
 int main(int argc, char **argv) {
   Diag diag;
   diag_init(&diag);
@@ -874,7 +957,7 @@ int main(int argc, char **argv) {
   Engine engine = strcmp(engine_name, "native") == 0 ? ENGINE_NATIVE : ENGINE_EVAL;
   int prefix_ok = pf.bad == NULL ? 1 : diag_fail(&diag, "USAGE", NULL, "flag '%s' is repeated or has no argument", pf.bad);
   if (!prefix_ok || !parse_options(argc - pre, argv + pre, engine, pf.db_set, &opt, &diag)
-      || !parse_engine(engine_name, &opt, &diag)) {
+      || !(opt.command == CMD_FMT ? fmt_prefix_ok(&pf, &diag) : parse_engine(engine_name, &opt, &diag))) {
     diag_print(&diag, stderr);
     usage(stderr);
     return is_run ? 126 : 2;

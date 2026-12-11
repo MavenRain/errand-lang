@@ -160,14 +160,29 @@ void diag_init(Diag *diag) {
   memset(diag, 0, sizeof *diag);
 }
 
-int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ...) {
+static int diag_fail_v(Diag *diag, const char *code, const char *def, int line, int col, const char *fmt, va_list args) {
   if (diag->set) return 0;
   diag->set = 1;
   diag->code = code;
+  diag->line = line > 0 ? line : 0;
+  diag->col = col > 0 ? col : 0;
   snprintf(diag->def, sizeof diag->def, "%s", def == NULL ? "-" : def);
+  vsnprintf(diag->msg, sizeof diag->msg, fmt, args);
+  return 0;
+}
+
+int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  vsnprintf(diag->msg, sizeof diag->msg, fmt, args);
+  diag_fail_v(diag, code, def, 0, 0, fmt, args);
+  va_end(args);
+  return 0;
+}
+
+int diag_fail_at(Diag *diag, const char *code, const char *def, int line, int col, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  diag_fail_v(diag, code, def, line, col, fmt, args);
   va_end(args);
   return 0;
 }

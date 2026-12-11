@@ -1,67 +1,36 @@
 -- General W-types with kit base types (Q-S2-1): countable ordinal Ord with
 -- Nat -> Ord and 2-ary dependent domain DepW with (n : Nat) -> Fin n -> DepW.
 
-def addOne : Nat -> Nat :=
-  fun (n : Nat) =>
-    option n (fun (s : Nat) => s)
-      (bind (addFits n 1) (fun (w : AddFits n 1) => some (natAdd n 1 w)))
+def addOne : Nat -> Nat := fun (n : Nat) => option n (fun (s : Nat) => s) (bind (addFits n 1) (fun (w : AddFits n 1) => some (natAdd n 1 w)))
 
-def addSafe : Nat -> Nat -> Nat :=
-  fun (a : Nat) (b : Nat) =>
-    option 0 (fun (s : Nat) => s)
-      (bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w)))
+def addSafe : Nat -> Nat -> Nat := fun (a b : Nat) => option 0 (fun (s : Nat) => s) (bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w)))
 
 -- Countable ordinal Ord := ordZero | ordSucc Ord | ordLim (Nat -> Ord).
-def ordFinite : Nat -> Ord :=
-  fun (n : Nat) => fold ordSucc ordZero n
+def ordFinite : Nat -> Ord := fun (n : Nat) => fold ordSucc ordZero n
 
-def ordOmegaPlusTwo : Ord :=
-  ordSucc (ordSucc (ordLim ordFinite))
+def ordOmegaPlusTwo : Ord := ordSucc (ordSucc (ordLim ordFinite))
 
-def ordEval : Nat -> Ord -> Nat :=
-  fun (k : Nat) (x : Ord) =>
-    fold 0 addOne (fun (f : Nat -> Nat) => f k) x
+def ordEval : Nat -> Ord -> Nat := fun (k : Nat) (x : Ord) => fold 0 addOne (fun (f : Nat -> Nat) => f k) x
 
 def ordAt5 : Nat := ordEval 5 ordOmegaPlusTwo
 def ordAt5Law : Path Nat ordAt5 7 := refl
 
 -- Dependent elim on Ord.
-def ordId : Ord -> Ord :=
-  fun (x : Ord) => fold ordZero ordSucc ordLim x
+def ordId : Ord -> Ord := fun (x : Ord) => fold ordZero ordSucc ordLim x
 
-def ordIdLaw : (x : Ord) -> Path Ord (ordId x) x :=
-  fun (x : Ord) =>
-    elim (fun (o : Ord) => Path Ord (ordId o) o) refl
-      (fun (p : Ord) (ih : Path Ord (ordId p) p) => fun (i : I) => ordSucc (ih @ i))
-      (fun (f : Nat -> Ord) (ih : (n : Nat) -> Path Ord (ordId (f n)) (f n)) =>
-        fun (i : I) => ordLim (fun (n : Nat) => ih n @ i)) x
+def ordIdLaw : (x : Ord) -> Path Ord (ordId x) x := fun (x : Ord) => elim (fun (o : Ord) => Path Ord (ordId o) o) refl (fun (p : Ord) (ih : Path Ord (ordId p) p) (i : I) => ordSucc (ih @ i)) (fun (f : Nat -> Ord) (ih : (n : Nat) -> Path Ord (ordId (f n)) (f n)) (i : I) => ordLim (fun (n : Nat) => ih n @ i)) x
 
 -- 2-ary dependent domain DepW := depLeaf Nat | depNode ((n : Nat) -> Fin n -> DepW).
-def depSample : DepW :=
-  depNode (fun (n : Nat) (k : Fin n) =>
-    depNode (fun (m : Nat) (j : Fin m) => depLeaf (addSafe n m)))
+def depSample : DepW := depNode (fun (n : Nat) (k : Fin n) => depNode (fun (m : Nat) (j : Fin m) => depLeaf (addSafe n m)))
 
-def depPick : DepW -> Nat :=
-  fun (d : DepW) =>
-    fold (fun (v : Nat) => v)
-      (fun (f : (n : Nat) -> Fin n -> Nat) => f 3 2) d
+def depPick : DepW -> Nat := fun (d : DepW) => fold (fun (v : Nat) => v) (fun (f : (n : Nat) -> Fin n -> Nat) => f 3 2) d
 
-def depTwo : Nat :=
-  fold (fun (v : Nat) => v)
-    (fun (f : (n : Nat) -> Fin n -> Nat) => f 3 2)
-    (depNode (fun (n : Nat) (k : Fin n) =>
-      depNode (fun (m : Nat) (j : Fin m) => depLeaf (addSafe n m))))
+def depTwo : Nat := fold (fun (v : Nat) => v) (fun (f : (n : Nat) -> Fin n -> Nat) => f 3 2) (depNode (fun (n : Nat) (k : Fin n) => depNode (fun (m : Nat) (j : Fin m) => depLeaf (addSafe n m))))
 
 def depEval : Nat := depPick depSample
 def depEvalLaw : Path Nat depEval 6 := refl
 
 -- Dependent elim on 2-ary dependent DepW.
-def depId : DepW -> DepW :=
-  fun (d : DepW) => fold depLeaf depNode d
+def depId : DepW -> DepW := fun (d : DepW) => fold depLeaf depNode d
 
-def depIdLaw : (d : DepW) -> Path DepW (depId d) d :=
-  fun (d : DepW) =>
-    elim (fun (w : DepW) => Path DepW (depId w) w)
-      (fun (v : Nat) => refl)
-      (fun (f : (n : Nat) -> Fin n -> DepW) (ih : (n : Nat) -> (k : Fin n) -> Path DepW (depId (f n k)) (f n k)) =>
-        fun (i : I) => depNode (fun (n : Nat) (k : Fin n) => ih n k @ i)) d
+def depIdLaw : (d : DepW) -> Path DepW (depId d) d := fun (d : DepW) => elim (fun (w : DepW) => Path DepW (depId w) w) (fun (v : Nat) => refl) (fun (f : (n : Nat) -> Fin n -> DepW) (ih : (n : Nat) -> (k : Fin n) -> Path DepW (depId (f n k)) (f n k)) (i : I) => depNode (fun (n : Nat) (k : Fin n) => ih n k @ i)) d

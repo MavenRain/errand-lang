@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "db/store.h"
+#include "front/lexer.h"
 
 #define EX_HASH_BYTES 32u
 
@@ -665,63 +666,26 @@ static int ex_int(ExPrinter *p, const ExNode *n) {
   return ex_text(p, dec);
 }
 
+/* The LitSink of the literal escape printers that `langc fmt` shares
+   (front/lexer.h, S8 Q-S8-0 (a)). The pieces hold no NUL byte. */
+static void ex_lit_sink(void *ctx, const char *text, size_t len) {
+  ExBuf *b = ctx;
+  if (b->failed || !ex_grow(b, b->len + len + 1u)) return;
+  memcpy(b->text + b->len, text, len);
+  b->len += len;
+  b->text[b->len] = '\0';
+}
+
 static int ex_text_lit(ExPrinter *p, const unsigned char *bytes, size_t len) {
-  size_t i = 0u;
-  char esc[16];
   ex_put(p->out, "\"");
-  while (i < len) {
-    unsigned char b = bytes[i];
-    if (b == '\\') { ex_put(p->out, "\\\\"); i++; }
-    else if (b == '"') { ex_put(p->out, "\\\""); i++; }
-    else if (b == '\n') { ex_put(p->out, "\\n"); i++; }
-    else if (b == '\t') { ex_put(p->out, "\\t"); i++; }
-    else if (b == '\r') { ex_put(p->out, "\\r"); i++; }
-    else if (b == '{') { ex_put(p->out, "\\{"); i++; }
-    else if (b < 0x20u || b == 0x7Fu) {
-      snprintf(esc, sizeof esc, "\\u{%x}", (unsigned)b);
-      ex_put(p->out, esc);
-      i++;
-    } else if (b < 0x80u) {
-      char ch[2];
-      ch[0] = (char)b;
-      ch[1] = '\0';
-      ex_put(p->out, ch);
-      i++;
-    } else {
-      size_t w = utf8_step(bytes, len, i, NULL);
-      char utf[5];
-      if (w == 0u || w > 4u) return ex_refuse(p, "invalid UTF-8 Text");
-      memcpy(utf, bytes + i, w);
-      utf[w] = '\0';
-      ex_put(p->out, utf);
-      i += w;
-    }
-  }
+  if (!lit_text_escape(bytes, len, ex_lit_sink, p->out)) return ex_refuse(p, "invalid UTF-8 Text");
   ex_put(p->out, "\"");
   return 1;
 }
 
 static int ex_bytes_lit(ExPrinter *p, const unsigned char *bytes, size_t len) {
-  size_t i;
-  char esc[8];
   ex_put(p->out, "b\"");
-  for (i = 0u; i < len; i++) {
-    unsigned char b = bytes[i];
-    if (b == '\\') ex_put(p->out, "\\\\");
-    else if (b == '"') ex_put(p->out, "\\\"");
-    else if (b == '\n') ex_put(p->out, "\\n");
-    else if (b == '\t') ex_put(p->out, "\\t");
-    else if (b == '\r') ex_put(p->out, "\\r");
-    else if (b >= 0x20u && b < 0x7Fu) {
-      char ch[2];
-      ch[0] = (char)b;
-      ch[1] = '\0';
-      ex_put(p->out, ch);
-    } else {
-      snprintf(esc, sizeof esc, "\\x%02x", (unsigned)b);
-      ex_put(p->out, esc);
-    }
-  }
+  lit_bytes_escape(bytes, len, ex_lit_sink, p->out);
   ex_put(p->out, "\"");
   return 1;
 }

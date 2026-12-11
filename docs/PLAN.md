@@ -438,6 +438,103 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
   test entries in `test/run/stdin.lang` become `readStdinOver` and
   `readStdinClosed`, with their rows in `test/run/expect.tsv`,
   `test/run/arms.tsv`, `test/run/out/` and `test/gate.sh`.
+- Q-S8-0 (`fmt` architecture and CLI). RULED (a): new `src/fmt.c` lexes,
+  parses and prints the surface AST (no checker, no Core, no database);
+  ports the notary-lang frame (`FmtBuf`, precedence enum) with a new printer
+  body for errand-lang terms; shares the `Text` and `Bytes` escape printers
+  with `src/db/export.c`; CLI `langc fmt [--check] PROG` (stdout receives
+  canonical text; `--check` prints nothing and exits 0 on a canonical file,
+  else exit 1 with `FMT_DIFF`; lex or parse refusal exit 1; usage or I/O
+  exit 2); no stdin form, no in-place write flag, no MCP `fmt` tool in S8.
+- Q-S8-1 (comments in `fmt`). RULED (a): keep comments; the lexer records
+  each `--` comment and each blank line in a side table (line, column, text;
+  the token stream and parser do not change); `fmt` prints a comment block
+  before the declaration that follows it; a comment inside a declaration
+  moves before that declaration (text and order kept); a block at the end of
+  the file stays there.
+- Q-S8-2 (canonical layout and forms). RULED (a): one declaration on one
+  line (`def NAME : T := BODY`), no line-width logic; one blank line where
+  the source has one or more, none at the start or the end; minimal
+  parentheses by precedence; adjacent binders that share one type print as
+  one group `(x y : A)`; `fun` heads curry into one head; `Sigma` prints as
+  `Sigma (x : A) B`; `Nat` and `Int` print in decimal with no leading zeros;
+  `Text` and `Bytes` print with the `src/db/export.c` escape rules.
+- Q-S8-3 (fixed-point law, file sets and gate rows). RULED (a): three gate
+  blocks: (1) byte fixed point `fmt(x) == x` on each `examples/*.lang` and
+  each SKILL example, after S8 rewrites the 34 examples with `fmt` one
+  time; (2) on every other `.lang` file that parses (`test/`, `domain/`,
+  parsed with the permissive origin; the files are not rewritten):
+  `fmt(fmt(x)) == fmt(x)`, AST equality with positions ignored
+  (`test/fmttool.c`), and the comment text is kept; (3) each example gives
+  the same definition hashes in a fresh database before and after `fmt`.
+- Q-S8-4 (`check --json` shape). RULED (a): `langc [--kit] check --json
+  PROG` (`--json` directly after `check`, same rule as `fmt --check`); one
+  line plus LF on stdout with schema `errand-check-v1`:
+  `{"schema","ok","counts":{...},"entries":[{"kind","name","budget","cleanup","statecap","peak"}],"diagnostics":[{"code","def","line","col","message","hint"}]}`,
+  same shape on success and refusal; exit codes as text mode (0, 1, 2); a
+  refusal also keeps the stderr line; usage faults print no JSON; code in a
+  new `src/check_json.c` (in `SRC`, not in the runtime archive), writer on
+  `json_quote`; text mode bytes do not change; additive-only stability rule
+  in `docs/CHECK-JSON.md`.
+- Q-S8-5 (position of a refusal). RULED (a): add `line` and `col` to `Diag`,
+  set by the lexer and parser failure sites; for a check refusal `src/main.c`
+  looks up the declaration named by `diag->def` and reports its line and
+  column (`null` when the def is not in the program file); no
+  `src/front/check.c` edit.
+- Q-S8-6 (counts and "laws discharged"). RULED (a): `counts` =
+  `{"parsed","typed","laws"}` for the program file only (origin filter;
+  `laws` is 0 until a program can declare a law) plus
+  `"domain":{"defs","laws"}` for the embedded domain, where `laws` counts
+  the `law def` declarations that the run discharged; on a refusal `typed`
+  counts the program defs before the failing one if U5 proves the check
+  order, else it is 0 with a note in `docs/CHECK-JSON.md`.
+- Q-S8-7 (fix hints). RULED (a): one sorted static table
+  `code -> hint sentence` in `src/check_json.c` for each code that `langc
+  check` or `langc fmt` can print, with a fallback sentence; field name
+  `hint`; a gate row extracts the code literals from `check.c`, `lexer.c`,
+  `parser.c` and `fmt.c` at gate time and fails if a code has no table row
+  or a table row has no code (no hand-kept list).
+- Q-S8-8 (MCP in S8). RULED (a): no MCP change in S8; the `check` tool
+  keeps its text bytes, and the 42/42 `mcp` and 256/256 `mcptool` rows stay;
+  `src/check_json.c` exposes one entry function so a later slice can add a
+  tool; a new OPEN item records "MCP `check_json` and `fmt` tools" for S9.
+- Q-S8-9 (`SKILL.md`, `AGENTS.md`, README table). RULED (a): root `SKILL.md`
+  with `name` and `description` frontmatter and a fixed section set; 5
+  examples graded by difficulty (g1 pure function and entry, g2 `Text` and
+  JSON, g3 file read with the `capOver` arm, g4 process run with time-out
+  and output cap, g5 a `Serve` line filter on stdin) in
+  `examples/skill/g1..g5.lang`; rows in `test/gate.sh` (no new C tool): the
+  5 fenced blocks are byte-equal to the files, frontmatter and section set
+  are as fixed, and each file passes `langc check`, `fmt --check` and
+  `langc run` with a pinned stdout; `AGENTS.md` loses the DRAFT mark and
+  gets the `fmt` and `check --json` loop; the README table gets a pieces
+  column from `docs/TOKENS.md`; `docs/STATUS.md` and `SPEC.md:3` are updated
+  at the close.
+- Q-S8-10 (the `docs/TOKENS.md` corpus). RULED (a): the 5 SKILL tasks, each
+  as `test/tokens/<task>.lang`, `.py` and `.rs`; each row names the corpus
+  class from `docs/CORPUS.md` that it stands for; U7 proves one time that
+  each twin compiles and prints the same stdout as the errand-lang script on
+  the same input (log in `errand-lang-work`, plus a `make tokens-twins`
+  target that is not a `check` prerequisite); the gate pins a sha256 for
+  each twin and reproduces the counts; S9 adds a row for each real port.
+- Q-S8-11 (the tokenizer and the counter). RULED (a): one fixed
+  pre-tokenizer (the notary-lang 7 rules) for all 3 languages; the column is
+  labelled "pieces (pre-tokenizer estimate, not model tokens)"; the counter
+  is an errand-lang script `test/tokens/count.lang` run by `langc run` if a
+  U7 probe shows that the base ops can walk the bytes inside the fuel
+  bounds, else a C tool `test/toktool.c` (port of the notary-lang tool), and
+  the close reports which; the gate block reproduces the table in
+  `docs/TOKENS.md` byte for byte.
+- Q-S8-12 (the counter after the U7 probe). RULED (a) (2026-12-10, USER):
+  the C tool `test/toktool.c` now, because the U7 probe hit `RUN_OOM` near
+  25000 to 27000 fold steps in one `Entry` run while an S9 corpus port can
+  exceed that bound.
+- Q-S8-13 (gate rows for two text surfaces that no gate row reads). RULED
+  (a) (2026-12-11, USER): add gate rows in U9 for a sha256 pin of the hint
+  table output (`checkjsontool hints-table`), byte equality of the
+  `docs/CHECK-JSON.md` section 7 examples, `AGENTS.md` S8 count checks
+  against gate `want` values, and `README.md` piece-count table checks
+  against live `toktool` output, then re-run the mutation pass.
 
 ## 2. The reading of R1 for a scripting language
 
@@ -686,14 +783,22 @@ R2 is met only when agents use the language. The plan (S9):
 | S4 | Base groups B1 to B5 and B10 (check and eval) | the vectors of each group pass in eval |
 | S5 | `Script` (the cell monad), the runner, B6 to B9 and B11, E-5 to E-10 | each fault arm is reached by a test; the peak bound holds; TinyCC builds the TLS library |
 | S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm removed; E-2 (DONE, committed `b648347`) | UB scan, strict UBSan, evaluator and native grid (0 mismatches), 24/24 mutants killed |
-| S7 | The dual: cocells, stdin streams, `langc mcp` (DONE 2026-12-10, staged) | MCP calls answer (256/256 `mcptool` checks, 42/42 `mcp` checks); each server step ends (27/27 serve checks); 26/26 mutants killed |
-| S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` | `fmt` fixed point; the token table is reproducible |
+| S7 | The dual: cocells, stdin streams, `langc mcp` (DONE 2026-12-10, committed `0d606a9`) | MCP calls answer (256/256 `mcptool` checks, 42/42 `mcp` checks); each server step ends (27/27 serve checks); 26/26 mutants killed |
+| S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` (DONE 2026-12-11, staged) | `fmt` fixed point (176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens`); the token table is reproducible; 18/18 mutants + 4/4 probes killed |
 | S9 | Adoption (section 8): ports of the top corpus scripts, the agent rules | each port agrees with its old script on the same inputs |
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
-Status 2026-12-10: S0, S1, S2, S3, S4, S5, S6 and S7 are DONE (S6 committed
-at `b648347`, tree `cde72c34`; S7 staged, the commit waits on the USER).
+Status 2026-12-11: S0, S1, S2, S3, S4, S5, S6, S7 and S8 are DONE (S6
+committed at `b648347`, tree `cde72c34`; S7 committed at `0d606a9`, tree
+`41ab311d`; S8 staged on `0d606a9`). S8 U8 timed full gate (`make -j 2 check`
+outside the sandbox under `guard.py --rss-mb 4096 --timeout 1800`,
+`errand-lang-work/s8/u8/full-gate.log`) exited 0 with `gate: 0 failures` and
+0 compiler warnings in `503.177 s` at `663.9 MB` peak child RSS. S8 U9 added
+the Q-S8-13 (a) gate rows (`check --json` 83/83, `tokens` 60/60, `fmt`
+176/176, `skill` 40/40), killed 4/4 Q-S8-13 (a) probes (`152.2 s`) and 18/18
+cross-unit mutants (`488.0 s`, `errand-lang-work/s8/u9/mutations.log`), and
+ran the final full gate (`errand-lang-work/s8/u9/full-gate.log`).
 S7 U8 timed full gate (`make -j 2 check` outside the sandbox under
 `guard.py --rss-mb 4096 --timeout 1800`,
 `errand-lang-work/s7/u8/gate.log`): exit 0 with `gate: 0 failures` and 0
@@ -788,9 +893,12 @@ instruction):
 - S5 U8 recorded choices R-U8-1 to R-U8-14 are built as (a), and R-U8-15
   (fixture route `/redirect` in `test/http-fixture.c`, built as (a)) awaits
   USER confirmation.
+- S7 U9 SPEC finding 6 (`src/run/run.c` line 1038 start check exits 126 with
+  `RUN_INTERNAL` vs `SPEC.md` exit 125) awaits USER choice.
+- MCP `check_json` and `fmt` tools (Q-S8-8 (a), for S9).
 
-Slice S7 status (2026-12-10): DONE and staged (the commit waits on the
-USER). U1 survey DONE (`errand-lang-work/s7/u1-survey.md`). All 13 design
+Slice S7 status (2026-12-10): DONE and committed (`0d606a9`, tree
+`41ab311d`). U1 survey DONE (`errand-lang-work/s7/u1-survey.md`). All 13 design
 questions Q-S7-0 to Q-S7-12 are RULED (a) (2026-12-10, USER; verbatim
 labels in `errand-lang-work/USER-ASK.md`). The U1 open item (the MCP
 protocol revision list) closed in U6: the server supports `2025-11-25`
@@ -810,7 +918,28 @@ S7 units (Q-S7-0 to Q-S7-12 ruled (a)):
 | U6 | `src/mcp_proto.c`, `$(TCC)` compile target, `test/mcptool.c` under strict UBSan, protocol error rows, pin the MCP protocol revision list | DONE: revisions `2025-11-25` and `2025-06-18` pinned, 256/256 `mcptool` checks |
 | U7 | `src/mcp.c` tools (8 query tools plus `check`), `langc [--db P] mcp`, session and CLI parity rows | DONE: 9 tools, 42/42 `mcp` checks, 7/7 mutants killed |
 | U8 | Mutation pass, red controls, full timed gate | DONE: 26/26 mutants KILLED, hygiene `fail=0`, gate exit 0 in `521.231 s` at `663.8 MB` |
-| U9 | Close: docs, stage, commit message | DONE (staged; the commit waits on the USER) |
+| U9 | Close: docs, stage, commit message | DONE (committed `0d606a9`) |
+
+Slice S8 status (2026-12-11): DONE (staged on `0d606a9`).
+U1 survey DONE (`errand-lang-work/s8/u1-survey.md`). All 14 design questions
+Q-S8-0 to Q-S8-13 are RULED (a) (2026-12-10 and 2026-12-11, USER; verbatim
+labels in `errand-lang-work/USER-ASK.md`). New OPEN item from Q-S8-8 (a)
+(for S9, do not start without USER instruction): MCP `check_json` and `fmt`
+tools.
+
+S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
+
+| Unit | Work | Status |
+|---|---|---|
+| U1 | Survey, agent-surface architecture and design questions Q-S8-0 to Q-S8-11 | DONE (2026-12-10) |
+| U2 | Docs only: `docs/PLAN.md` sections 1 and 9, `SPEC.md` sections 2 and 7 (`fmt`, `check --json` forms, exit codes, canonical layout rules), `docs/CHECK-JSON.md` | DONE (2026-12-10) |
+| U3 | Lexer comment side table; `src/fmt.c`; `langc fmt [--check]`; `test/fmttool.c` (AST equality, idempotence); Makefile | DONE: `lex_source_trivia`, `src/fmt.{h,c}`, `test/fmttool.c`, 4/4 red controls caught |
+| U4 | Rewrite the 34 examples with `fmt`; gate blocks: byte fixed point, test and domain sets, same Core hash | DONE: 26 examples rewritten (34/34 canonical, 896/896 Core hashes equal), 176/176 `fmt` checks (`351 / 31` test pin) |
+| U5 | `Diag` line and column; `src/check_json.c`; `langc check --json`; hint table; source-derived coverage row | DONE: `errand-check-v1`, 62-code sorted hint table, 77/77 `check --json` checks (moved to 83/83 in U9), 11/11 red controls caught |
+| U6 | `SKILL.md`, `examples/skill/g1..g5.lang`, SKILL gate rows; `AGENTS.md`; README table | DONE: `SKILL.md` + 5 graded examples, 40/40 `skill` checks, 10/10 red controls caught |
+| U7 | `test/tokens/` twins; pre-tokenizer counter (errand-lang probe, C fallback); `docs/TOKENS.md`; `--verify` row; README pieces column | DONE: Q-S8-12 (a) `test/toktool.c`, 15 pinned twins (`42/42` parity via `make tokens-twins`), `docs/TOKENS.md` (0 drift), 52/52 `tokens` checks (moved to 60/60 in U9), 8/8 red controls caught |
+| U8 | Cross-unit mutation pass, hygiene, red controls | DONE: 5 audit fixes (dead export `fmt_term_text` removed, `check-rt-nm` `fmt_*` guards, doc fixes), 18/18 mutants killed, R1 red control killed, Q-S8-13 raised |
+| U9 | Q-S8-13 (a) gate rows, docs close (`docs/STATUS.md`, `SPEC.md:3`, `docs/PLAN.md`, `README.md`, `AGENTS.md`), full gate, stage, commit message | DONE (2026-12-11, staged): 4/4 Q-S8-13 probes + 18/18 mutants killed, 176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens` |
 
 ## 10. Open questions for S1
 

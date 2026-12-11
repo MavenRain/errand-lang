@@ -1,0 +1,11 @@
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def input : Text := "\{\"name\": \" errand \", \"count\": 41}"
+
+def missing : (A : Type 0) -> Option A := fun (A : Type 0) => none
+
+def field : (A : Type 0) -> Text -> (Json -> Option A) -> Json -> Option A := fun (A : Type 0) (key : Text) (as : Json -> Option A) (j : Json) => option (missing A) as (jsonField j key)
+
+def report : Json -> Text := fun (j : Json) => option "no name" (fun (name : Text) => option "no count" (fun (n : Int) => "{textUpper (textTrim name)} {intToText (intAdd n 1)}") (field Int "count" jsonAsInt j)) (field Text "name" jsonAsText j)
+
+def main : Entry := entryOf 0 0 (scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes (resultCase JsonErr Json Text (fun (_ : JsonErr) => "bad json\n") (fun (j : Json) => "{report j}\n") (jsonParse input)))) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r))) onInt

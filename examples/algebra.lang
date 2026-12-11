@@ -1,8 +1,7 @@
 -- Formers F6 and F7: fold over Nat and List; unfold with a step limit.
 -- These rows stay on the kit List (S3): a fold of FreeMon into Nat needs
 -- isSet Nat, sumTo feeds ones to sumList, and unfold has no FreeMon form.
-def sumList : (xs : List Nat) -> Option Nat :=
-  fun (xs : List Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) xs
+def sumList : (xs : List Nat) -> Option Nat := fun (xs : List Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) xs
 def square : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits a n) (fun (w : AddFits a n) => some (natAdd a n w)))) (some 0) n
 def ones : (n : Nat) -> List Nat := fun (n : Nat) => fold (fun (acc : List Nat) => cons 1 acc) nil n
 def lengthOf : (xs : List Nat) -> Option Nat := fun (xs : List Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits a 1) (fun (w : AddFits a 1) => some (natAdd a 1 w)))) (some 0) xs
