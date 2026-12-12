@@ -1,0 +1,38 @@
+def noneOf : (A : Type 0) -> Option A := fun (A : Type 0) => none
+def decode : Bytes -> Text := fun (b : Bytes) => option "" (fun (s : Text) => s) (bytesToText b)
+def normalizeArg : Bytes -> Text := fun (b : Bytes) => (fun (s : Text) => boolIf (textStartsWith "/" s) (boolIf (textEndsWith "/deep.lang" s) "@TMP/deep.lang" (boolIf (textEndsWith "/missing.lang" s) "@TMP/missing.lang" s)) s) (decode b)
+def keyOf : List Bytes -> Text := fun (args : List Bytes) => textJoin " " (map normalizeArg args)
+def readJson : Text -> Option Json := fun (s : Text) => resultCase JsonErr Json (Option Json) (fun (_ : JsonErr) => noneOf Json) some (jsonParse s)
+def field : Text -> Json -> Option Text := fun (k : Text) (j : Json) => option (noneOf Text) jsonAsText (jsonField j k)
+def matches : Text -> Text -> Json -> Bool := fun (tag key : Text) (j : Json) => boolAnd (option false (textEq tag) (field "case" j)) (option false (textEq key) (field "argv" j))
+def selectRow : Text -> Text -> List Json -> Option Json := fun (tag key : Text) (rows : List Json) => fold (fun (j : Json) (rest : Option Json) => boolIf (matches tag key j) (some j) rest) (noneOf Json) rows
+def badRow : Prod Nat (Prod Text Text) := pair 98 (pair "" "langc: STUB_BAD_ROW: invalid result\n")
+def response : Json -> Prod Nat (Prod Text Text) := fun (j : Json) => option badRow (fun (out : Text) => option badRow (fun (err : Text) => option badRow (fun (n : Int) => boolIf (intLe n 255) (option badRow (fun (rc : Nat) => pair rc (pair out err)) (intToNat n)) badRow) (option (noneOf Int) jsonAsInt (jsonField j "exit"))) (field "stderr" j)) (field "stdout" j)
+def lookupRow : Text -> Text -> List Text -> Prod Nat (Prod Text Text) := fun (tag key : Text) (lines : List Text) => (fun (rows : List Json) => option (option (pair 97 (pair "" "langc: STUB_NO_ROW: {key}\n")) response (selectRow "" key rows)) response (selectRow tag key rows)) (fold (fun (s : Text) (rest : List Json) => option rest (fun (j : Json) => cons j rest) (readJson s)) nil lines)
+def parens : Text -> Text := fun (s : Text) => (fun (hundred : Text) => fold (fun (acc : Text) => textConcat hundred acc) "" 11) (fold (fun (acc : Text) => textConcat s acc) "" 100)
+def expectedDeep : Text := "def deep : Nat := {parens "("}1{parens ")"}\n"
+
+def lawKeyBasic : Path Text (keyOf [b"--kit", b"check", b"examples/a.lang"]) "--kit check examples/a.lang" := refl
+def lawKeyUsage : Path Text (keyOf nil) "" := refl
+def lawKeyDeep : Path Text (keyOf [b"check", b"/tmp/d/deep.lang"]) "check @TMP/deep.lang" := refl
+def lawKeyMissing : Path Text (keyOf [b"check", b"/alt/missing.lang"]) "check @TMP/missing.lang" := refl
+def lawKeyRelative : Path Text (keyOf [b"check", b"test/deep.lang"]) "check test/deep.lang" := refl
+def lawKeyOther : Path Text (keyOf [b"check", b"/tmp/nodeep.lang"]) "check /tmp/nodeep.lang" := refl
+def lawBase : Path (Prod Nat (Prod Text Text)) (lookupRow "pass" "a" ["\{\"case\":\"\",\"argv\":\"a\",\"exit\":0,\"stdout\":\"ok\\n\",\"stderr\":\"\"}"]) (pair 0 (pair "ok\n" "")) := refl
+def lawOverlay : Path (Prod Nat (Prod Text Text)) (lookupRow "bad" "a" ["\{\"case\":\"\",\"argv\":\"a\",\"exit\":0,\"stdout\":\"ok\",\"stderr\":\"\"}", "\{\"case\":\"bad\",\"argv\":\"a\",\"exit\":1,\"stdout\":\"\",\"stderr\":\"oops\"}"]) (pair 1 (pair "" "oops")) := refl
+def lawOtherCase : Path (Prod Nat (Prod Text Text)) (lookupRow "b" "a" ["\{\"case\":\"x\",\"argv\":\"a\",\"exit\":1,\"stdout\":\"\",\"stderr\":\"oops\"}", "\{\"case\":\"\",\"argv\":\"a\",\"exit\":2,\"stdout\":\"\",\"stderr\":\"usage\"}"]) (pair 2 (pair "" "usage")) := refl
+def lawNoRow : Path (Prod Nat (Prod Text Text)) (lookupRow "x" "a" ["\{\"case\":\"x\",\"argv\":\"aa\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\"}"]) (pair 97 (pair "" "langc: STUB_NO_ROW: a\n")) := refl
+def lawBadRow : Path Nat (first (lookupRow "x" "a" ["\{\"case\":\"x\",\"argv\":\"a\",\"exit\":-1}"])) 98 := refl
+def lawStubDeepLen : Path Nat (textByteLen expectedDeep) 2220 := refl
+def lawStubDeepCore : Path Bool (textStartsWith "def deep : Nat := ((" expectedDeep) true := refl
+def lawStubDeepMiddle : Path Text (textSlice expectedDeep 1117 1120) "(1)" := refl
+def lawStubDeepEnd : Path Bool (textEndsWith "))\n" expectedDeep) true := refl
+
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+def finish : Nat -> Script ExitCode := fun (n : Nat) => scriptPure ExitCode (exitCodeClamp n)
+def output : Script (Result StdioErr Unit) -> Script ExitCode -> Script ExitCode := fun (op : Script (Result StdioErr Unit)) (next : Script ExitCode) => scriptBind (Result StdioErr Unit) ExitCode op (fun (r : Result StdioErr Unit) => resultCase StdioErr Unit (Script ExitCode) (fun (_ : StdioErr) => finish 98) (fun (_ : Unit) => next) r)
+def emit : Prod Nat (Prod Text Text) -> Script ExitCode := fun (reply : Prod Nat (Prod Text Text)) => output (writeStdout (textToBytes (first (second reply)))) (output (writeStderr (textToBytes (second (second reply)))) (finish (first reply)))
+def readFile : Bytes -> Script ExitCode -> (Bytes -> Script ExitCode) -> Script ExitCode := fun (path : Bytes) (fail : Script ExitCode) (k : Bytes -> Script ExitCode) => option fail (fun (p : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead p 65536) (fun (c : Capped FsErr Bytes) => fold k fail (fun (_ : FsErr) => fail) c)) (fsPath path)
+def checkDeep : Script ExitCode -> Bytes -> Script ExitCode := fun (next : Script ExitCode) (path : Bytes) => (fun (bad : Script ExitCode) => readFile path bad (fun (b : Bytes) => boolIf (bytesEq b (textToBytes expectedDeep)) next bad)) (emit (pair 1 (pair "" "langc: STUB_DEEP: wrong deep file\n")))
+def dispatch : List Bytes -> Text -> Script ExitCode := fun (args : List Bytes) (key : Text) => scriptBind (Option Bytes) ExitCode (env b"KIT_STUB_CASE") (fun (tag : Option Bytes) => readFile b"stub.jsonl" (emit badRow) (fun (data : Bytes) => (fun (next : Script ExitCode) => boolIf (textEq key "check @TMP/deep.lang") (option (emit badRow) (checkDeep next) (listGet args 1)) next) (emit (lookupRow (option "" decode tag) key (textLines (decode data))))))
+def main : Entry := entryOf 131072 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => dispatch args (keyOf args))) onInt

@@ -1,0 +1,59 @@
+def emptyWords : List Text := nil
+def splitCmd : List Text -> Prod (List Text) (List Text) := fun (xs : List Text) => second (fold (fun (s : Text) (a : Prod Bool (Prod (List Text) (List Text))) => boolIf (textEq s "--") (pair true (pair emptyWords (boolIf (first a) emptyWords (first (second a))))) (pair (first a) (pair (cons s (first (second a))) (second (second a))))) (pair false (pair emptyWords emptyWords)) xs)
+def expand : Text -> Text -> Text := fun (root s : Text) => boolIf (textStartsWith "@/" s) (textConcat root (textSlice s 1 (textLen s))) s
+def nameOk : Text -> Bool := fun (s : Text) => boolNot (boolOr (textEq s "") (boolOr (textEq s ".") (boolOr (textEq s "..") (option false (fun (_ : Nat) => true) (textFind "/" s)))))
+def word : List Text -> Nat -> Text := fun (xs : List Text) (i : Nat) => option "" (fun (s : Text) => s) (listGet xs i)
+def validCase : List Text -> Bool := fun (xs : List Text) => boolAnd (fold (fun (x : Text) (ok : Bool) => boolAnd (nameOk x) ok) true xs) (boolOr (intEq (natToInt (listLen xs)) 1) (boolAnd (intEq (natToInt (listLen xs)) 3) (boolNot (textEq (word xs 1) (word xs 2)))))
+def validPrefix : List Text -> Bool := fun (xs : List Text) => boolAnd (boolNot (textEq (word xs 0) "")) (boolNot (textEq (word xs 1) ""))
+def childWords : Text -> List Text -> List Text := fun (root : Text) (xs : List Text) => second (fold (fun (s : Text) (a : Prod (List Text) (List Text)) => pair (cons (expand root s) (first a)) (first a)) (pair emptyWords emptyWords) xs)
+
+def lawSplit : Path (Prod (List Text) (List Text)) (splitCmd ["stub", "cmd", "arg", "--", "kit"]) (pair ["stub", "cmd", "arg"] ["kit"]) := refl
+def lawSplitReveal : Path (Prod (List Text) (List Text)) (splitCmd ["s", "c", "--", "k", ".a", "b"]) (pair ["s", "c"] ["k", ".a", "b"]) := refl
+def lawSplitBad : Path (List Text) (second (splitCmd ["s", "c", "k"])) nil := refl
+def lawSplitTwo : Path (List Text) (second (splitCmd ["a", "--", "b", "--", "c"])) nil := refl
+def lawSplitTrail : Path (List Text) (second (splitCmd ["s", "c", "--", "k", "--"])) nil := refl
+def lawSplitTwoRefused : Path Bool (validCase (second (splitCmd ["a", "--", "b", "--", "c"]))) false := refl
+def lawRelative : Path Text (expand "/repo" "@/x/y") "/repo/x/y" := refl
+def lawAbsolute : Path Text (expand "/repo" "/x/y") "/x/y" := refl
+def lawLiteral : Path Text (expand "/repo" "a@/b") "a@/b" := refl
+def lawGoodArgs : Path Bool (validCase ["kit"]) true := refl
+def lawGoodReveal : Path Bool (validCase ["kit-min", ".dash-note.txt", "note.txt"]) true := refl
+def lawBadArgs : Path Bool (validCase ["kit", "from"]) false := refl
+def lawBadParent : Path Bool (validCase [".."]) false := refl
+def lawBadReveal : Path Bool (validCase ["kit", ".a", "../b"]) false := refl
+def lawBadAbsolute : Path Bool (validCase ["/kit"]) false := refl
+def lawBadEmpty : Path Bool (validCase [""]) false := refl
+def lawSameFile : Path Bool (validCase ["kit", "a", "a"]) false := refl
+def lawNoCommand : Path Bool (validPrefix ["stub"]) false := refl
+def lawCommand : Path (List Text) (childWords "/r" ["s", "@/cmd", "@/file", "p"]) ["/r/cmd", "/r/file", "p"] := refl
+
+def damage : Bool -> Text -> Text := fun (changeExit : Bool) (row : Text) => boolIf changeExit (textReplace "\"exit\":0" "\"exit\":1" row) (textReplace "\"stdout\":\"" "\"stdout\":\"wrong " row)
+def lawBadExit : Path Text (damage true "\{\"id\":\"pass\",\"exit\":0,\"stdout\":\"ok\"}") "\{\"id\":\"pass\",\"exit\":1,\"stdout\":\"ok\"}" := refl
+def lawBadStdout : Path Text (damage false "\{\"id\":\"pass\",\"exit\":0,\"stdout\":\"ok\"}") "\{\"id\":\"pass\",\"exit\":0,\"stdout\":\"wrong ok\"}" := refl
+
+def noPath : Option FsPath := none
+def join : FsPath -> Bytes -> Option FsPath := fun (p : FsPath) (name : Bytes) => option noPath (fsPathJoin p) (fsPath name)
+def done : Bool -> Script Bool := fun (ok : Bool) => scriptPure Bool ok
+def attempt : Script (Result FsErr Unit) -> Script Bool := fun (op : Script (Result FsErr Unit)) => scriptBind (Result FsErr Unit) Bool op (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script Bool) (fun (_ : FsErr) => done false) (fun (_ : Unit) => done true) r)
+def andThen : Script Bool -> Script Bool -> Script Bool := fun (op next : Script Bool) => scriptBind Bool Bool op (fun (ok : Bool) => boolIf ok next (done false))
+def child : (FsPath -> Option FsPath -> Script Bool) -> FsPath -> Option FsPath -> Bytes -> Script Bool := fun (walk : FsPath -> Option FsPath -> Script Bool) (src : FsPath) (dst : Option FsPath) (name : Bytes) => option (done false) (fun (p : FsPath) => option (walk p noPath) (fun (d : FsPath) => option (done false) (fun (q : FsPath) => walk p (some q)) (join d name)) dst) (join src name)
+def children : (FsPath -> Option FsPath -> Script Bool) -> FsPath -> Option FsPath -> Script Bool := fun (walk : FsPath -> Option FsPath -> Script Bool) (src : FsPath) (dst : Option FsPath) => scriptBind (Capped FsErr (List Bytes)) Bool (fsList src 65536) (fun (c : Capped FsErr (List Bytes)) => fold (fun (names : List Bytes) => fold (fun (name : Bytes) (rest : Script Bool) => andThen (child walk src dst name) rest) (option (attempt (fsRemove src)) (fun (_ : FsPath) => done true) dst) names) (done false) (fun (_ : FsErr) => done false) c)
+def visit : (FsPath -> Option FsPath -> Script Bool) -> FsPath -> Option FsPath -> Script Bool := fun (walk : FsPath -> Option FsPath -> Script Bool) (src : FsPath) (dst : Option FsPath) => scriptBind (Result FsErr FsStat) Bool (fsStat src false) (fun (r : Result FsErr FsStat) => resultCase FsErr FsStat (Script Bool) (fun (_ : FsErr) => done false) (fun (st : FsStat) => fold (option (attempt (fsRemove src)) (fun (p : FsPath) => attempt (fsCopy src p)) dst) (andThen (option (done true) (fun (p : FsPath) => attempt (fsMkdir p true)) dst) (children walk src dst)) (option (attempt (fsRemove src)) (fun (_ : FsPath) => done false) dst) (option (attempt (fsRemove src)) (fun (_ : FsPath) => done false) dst) (fsStatKind st)) r)
+def tree : FsPath -> Option FsPath -> Script Bool := fold visit (fun (_ : FsPath) (_ : Option FsPath) => done false) 32
+def installStub : FsPath -> Text -> Script Bool := fun (tmp : FsPath) (stub : Text) => option (done false) (fun (src : FsPath) => option (done false) (fun (dir : FsPath) => option (done false) (fun (dst : FsPath) => andThen (attempt (fsMkdir dir true)) (attempt (fsCopy src dst))) (join dir b"langc")) (join tmp b"build")) (fsPath (textToBytes stub))
+def reveal : FsPath -> List Text -> Script Bool := fun (tmp : FsPath) (args : List Text) => boolIf (intEq (natToInt (listLen args)) 1) (done true) (option (done false) (fun (src : FsPath) => option (done false) (fun (dst : FsPath) => attempt (fsCopy src dst)) (join tmp (textToBytes (word args 2)))) (join tmp (textToBytes (word args 1))))
+def setup : FsPath -> Text -> List Text -> Script Bool := fun (tmp : FsPath) (stub : Text) (args : List Text) => option (done false) (fun (src : FsPath) => andThen (tree src (some tmp)) (andThen (installStub tmp stub) (reveal tmp args))) (fsPath (textToBytes "ports/kit-gate-head/fixtures/{word args 0}"))
+
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+def report : Nat -> Bytes -> Script ExitCode := fun (n : Nat) (b : Bytes) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout b) (fun (res : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 99) (fun (_ : Unit) => exitCodeClamp n) res))
+def fault : Text -> Script ExitCode := fun (s : Text) => report 99 (textToBytes "kitrun: {s}\n")
+def cleanup : FsPath -> Script ExitCode -> Script ExitCode := fun (tmp : FsPath) (next : Script ExitCode) => scriptBind Bool ExitCode (tree tmp noPath) (fun (ok : Bool) => boolIf ok next (fault "cleanup"))
+def childResult : ProcResult -> Script ExitCode := fun (r : ProcResult) => fold (fun (rc : Nat) (out _ : Bytes) => report rc out) (fun (_ : Nat) (_ _ : Bytes) => fault "signal") (fun (_ : FsErr) => fault "spawn") (fun (_ _ : Bytes) => fault "timeout") (fault "output limit") r
+def execute : FsPath -> List Text -> Script ExitCode := fun (tmp : FsPath) (cmd : List Text) => option (cleanup tmp (fault "command")) (fun (base : CmdSpec) => option (cleanup tmp (fault "cwd")) (fun (at : CmdSpec) => option (cleanup tmp (fault "locale")) (fun (sp : CmdSpec) => scriptBind ProcResult ExitCode (procRun sp b"") (fun (r : ProcResult) => cleanup tmp (childResult r))) (cmdWithEnv b"LC_ALL" b"C" at)) (cmdWithCwd tmp base)) (cmdSpec (map textToBytes cmd) (durationOf 9000000000) 65536 16384)
+def withKit : Text -> List Text -> List Text -> Script ExitCode := fun (root : Text) (prefix args : List Text) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => fault "tempdir") (fun (tmp : FsPath) => scriptBind Bool ExitCode (setup tmp (word prefix 0) args) (fun (ok : Bool) => boolIf ok (execute tmp (childWords root prefix)) (cleanup tmp (fault "fixture")))) r)
+def start : Prod (List Text) (List Text) -> Script ExitCode := fun (parts : Prod (List Text) (List Text)) => boolIf (boolAnd (validPrefix (first parts)) (validCase (second parts))) (scriptBind (Result FsErr FsPath) ExitCode cwd (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => fault "cwd") (fun (dir : FsPath) => option (fault "root bytes") (fun (root : Text) => withKit root (first parts) (second parts)) (bytesToText (fsPathBytes dir))) r)) (fault "usage: STUB CMD... -- KIT [FROM TO]")
+def main : Entry := entryOf 4194304 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => start (splitCmd (map (fun (b : Bytes) => option "" (fun (s : Text) => s) (bytesToText b)) args)))) onInt
+
+def negative : Bool -> Script ExitCode := fun (changeExit : Bool) => option (fault "expect path") (fun (p : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead p 65536) (fun (c : Capped FsErr Bytes) => fold (fun (data : Bytes) => option (fault "expect bytes") (fun (s : Text) => (fun (row : Text) => (fun (bad : Text) => boolIf (textEq row bad) (fault "no change") (report 0 (textToBytes "{bad}\n"))) (damage changeExit row)) (word (textLines s) 0)) (bytesToText data)) (fault "expect limit") (fun (_ : FsErr) => fault "expect read") c)) (fsPath b"ports/kit-gate-head/expect.jsonl")
+def badExit : Entry := entryOf 65536 0 (negative true) onInt
+def badStdout : Entry := entryOf 65536 0 (negative false) onInt

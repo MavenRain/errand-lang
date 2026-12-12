@@ -1,0 +1,5 @@
+a  sub  9 4 => 5
+a-b boom => trap
+entries pipe => 5
+a_b arrow => left => right
+a bare

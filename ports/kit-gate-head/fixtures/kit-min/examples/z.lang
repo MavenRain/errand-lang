@@ -1,0 +1,1 @@
+def zero : Nat := 0

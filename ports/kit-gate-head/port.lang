@@ -1,0 +1,181 @@
+def dec : Nat -> Text := fun (n : Nat) => intToText (natToInt n)
+def same : Nat -> Nat -> Bool := fun (n m : Nat) => intEq (natToInt n) (natToInt m)
+def plus : Nat -> Nat -> Nat := fun (n m : Nat) => option 0 (fun (x : Nat) => x) (intToNat (intAdd (natToInt n) (natToInt m)))
+def decode : Bytes -> Text := fun (b : Bytes) => option "" (fun (s : Text) => s) (bytesToText b)
+def contains : Text -> Text -> Bool := fun (part s : Text) => option false (fun (_ : Nat) => true) (textFind part s)
+def noWords : List Text := nil
+def word : List Text -> Nat -> Text := fun (xs : List Text) (i : Nat) => option "" (fun (s : Text) => s) (listGet xs i)
+def nonempty : Text -> Bool := fun (s : Text) => boolNot (textEq s "")
+def dropEmptyEnd : List Text -> List Text := fun (xs : List Text) => fold (fun (s : Text) (rest : List Text) => boolIf (boolAnd (textEq s "") (same (listLen rest) 0)) rest (cons s rest)) noWords xs
+def readRows : Text -> List Text := fun (s : Text) => second (fold (fun (x : Text) (a : Prod Bool (List Text)) => pair true (boolIf (first a) (cons x (second a)) noWords)) (pair false noWords) (textSplit "\n" s))
+def kitHas : Text -> Text -> Bool := fun (s file : Text) => fold (fun (row : Text) (hit : Bool) => boolOr (textEq file row) hit) false (readRows (boolIf (boolOr (textEq s "") (textEndsWith "\n" s)) s "{s}\n"))
+def fields : Text -> List Text := fun (s : Text) => textSplit " " (textReplace "\t" " " s)
+def words : Text -> List Text := fun (s : Text) => filter nonempty (fields s)
+def dropBlanks : Text -> Text := fun (s : Text) => option "" (fun (x : Text) => option "" (fun (i : Nat) => textSlice s i (textLen s)) (textFind x s)) (listGet (words s) 0)
+def rowFileCode : Text -> Prod Text Text := fun (s : Text) => (fun (file line : Text) => pair file (dropBlanks (textSlice line (textLen file) (textLen (textJoin " " (dropEmptyEnd (fields line))))))) (word (words s) 0) (dropBlanks s)
+def doubles : Text -> Nat -> Text := fun (s : Text) (n : Nat) => fold (fun (t : Text) => textConcat t t) s n
+def nest : Text -> Text := fun (s : Text) => "{doubles s 10}{doubles s 6}{doubles s 3}{doubles s 2}"
+def deepText : Text := "def deep : Nat := {nest "("}1{nest ")"}\n"
+def firstLine : Bytes -> Bytes := fun (b : Bytes) => textToBytes (word (textSplit "\n" (decode b)) 0)
+def stripNl : Bytes -> Bytes := fun (b : Bytes) => textToBytes (textJoin "\n" (dropEmptyEnd (textSplit "\n" (decode b))))
+def refusalOk : Nat -> Text -> Text -> Bool := fun (rc : Nat) (line code : Text) => boolAnd (same rc 1) (textStartsWith "langc: {code}: " line)
+def evalSplit : Text -> Prod Text (List Text) := fun (s : Text) => option (pair s (words s)) (fun (i : Nat) => pair (textSlice s (plus i 4) (textLen s)) (words (textSlice s 0 i))) (textFind " => " s)
+def evalOk : Nat -> Text -> Text -> Text -> Text -> Bool := fun (rc : Nat) (got line want name : Text) => (fun (prefix : Text) => textStartsWith "0|{want}|{prefix}" "{dec rc}|{got}|{line}") (boolIf (textEq want "trap") "langc: EVAL_OVERFLOW: {name}: " "")
+def evalRefusedOk : Nat -> Text -> Nat -> Text -> Text -> Bool := fun (rc : Nat) (line : Text) (want : Nat) (code name : Text) => textStartsWith "{dec want}:langc: {code}: {name}: " "{dec rc}:{line}"
+def hasDash : Bytes -> Bool := fun (b : Bytes) => (fun (s : Text) => boolOr (contains (decode b"\xe2\x80\x93") s) (contains (decode b"\xe2\x80\x94") s)) (decode b)
+def isBinary : Bytes -> Bool := fun (b : Bytes) => option true (contains "\u{0}") (bytesToText b)
+def isHidden : Text -> Bool := fun (name : Text) => textStartsWith "." name
+def exampleFail : Text -> Text -> Text := fun (path out : Text) => "FAIL {path}: {out}\n"
+def exampleCount : Nat -> Nat -> Text := fun (n bad : Nat) => "examples: {dec n} checked, {dec bad} failed\n"
+def refusalFail : Text -> Text -> Nat -> Text -> Text := fun (file code : Text) (rc : Nat) (line : Text) => "FAIL {file}: want exit 1 and {code}, got exit {dec rc}: {line}\n"
+def refusalCount : Text -> Nat -> Text := fun (label : Text) (n : Nat) => "{label} refusals: {dec n} checked\n"
+def kitFail : Text -> Nat -> Text -> Text := fun (file : Text) (rc : Nat) (out : Text) => "FAIL {file}: want ok under --kit, got exit {dec rc}: {out}\n"
+def reflFail : Text := "FAIL bad-refl.lang: the message does not show both normal forms\n"
+def evalFail : Text -> Text -> Text -> Nat -> Text -> Text -> Text := fun (file name want : Text) (rc : Nat) (out line : Text) => "FAIL eval {file} {name}: want {want}, got exit {dec rc}: {out} {line}\n"
+def evalCount : Nat -> Text := fun (n : Nat) => "evals: {dec n} checked\n"
+def evalRefusedFail : Text -> List Text -> Nat -> Text -> Nat -> Text := fun (name : Text) (args : List Text) (want : Nat) (code : Text) (rc : Nat) => "FAIL eval {textJoin " " (cons name args)}: want exit {dec want} and {code}, got exit {dec rc}\n"
+def usageFail : Text -> Nat -> Text := fun (label : Text) (rc : Nat) => "FAIL {label}: want exit 2, got {dec rc}\n"
+def dashFail : Text := "FAIL: an em-dash or en-dash is in the kit\n"
+def gateCount : Nat -> Text := fun (bad : Nat) => "gate: {dec bad} failures\n"
+
+def lawKitExact : Path Bool (kitHas "a\nb\n" "b") true := refl
+def lawKitPrefix : Path Bool (kitHas "a.langx\n" "a.lang") false := refl
+def lawKitFinal : Path Bool (kitHas "a\nb" "b") true := refl
+def lawKitEmpty : Path Bool (kitHas "" "") false := refl
+def lawKitNoPhantom : Path Bool (kitHas "a\n" "") false := refl
+def lawKitLiteral : Path Bool (kitHas "axb\n" "a.b") false := refl
+def lawRows : Path (List Text) (readRows "a\nb\n") ["a", "b"] := refl
+def lawRowsShort : Path (List Text) (readRows "a\nb") ["a"] := refl
+def lawRowsEmpty : Path (List Text) (readRows "") nil := refl
+def lawRowsBlank : Path (List Text) (readRows "a\n\nb\n") ["a", "", "b"] := refl
+def lawRowsCr : Path (List Text) (readRows "a\r\n") ["a\r"] := refl
+def lawFileCode : Path (Prod Text Text) (rowFileCode "a.lang CODE") (pair "a.lang" "CODE") := refl
+def lawFileBlanks : Path (Prod Text Text) (rowFileCode "  a.lang   CODE  ") (pair "a.lang" "CODE") := refl
+def lawFileOnly : Path (Prod Text Text) (rowFileCode "a.lang") (pair "a.lang" "") := refl
+def lawFileRest : Path (Prod Text Text) (rowFileCode "a.lang A B") (pair "a.lang" "A B") := refl
+def lawFileTab : Path (Prod Text Text) (rowFileCode "\ta.lang\tCODE\t") (pair "a.lang" "CODE") := refl
+def lawFileInside : Path (Prod Text Text) (rowFileCode "\ta.lang  A \t B \t") (pair "a.lang" "A \t B") := refl
+def lawFileEmpty : Path (Prod Text Text) (rowFileCode "") (pair "" "") := refl
+def lawDeepLength : Path Nat (textByteLen deepText) 2220 := refl
+def lawDeepStart : Path Bool (textStartsWith "def deep : Nat := ((" deepText) true := refl
+def lawDeepEnd : Path Bool (textEndsWith "))\n" deepText) true := refl
+def lawDeepOpen : Path Nat (textByteLen (textReplace "(" "" deepText)) 1120 := refl
+def lawDeepClose : Path Nat (textByteLen (textReplace ")" "" deepText)) 1120 := refl
+def lawFirstEmpty : Path Bytes (firstLine b"") b"" := refl
+def lawFirstOne : Path Bytes (firstLine b"a\n") b"a" := refl
+def lawFirstTwo : Path Bytes (firstLine b"a\nb\n") b"a" := refl
+def lawFirstBare : Path Bytes (firstLine b"first") b"first" := refl
+def lawStrip : Path Bytes (stripNl b"a\nb\n\n\n") b"a\nb" := refl
+def lawStripEmpty : Path Bytes (stripNl b"\n\n") b"" := refl
+def lawStripCr : Path Bytes (stripNl b"a\r\n") b"a\r" := refl
+def lawRefusal : Path Bool (refusalOk 1 "langc: CODE: why" "CODE") true := refl
+def lawRefusalExit : Path Bool (refusalOk 0 "langc: CODE: why" "CODE") false := refl
+def lawRefusalWrong : Path Bool (refusalOk 1 "langc: NO: why" "CODE") false := refl
+def lawRefusalPrefix : Path Bool (refusalOk 1 "langc: REFUSE_KIT: why" "REFUSE") false := refl
+def lawEvalWords : Path (Prod Text (List Text)) (evalSplit "f n 1 2 => 3") (pair "3" ["f", "n", "1", "2"]) := refl
+def lawEvalArrows : Path (Prod Text (List Text)) (evalSplit "f n => a => b") (pair "a => b" ["f", "n"]) := refl
+def lawEvalNoArrow : Path (Prod Text (List Text)) (evalSplit "f n") (pair "f n" ["f", "n"]) := refl
+def lawEvalBlanks : Path (Prod Text (List Text)) (evalSplit "   f  n\t 1   =>  2 ") (pair " 2 " ["f", "n", "1"]) := refl
+def lawEvalPlain : Path Bool (evalOk 0 "5" "" "5" "n") true := refl
+def lawEvalTrap : Path Bool (evalOk 0 "trap" "langc: EVAL_OVERFLOW: n: why" "trap" "n") true := refl
+def lawEvalTrapSilent : Path Bool (evalOk 0 "trap" "" "trap" "n") false := refl
+def lawEvalTrapName : Path Bool (evalOk 0 "trap" "langc: EVAL_OVERFLOW: m: why" "trap" "n") false := refl
+def lawEvalPipe : Path Bool (evalOk 0 "5|x" "" "5" "n") true := refl
+def lawEvalStatus : Path Bool (evalOk 1 "5" "" "5" "n") false := refl
+def lawEvalBad : Path Bool (evalRefusedOk 2 "langc: EVAL_ARGS: p: why" 2 "EVAL_ARGS" "p") true := refl
+def lawEvalBadStatus : Path Bool (evalRefusedOk 1 "langc: EVAL_ARGS: p: why" 2 "EVAL_ARGS" "p") false := refl
+def lawEvalBadName : Path Bool (evalRefusedOk 2 "langc: EVAL_ARGS: q: why" 2 "EVAL_ARGS" "p") false := refl
+def lawEn : Path Bool (hasDash b"\xe2\x80\x93") true := refl
+def lawEm : Path Bool (hasDash b"x\xe2\x80\x94y") true := refl
+def lawFigure : Path Bool (hasDash b"\xe2\x80\x92") false := refl
+def lawDashJoined : Path Bool (hasDash (bytesConcat b"\xe2\x80" b"\x94")) true := refl
+def lawDashGap : Path Bool (hasDash b"\xe2\x80x\x94") false := refl
+def lawNul : Path Bool (isBinary b"abc\x00xyz") true := refl
+def lawNulAtStart : Path Bool (isBinary b"\x00abc") true := refl
+def lawText : Path Bool (isBinary b"abc") false := refl
+def lawHidden : Path Bool (isHidden ".x") true := refl
+def lawVisible : Path Bool (isHidden "x.y") false := refl
+def lawExampleFail : Path Text (exampleFail "examples/x.lang" "a\nb") "FAIL examples/x.lang: a\nb\n" := refl
+def lawExampleCount : Path Text (exampleCount 3 1) "examples: 3 checked, 1 failed\n" := refl
+def lawRefusalFail : Path Text (refusalFail "x" "C" 2 "oops") "FAIL x: want exit 1 and C, got exit 2: oops\n" := refl
+def lawParseCount : Path Text (refusalCount "parse" 2) "parse refusals: 2 checked\n" := refl
+def lawCheckCount : Path Text (refusalCount "check" 1) "check refusals: 1 checked\n" := refl
+def lawKitFail : Path Text (kitFail "x" 1 "no") "FAIL x: want ok under --kit, got exit 1: no\n" := refl
+def lawKitCount : Path Text (refusalCount "kit-only" 0) "kit-only refusals: 0 checked\n" := refl
+def lawReflFail : Path Text reflFail "FAIL bad-refl.lang: the message does not show both normal forms\n" := refl
+def lawEvalFail : Path Text (evalFail "f" "n" "42" 0 "41" "") "FAIL eval f n: want 42, got exit 0: 41 \n" := refl
+def lawEvalCount : Path Text (evalCount 4) "evals: 4 checked\n" := refl
+def lawEvalRefusedFail : Path Text (evalRefusedFail "addPrice" ["x", "1"] 2 "EVAL_ARGS" 0) "FAIL eval addPrice x 1: want exit 2 and EVAL_ARGS, got exit 0\n" := refl
+def lawNoArgsFail : Path Text (evalRefusedFail "nope" nil 1 "EVAL_ENTRY" 2) "FAIL eval nope: want exit 1 and EVAL_ENTRY, got exit 2\n" := refl
+def lawNoArgsWrongName : Path Text (evalRefusedFail "nope" nil 1 "EVAL_ENTRY" 1) "FAIL eval nope: want exit 1 and EVAL_ENTRY, got exit 1\n" := refl
+def lawUsage : Path Text (usageFail "usage" 0) "FAIL usage: want exit 2, got 0\n" := refl
+def lawUsageKit : Path Text (usageFail "usage --kit" 1) "FAIL usage --kit: want exit 2, got 1\n" := refl
+def lawMissing : Path Text (usageFail "missing file" 9) "FAIL missing file: want exit 2, got 9\n" := refl
+def lawDashFail : Path Text dashFail "FAIL: an em-dash or en-dash is in the kit\n" := refl
+def lawGateCount : Path Text (gateCount 3) "gate: 3 failures\n" := refl
+
+def examplesOf : List Bytes -> List Text := fun (xs : List Bytes) => (fun (names : List Text) => boolIf (same (listLen names) 0) ["*.lang"] names) (filter (fun (s : Text) => boolNot (isHidden s)) (map decode xs))
+def withKit : Text -> Text -> List Text -> List Text := fun (kit file : Text) (args : List Text) => boolIf (kitHas kit file) (cons "--kit" args) args
+def refusalPath : Text -> Text -> Text -> Text := fun (tmp dir file : Text) => boolIf (textEq file "deep.lang") "{tmp}/deep.lang" "{dir}/{file}"
+def kitOnly : Text -> Bool := fun (line : Text) => textEq (second (rowFileCode line)) "REFUSE_KIT"
+def kitOk : Nat -> Text -> Bool := fun (rc : Nat) (out : Text) => boolAnd (same rc 0) (textEq out "ok")
+def merged : Bytes -> Bytes -> Text := fun (out err : Bytes) => decode (stripNl (bytesConcat out err))
+def tailWords : List Text -> List Text := fun (xs : List Text) => second (fold (fun (x : Text) (a : Prod (List Text) (List Text)) => pair (cons x (first a)) (first a)) (pair noWords noWords) xs)
+def evalCmd : Text -> List Text -> List Text := fun (kit : Text) (xs : List Text) => (fun (file : Text) => withKit kit file (cons "eval" (cons "examples/{file}" (tailWords xs)))) "{word xs 0}.lang"
+def showsForms : Bytes -> Bool := fun (err : Bytes) => contains "the path at i1 is 1201, but the type needs 1200" (decode err)
+def dashInFile : Bytes -> Bool := fun (b : Bytes) => boolAnd (boolNot (isBinary b)) (hasDash b)
+
+def lawGlobEmpty : Path (List Text) (examplesOf nil) ["*.lang"] := refl
+def lawGlobOrder : Path (List Text) (examplesOf [b".h.lang", b"B.lang", b"a.lang"]) ["B.lang", "a.lang"] := refl
+def lawFlag : Path (List Text) (withKit "b.lang\n" "b.lang" ["check", "b"]) ["--kit", "check", "b"] := refl
+def lawFlagOff : Path (List Text) (withKit "b.langx" "b.lang" ["check", "b"]) ["check", "b"] := refl
+def lawPathDeep : Path Text (refusalPath "/tmp/k" "test/parse" "deep.lang") "/tmp/k/deep.lang" := refl
+def lawPathFile : Path Text (refusalPath "/tmp/k" "test/check" "bad.lang") "test/check/bad.lang" := refl
+def lawIsKit : Path Bool (kitOnly "x REFUSE_KIT") true := refl
+def lawIsNotKit : Path Bool (kitOnly "x REFUSE_KIT_MORE") false := refl
+def lawKitResult : Path Bool (kitOk 0 "ok") true := refl
+def lawKitExit : Path Bool (kitOk 1 "ok") false := refl
+def lawKitOutput : Path Bool (kitOk 0 "other") false := refl
+def lawMerged : Path Text (merged b"left\n" b"right\n\n") "left\nright" := refl
+def lawArgv : Path (List Text) (evalCmd "a.lang" ["a", "n", "1", "2"]) ["--kit", "eval", "examples/a.lang", "n", "1", "2"] := refl
+def lawReflFull : Path Bool (showsForms b"reason\nthe path at i1 is 1201, but the type needs 1200.\n") true := refl
+def lawReflShort : Path Bool (showsForms b"the path at i1 is 1201") false := refl
+def lawSkipNul : Path Bool (dashInFile b"\x00\xe2\x80\x94") false := refl
+def lawScanText : Path Bool (dashInFile b"a\xe2\x80\x93") true := refl
+
+def keep : Nat -> Script Nat := fun (n : Nat) => scriptPure Nat n
+def write : Text -> Nat -> Script Nat := fun (s : Text) (n : Nat) => scriptBind (Result StdioErr Unit) Nat (writeStdout (textToBytes s)) (fun (r : Result StdioErr Unit) => resultCase StdioErr Unit (Script Nat) (fun (_ : StdioErr) => keep (plus n 1)) (fun (_ : Unit) => keep n) r)
+def fail : Text -> Nat -> Script Nat := fun (s : Text) (n : Nat) => write s (plus n 1)
+def after : (Nat -> Script Nat) -> (Nat -> Script Nat) -> Nat -> Script Nat := fun (step next : Nat -> Script Nat) (n : Nat) => scriptBind Nat Nat (step n) next
+def each : (Text -> Nat -> Script Nat) -> List Text -> Nat -> Script Nat := fun (step : Text -> Nat -> Script Nat) (rows : List Text) => fold (fun (row : Text) (next : Nat -> Script Nat) => after (step row) next) keep rows
+def readText : Text -> (Text -> Script Nat) -> Script Nat -> Script Nat := fun (path : Text) (k : Text -> Script Nat) (bad : Script Nat) => option bad (fun (p : FsPath) => scriptBind (Capped FsErr Bytes) Nat (fsRead p 1048576) (fun (c : Capped FsErr Bytes) => fold (fun (b : Bytes) => option bad k (bytesToText b)) bad (fun (_ : FsErr) => bad) c)) (fsPath (textToBytes path))
+def readKit : Text -> (Text -> Script Nat) -> Script Nat := fun (dir : Text) (k : Text -> Script Nat) => readText "{dir}/kit.txt" k (k "")
+def readExpect : Text -> (List Text -> Nat -> Script Nat) -> Nat -> Script Nat := fun (dir : Text) (k : List Text -> Nat -> Script Nat) (n : Nat) => readText "{dir}/expect.txt" (fun (s : Text) => k (readRows s) n) (fail "FAIL {dir}/expect.txt: read\n" n)
+def checkCmd : List Text -> (Nat -> Bytes -> Bytes -> Text) -> Nat -> Script Nat := fun (args : List Text) (test : Nat -> Bytes -> Bytes -> Text) (n : Nat) => option (fail "FAIL build/langc: command\n" n) (fun (sp : CmdSpec) => scriptBind ProcResult Nat (procRun sp b"") (fun (r : ProcResult) => fold (fun (rc : Nat) (out err : Bytes) => (fun (reason : Text) => boolIf (textEq reason "") (keep n) (fail reason n)) (test rc out err)) (fun (_ : Nat) (_ _ : Bytes) => fail "FAIL build/langc: signal\n" n) (fun (_ : FsErr) => fail "FAIL build/langc: spawn\n" n) (fun (_ _ : Bytes) => fail "FAIL build/langc: timeout\n" n) (fail "FAIL build/langc: output limit\n" n) r)) (cmdSpec (cons b"build/langc" (map textToBytes args)) (durationOf 5000000000) 65536 65536)
+def example : Text -> Text -> Nat -> Script Nat := fun (kit file : Text) => (fun (path : Text) => checkCmd (withKit kit file ["check", path]) (fun (_ : Nat) (out err : Bytes) => (fun (got : Text) => boolIf (textEq got "ok") "" (exampleFail path got)) (merged out err))) "examples/{file}"
+def examples : Text -> Script Nat := fun (kit : Text) => (fun (run : List Bytes -> Script Nat) => option (run nil) (fun (p : FsPath) => scriptBind (Capped FsErr (List Bytes)) Nat (fsGlob p b"*.lang" 1048576) (fun (c : Capped FsErr (List Bytes)) => fold run (fail "FAIL examples: list limit\n" 0) (fun (_ : FsErr) => run nil) c)) (fsPath b"examples")) (fun (xs : List Bytes) => (fun (names : List Text) => scriptBind Nat Nat (each (example kit) names 0) (fun (n : Nat) => write (exampleCount (listLen names) n) n)) (examplesOf xs))
+def refusal : Text -> Text -> Text -> Text -> Nat -> Script Nat := fun (tmp dir kit row : Text) => (fun (fields : Prod Text Text) => checkCmd (withKit kit (first fields) ["check", refusalPath tmp dir (first fields)]) (fun (rc : Nat) (_ err : Bytes) => (fun (line : Text) => boolIf (refusalOk rc line (second fields)) "" (refusalFail (first fields) (second fields) rc line)) (decode (firstLine err)))) (rowFileCode row)
+def refusals : Text -> Text -> Text -> Nat -> Script Nat := fun (tmp dir label : Text) (n : Nat) => readKit dir (fun (kit : Text) => readExpect dir (fun (rows : List Text) => after (each (refusal tmp dir kit) rows) (write (refusalCount label (listLen rows)))) n)
+def tryKit : Text -> Nat -> Script Nat := fun (row : Text) => (fun (file : Text) => checkCmd ["--kit", "check", "test/check/{file}"] (fun (rc : Nat) (out err : Bytes) => (fun (got : Text) => boolIf (kitOk rc got) "" (kitFail file rc got)) (merged out err))) (first (rowFileCode row))
+def kitRefusals : Nat -> Script Nat := readExpect "test/check" (fun (all : List Text) => (fun (rows : List Text) => after (each tryKit rows) (write (refusalCount "kit-only" (listLen rows)))) (filter kitOnly all))
+def checkForms : Nat -> Script Nat := fun (n : Nat) => readKit "test/check" (fun (kit : Text) => checkCmd (withKit kit "bad-refl.lang" ["check", "test/check/bad-refl.lang"]) (fun (_ : Nat) (_ err : Bytes) => boolIf (showsForms err) "" reflFail) n)
+def evalRow : Text -> Text -> Nat -> Script Nat := fun (kit row : Text) => (fun (parts : Prod Text (List Text)) => (fun (want : Text) (args : List Text) => checkCmd (evalCmd kit args) (fun (rc : Nat) (out err : Bytes) => (fun (got line : Text) => boolIf (evalOk rc got line want (word args 1)) "" (evalFail (word args 0) (word args 1) want rc got line)) (decode (stripNl out)) (decode (firstLine err)))) (first parts) (second parts)) (evalSplit row)
+def evals : Text -> Nat -> Script Nat := fun (kit : Text) => readExpect "test/eval" (fun (rows : List Text) => after (each (evalRow kit) rows) (write (evalCount (listLen rows))))
+def evalRefused : Nat -> Text -> Text -> List Text -> Nat -> Script Nat := fun (want : Nat) (code name : Text) (args : List Text) => checkCmd (listAppend ["--kit", "eval", "examples/entries.lang", name] args) (fun (rc : Nat) (_ err : Bytes) => boolIf (evalRefusedOk rc (decode (firstLine err)) want code name) "" (evalRefusedFail name args want code rc))
+def usage : Text -> List Text -> Nat -> Script Nat := fun (label : Text) (args : List Text) => checkCmd args (fun (rc : Nat) (_ _ : Bytes) => boolIf (same rc 2) "" (usageFail label rc))
+def fixed : Text -> Nat -> Script Nat := fun (tmp : Text) => fold after keep [evalRefused 2 "EVAL_ARGS" "addPrice" ["1"], evalRefused 2 "EVAL_ARGS" "addPrice" ["x", "1"], evalRefused 2 "EVAL_ARGS" "addPrice" ["18446744073709551616", "1"], evalRefused 2 "EVAL_ARGS" "pick" ["2", "4", "9"], evalRefused 1 "EVAL_ENTRY" "nope" nil, usage "usage" nil, usage "usage --kit" ["--kit"], usage "missing file" ["check", "{tmp}/missing.lang"]]
+
+def noHit : Script Bool := scriptPure Bool false
+def scanFile : FsPath -> Script Bool := fun (p : FsPath) => scriptBind (Capped FsErr Bytes) Bool (fsRead p 1048576) (fun (c : Capped FsErr Bytes) => fold (fun (b : Bytes) => scriptPure Bool (dashInFile b)) noHit (fun (_ : FsErr) => noHit) c)
+def scanChild : (FsPath -> Script Bool) -> FsPath -> Bytes -> Script Bool := fun (walk : FsPath -> Script Bool) (parent : FsPath) (name : Bytes) => boolIf (isHidden (decode name)) noHit (option noHit (fun (leaf : FsPath) => option noHit walk (fsPathJoin parent leaf)) (fsPath name))
+def scanDir : (FsPath -> Script Bool) -> FsPath -> Script Bool := fun (walk : FsPath -> Script Bool) (p : FsPath) => scriptBind (Capped FsErr (List Bytes)) Bool (fsList p 1048576) (fun (c : Capped FsErr (List Bytes)) => fold (fun (names : List Bytes) => fold (fun (name : Bytes) (rest : Script Bool) => scriptBind Bool Bool (scanChild walk p name) (fun (hit : Bool) => boolIf hit (scriptPure Bool true) rest)) noHit names) noHit (fun (_ : FsErr) => noHit) c)
+def scanOne : (FsPath -> Script Bool) -> FsPath -> Script Bool := fun (walk : FsPath -> Script Bool) (p : FsPath) => scriptBind (Result FsErr FsStat) Bool (fsStat p false) (fun (r : Result FsErr FsStat) => resultCase FsErr FsStat (Script Bool) (fun (_ : FsErr) => noHit) (fun (st : FsStat) => fold (scanFile p) (scanDir walk p) noHit noHit (fsStatKind st)) r)
+def scanTree : FsPath -> Script Bool := fold scanOne (fun (_ : FsPath) => noHit) 32
+def dashCheck : Nat -> Script Nat := fun (n : Nat) => option (fail "FAIL scan path\n" n) (fun (root : FsPath) => scriptBind Bool Nat (scanTree root) (fun (hit : Bool) => boolIf hit (fail dashFail n) (keep n))) (fsPath b".")
+def remove : FsPath -> Nat -> Script Nat := fun (p : FsPath) (n : Nat) => scriptBind (Result FsErr Unit) Nat (fsRemove p) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script Nat) (fun (_ : FsErr) => fail "FAIL cleanup\n" n) (fun (_ : Unit) => keep n) r)
+def checks : Text -> FsPath -> FsPath -> Text -> Nat -> Script Nat := fun (kit : Text) (dir deep : FsPath) (tmp : Text) => fold after keep [refusals tmp "test/parse" "parse", refusals tmp "test/check" "check", kitRefusals, checkForms, evals kit, fixed tmp, remove deep, remove dir]
+def inTemp : Text -> FsPath -> FsPath -> Nat -> Script Nat := fun (kit : Text) (dir deep : FsPath) (n : Nat) => scriptBind (Result FsErr Unit) Nat (fsWrite deep (textToBytes deepText)) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script Nat) (fun (_ : FsErr) => remove dir (plus n 1)) (fun (_ : Unit) => checks kit dir deep (decode (fsPathBytes dir)) n) r)
+def gate : Text -> Nat -> Script Nat := fun (kit : Text) (n : Nat) => scriptBind (Result FsErr FsPath) Nat fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script Nat) (fun (_ : FsErr) => fail "FAIL temporary directory\n" n) (fun (dir : FsPath) => option (remove dir (plus n 1)) (fun (deep : FsPath) => inTemp kit dir deep n) (fsPath (bytesConcat (fsPathBytes dir) b"/deep.lang"))) r)
+def runGate : Text -> Script Nat := fun (kit : Text) => scriptBind Nat Nat (examples kit) (after (gate kit) (after dashCheck (fun (n : Nat) => write (gateCount n) n)))
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+def main : Entry := entryOf 16777216 0 (scriptBind Nat ExitCode (readKit "examples" runGate) (fun (n : Nat) => scriptPure ExitCode (boolIf (same n 0) (exitCodeOf 0) (exitCodeOf 1)))) onInt

@@ -1,0 +1,4 @@
+  bad.lang    PARSE_EXPECT
+listed.lang	PARSE_EXPECT
+deep.lang REFUSE_DEPTH
+ignored.lang SHOULD_NOT_RUN

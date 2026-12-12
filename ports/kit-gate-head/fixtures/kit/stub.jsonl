@@ -1,0 +1,48 @@
+{"case":"","argv":"check examples/B.lang","exit":0,"stdout":"ok\n","stderr":""}
+{"case":"","argv":"--kit check examples/a-b.lang","exit":0,"stdout":"ok\n\n","stderr":""}
+{"case":"","argv":"check examples/a.lang","exit":0,"stdout":"ok\n","stderr":""}
+{"case":"","argv":"check examples/a_b.lang","exit":0,"stdout":"ok\n","stderr":""}
+{"case":"","argv":"--kit check examples/entries.lang","exit":0,"stdout":"ok\n","stderr":""}
+{"case":"","argv":"check test/parse/bad.lang","exit":1,"stdout":"","stderr":"langc: PARSE_EXPECT: token\nextra\n"}
+{"case":"","argv":"--kit check test/parse/listed.lang","exit":1,"stdout":"","stderr":"langc: PARSE_EXPECT: term\n"}
+{"case":"","argv":"check @TMP/deep.lang","exit":1,"stdout":"","stderr":"langc: REFUSE_DEPTH: deep\n"}
+{"case":"","argv":"--kit check test/check/locked.lang","exit":1,"stdout":"","stderr":"langc: TYPE_MISMATCH: bad type\n"}
+{"case":"","argv":"check test/check/closed.lang","exit":1,"stdout":"","stderr":"langc: REFUSE_KIT: kit only\n"}
+{"case":"","argv":"--kit check test/check/closed.lang","exit":0,"stdout":"ok\n","stderr":""}
+{"case":"","argv":"--kit check test/check/bad-refl.lang","exit":1,"stdout":"","stderr":"langc: PATH_END: details\n  the path at i1 is 1201, but the type needs 1200\n"}
+{"case":"","argv":"eval examples/a.lang sub 9 4","exit":0,"stdout":"5\n\n","stderr":""}
+{"case":"","argv":"--kit eval examples/a-b.lang boom","exit":0,"stdout":"trap\n","stderr":"langc: EVAL_OVERFLOW: boom: too large\nextra\n"}
+{"case":"","argv":"--kit eval examples/entries.lang pipe","exit":0,"stdout":"5|x\n","stderr":""}
+{"case":"","argv":"eval examples/a_b.lang arrow","exit":0,"stdout":"left => right\n","stderr":""}
+{"case":"","argv":"eval examples/a.lang bare","exit":0,"stdout":"a bare\n","stderr":""}
+{"case":"","argv":"--kit eval examples/entries.lang addPrice 1","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: addPrice: count\n"}
+{"case":"","argv":"--kit eval examples/entries.lang addPrice x 1","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: addPrice: value\n"}
+{"case":"","argv":"--kit eval examples/entries.lang addPrice 18446744073709551616 1","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: addPrice: range\n"}
+{"case":"","argv":"--kit eval examples/entries.lang pick 2 4 9","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: pick: value\n"}
+{"case":"","argv":"--kit eval examples/entries.lang nope","exit":1,"stdout":"","stderr":"langc: EVAL_ENTRY: nope: missing\n"}
+{"case":"","argv":"","exit":2,"stdout":"","stderr":"usage\n"}
+{"case":"","argv":"--kit","exit":2,"stdout":"","stderr":"usage\n"}
+{"case":"","argv":"check @TMP/missing.lang","exit":2,"stdout":"","stderr":"missing\n"}
+{"case":"example-fail","argv":"check examples/a.lang","exit":0,"stdout":"first\nsecond\n\n","stderr":""}
+{"case":"example-kit-flag","argv":"--kit check examples/a-b.lang","exit":0,"stdout":"","stderr":"kit diagnostic\n"}
+{"case":"example-order","argv":"check examples/B.lang","exit":0,"stdout":"upper\n","stderr":""}
+{"case":"example-order","argv":"--kit check examples/a-b.lang","exit":0,"stdout":"hyphen\n","stderr":""}
+{"case":"example-order","argv":"check examples/a.lang","exit":0,"stdout":"plain\n","stderr":""}
+{"case":"example-order","argv":"check examples/a_b.lang","exit":0,"stdout":"underscore\n","stderr":""}
+{"case":"refusal-wrong-code","argv":"check test/parse/bad.lang","exit":1,"stdout":"","stderr":"langc: OTHER: token\nlangc: PARSE_EXPECT: next\n"}
+{"case":"refusal-exit0","argv":"--kit check test/parse/listed.lang","exit":0,"stdout":"","stderr":"langc: PARSE_EXPECT: term\n"}
+{"case":"refusal-empty-stderr","argv":"--kit check test/check/locked.lang","exit":1,"stdout":"langc: TYPE_MISMATCH: wrong stream\n","stderr":""}
+{"case":"refusal-code-prefix","argv":"check test/check/closed.lang","exit":1,"stdout":"","stderr":"langc: REFUSE_KIT_MORE: kit only\n"}
+{"case":"kit-only-fail","argv":"--kit check test/check/closed.lang","exit":1,"stdout":"ok\n","stderr":""}
+{"case":"kit-only-message","argv":"--kit check test/check/closed.lang","exit":0,"stdout":"","stderr":"wrong\n"}
+{"case":"bad-refl-missing","argv":"--kit check test/check/bad-refl.lang","exit":1,"stdout":"","stderr":"langc: PATH_END: no values\n"}
+{"case":"eval-mismatch","argv":"eval examples/a.lang sub 9 4","exit":0,"stdout":"6\n","stderr":"first\nsecond\n"}
+{"case":"eval-trap-no-stderr","argv":"--kit eval examples/a-b.lang boom","exit":0,"stdout":"trap\n","stderr":""}
+{"case":"eval-refused-status","argv":"--kit eval examples/entries.lang addPrice x 1","exit":0,"stdout":"","stderr":"langc: EVAL_ARGS: addPrice: value\n"}
+{"case":"eval-refused-name","argv":"--kit eval examples/entries.lang nope","exit":1,"stdout":"","stderr":"langc: EVAL_ENTRY: other: missing\n"}
+{"case":"usage-exit","argv":"","exit":0,"stdout":"","stderr":""}
+{"case":"usage-kit-exit","argv":"--kit","exit":1,"stdout":"","stderr":""}
+{"case":"missing-file-exit","argv":"check @TMP/missing.lang","exit":3,"stdout":"","stderr":""}
+{"case":"multi-fail","argv":"check examples/B.lang","exit":0,"stdout":"not ok\n","stderr":""}
+{"case":"multi-fail","argv":"--kit check test/check/locked.lang","exit":2,"stdout":"","stderr":"bad status\n"}
+{"case":"multi-fail","argv":"--kit eval examples/entries.lang pick 2 4 9","exit":1,"stdout":"","stderr":"bad args\n"}

@@ -1,0 +1,10 @@
+{"case":"","argv":"check examples/z.lang","exit":0,"stdout":"ok\n","stderr":""}
+{"case":"","argv":"check test/check/bad-refl.lang","exit":1,"stdout":"","stderr":"langc: PATH_END: the path at i1 is 1201, but the type needs 1200\n"}
+{"case":"","argv":"--kit eval examples/entries.lang addPrice 1","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: addPrice: count\n"}
+{"case":"","argv":"--kit eval examples/entries.lang addPrice x 1","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: addPrice: value\n"}
+{"case":"","argv":"--kit eval examples/entries.lang addPrice 18446744073709551616 1","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: addPrice: range\n"}
+{"case":"","argv":"--kit eval examples/entries.lang pick 2 4 9","exit":2,"stdout":"","stderr":"langc: EVAL_ARGS: pick: value\n"}
+{"case":"","argv":"--kit eval examples/entries.lang nope","exit":1,"stdout":"","stderr":"langc: EVAL_ENTRY: nope: missing\n"}
+{"case":"","argv":"","exit":2,"stdout":"","stderr":"usage\n"}
+{"case":"","argv":"--kit","exit":2,"stdout":"","stderr":"usage\n"}
+{"case":"","argv":"check @TMP/missing.lang","exit":2,"stdout":"","stderr":"missing\n"}

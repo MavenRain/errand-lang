@@ -3981,8 +3981,39 @@ s9u2_pin ports/agent-type-guard/fixtures/home/.claude/agents/home-no-tools.md a3
 s9u2_pin ports/agent-type-guard/fixtures/home/.claude/agents/proj-wins-yes.md ffdb71616fc98c5024cf2b62c405c5daebf7349ed71ef9ce5b6bc486354eabe4
 s9u2_pin ports/agent-type-guard/fixtures/home/.claude/agents/proj-wins-no.md 3c72ea1b90d3c834dbd166abdde715f039500b4b47c85a3ffcc7aa5ad6ab316c
 
+s9u2_pin ports/kit-gate-head/cases.jsonl 225bef5a7aa350b52e46d6cf7dde897610609423e957706518662dbc82fba17b
+s9u2_pin ports/kit-gate-head/expect.jsonl 73e559b8ca979b2028f0933c7c0cf995d30f7ec2ba95905770d9381c7402d122
+s9u2_pin ports/kit-gate-head/fixtures/kit-min/.dash-note.txt cbc28d3e5b030b2cf5545a447b205ee1beb29cfcedb8ddfe0bc3a3a420547307
+s9u2_pin ports/kit-gate-head/fixtures/kit-min/examples/z.lang 63ad3488d0a1329d7d0649643b40b468e3de5c933648ff096708e6437410d8fe
+s9u2_pin ports/kit-gate-head/fixtures/kit-min/stub.jsonl fc4229c1163865aabffd974ec4ec39e41ff86812499fe437edf73d205dd890c9
+s9u2_pin ports/kit-gate-head/fixtures/kit-min/test/check/expect.txt e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+s9u2_pin ports/kit-gate-head/fixtures/kit-min/test/eval/expect.txt e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+s9u2_pin ports/kit-gate-head/fixtures/kit-min/test/parse/expect.txt e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+s9u2_pin ports/kit-gate-head/fixtures/kit/.dash-note.txt cbc28d3e5b030b2cf5545a447b205ee1beb29cfcedb8ddfe0bc3a3a420547307
+s9u2_pin ports/kit-gate-head/fixtures/kit/binary.txt f71610c405025e03d292c0f088ff68c36f5292f4e7fc09e8bf76d1f59b41192b
+s9u2_pin ports/kit-gate-head/fixtures/kit/examples/.skip.lang e8aa695b572475afe22e067f7ed5cf9a47e7b2eabc82101431bbabdb9ce5547c
+s9u2_pin ports/kit-gate-head/fixtures/kit/examples/B.lang 246c4d0e40e48658b438109a3e9f6ac4df41e597ce078ed6544c580a52945caa
+s9u2_pin ports/kit-gate-head/fixtures/kit/examples/a-b.lang 3448c2a72bc29445f32aac5c4195c7251b9ff4828ed422ea3d9d67676c298da9
+s9u2_pin ports/kit-gate-head/fixtures/kit/examples/a.lang 27873ac74568bcbc46779350a92d7d76112497d4f65075ec74caa17039ae8bdb
+s9u2_pin ports/kit-gate-head/fixtures/kit/examples/a_b.lang ebbc6b7fea87430fcba4decf92894caa002c5898e728e6a79f83218d2b4b9854
+s9u2_pin ports/kit-gate-head/fixtures/kit/examples/entries.lang e044fb884a6b2e2261852678d5b938f49e12bd0293400d0cc756b96b482dfe89
+s9u2_pin ports/kit-gate-head/fixtures/kit/examples/kit.txt f0292e264560b73b2b64a248a4bbfecad5e34d937526a32e2974183c04899494
+s9u2_pin ports/kit-gate-head/fixtures/kit/stub.jsonl 734eff9b3acf622199f2a813ebd7ded5c2565391ae2c920e9b63444bcee1201b
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/check/bad-refl.lang 62905c755e51991236b50e2d1a2dad2abbfa6bffb3d459f31597d7c5beb0877e
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/check/closed.lang fb9b74821384f83ceb58909cc4296f2a5a067367e6f2e6bb97f9edf276382632
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/check/expect.txt fc41434b74560e441648f0a4d0785473ea7eb62fc687b34d373f9a498aca4a5c
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/check/kit.txt 1468b15c565df88a43c75b63d84da9316c340774806c5f353ee02519ea388faa
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/check/locked.lang 4b521d888e8809b2790ce79c63741a7709d115c5a624196ddafc17e102fa12f3
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/eval/expect.txt 0c930380e4e76856eca08376572e024186c96a338a33e1761a22bb6ea49d776c
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/parse/bad.lang 1ea7e8624fa75736cd2b8585b6629b772437aa7531cbebceae9e49e92654a942
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/parse/expect.txt 7f1f7d369150b78cf675c06ab9baa35e1e3dfe7ba261f2acd5c8bfb799361da4
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/parse/kit.txt 1609b1e645f852a872cc9a6cbc85d9e68012f8df3eb1a6d1cc13e89cbd92990c
+s9u2_pin ports/kit-gate-head/fixtures/kit/test/parse/listed.lang 4d4698f347d1bac860661fd89a89e96fd79ebf280af25bb8e8e30fa2db8f1fde
+s9u2_pin ports/kit-gate-head/old/gate.sh fd5c7ae57a1ce096c2ed7ac6c6ccf981e28e386470dbd433720bb7f1943653fb
+
 # 3. Check and canonical fmt --check on all ports/*.lang sources.
-for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang ports/output-tests.lang ports/agent-type-guard/port.lang ports/shadow.lang ports/shadow-tests.lang; do
+for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang ports/output-tests.lang ports/agent-type-guard/port.lang ports/shadow.lang ports/shadow-tests.lang \
+  ports/kit-gate-head/port.lang ports/kit-gate-head/stub/langc.lang ports/kit-gate-head/kitrun.lang; do
   s9u2_rc=0
   build/langc check "$s9u2_src" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
   if [ "$s9u2_rc" -eq 0 ] && [ ! -s "$tmp/s9u2.err" ]; then
@@ -3999,7 +4030,7 @@ for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang port
   fi
 done
 
-# 4. Build standalone executables for harness and u2-counts port.
+# 4. Build the harness and port executables.
 mkdir -p "$tmp/s9u2-work"
 s9u2_build() {
   s9u2_rc=0
@@ -4015,6 +4046,9 @@ s9u2_build ports/diff.lang diffLive "$tmp/s9u2-difflive"
 s9u2_build ports/u2-counts/port.lang main "$tmp/s9u2-u2counts"
 s9u2_build ports/agent-type-guard/port.lang main "$tmp/s9u2-atg"
 s9u2_build ports/shadow.lang main "$tmp/s9u2-shadow"
+s9u2_build ports/kit-gate-head/port.lang main "$tmp/s9u5-port"
+s9u2_build ports/kit-gate-head/stub/langc.lang main "$tmp/s9u5-stub"
+s9u2_build ports/kit-gate-head/kitrun.lang main "$tmp/s9u5-kitrun"
 
 # 5. Harness diffLive JSON comparison and negative refusal self-tests (zero python3).
 s9u2_run_harness() {
@@ -4094,7 +4128,29 @@ s9u2_run_harness "agent-type-guard neg exit" 1 "FAIL fat-deny: exit 0 != 1" port
 s9u2_run_harness "shadow tests" 0 "shadow tests: 7/7 passed" /dev/null \
   build/langc run ports/shadow-tests.lang main "$tmp/s9u2-shadow" "$tmp/s9u2-atg" "$tmp/s9u2-work"
 
-s9u2_want=64
+# 9. Check the three kit-gate-head forms with the saved rows (S9 U5).
+s9u5_dir=ports/kit-gate-head
+s9u5_wrap="\"$tmp/s9u5-kitrun\",\"$tmp/s9u5-stub\""
+s9u5_eval="[$s9u5_wrap,\"@/build/langc\",\"--engine\",\"eval\",\"run\",\"@/$s9u5_dir/port.lang\",\"main\",\"--\"]"
+s9u5_native="[$s9u5_wrap,\"@/build/langc\",\"--engine\",\"native\",\"run\",\"@/$s9u5_dir/port.lang\",\"main\",\"--\"]"
+s9u5_exe="[$s9u5_wrap,\"$tmp/s9u5-port\",\"--\"]"
+s9u2_run_harness "kit-gate-head expect (port eval)" 0 "expect: 21/21 passed (0 failed)" "$s9u5_dir/cases.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$s9u5_dir/expect.jsonl\",\"port\":$s9u5_eval}"
+s9u2_run_harness "kit-gate-head expect (port native)" 0 "expect: 21/21 passed (0 failed)" "$s9u5_dir/cases.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$s9u5_dir/expect.jsonl\",\"port\":$s9u5_native}"
+s9u2_run_harness "kit-gate-head expect (port exe)" 0 "expect: 21/21 passed (0 failed)" "$s9u5_dir/cases.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$s9u5_dir/expect.jsonl\",\"port\":$s9u5_exe}"
+
+# Change one field of the first expected row for each negative check.
+head -n 1 "$s9u5_dir/cases.jsonl" >"$tmp/s9u5-one.jsonl"
+build/langc run "$s9u5_dir/kitrun.lang" badStdout >"$tmp/s9u5-bad-stdout.jsonl"
+build/langc run "$s9u5_dir/kitrun.lang" badExit >"$tmp/s9u5-bad-exit.jsonl"
+s9u2_run_harness "kit-gate-head neg stdout" 1 "FAIL pass: stdout mismatch" "$tmp/s9u5-one.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u5-bad-stdout.jsonl\",\"port\":$s9u5_exe}"
+s9u2_run_harness "kit-gate-head neg exit" 1 "FAIL pass: exit 0 != 1" "$tmp/s9u5-one.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u5-bad-exit.jsonl\",\"port\":$s9u5_exe}"
+
+s9u2_want=107
 echo "ports (S9 U2): $s9u2_ok/$s9u2_total checks passed"
 [ "$s9u2_total" -eq "$s9u2_want" ] && [ "$s9u2_ok" -eq "$s9u2_want" ] || { echo "FAIL ports: want ${s9u2_want}/${s9u2_want}, got $s9u2_ok/$s9u2_total"; fail=$((fail + 1)); }
 

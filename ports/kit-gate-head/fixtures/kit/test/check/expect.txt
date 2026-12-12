@@ -1,0 +1,2 @@
+locked.lang TYPE_MISMATCH
+closed.lang REFUSE_KIT
