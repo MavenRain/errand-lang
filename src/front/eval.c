@@ -2957,8 +2957,10 @@ typedef struct {
 
 typedef struct {
   const Value **items;
+  uint32_t *htab;
   uint32_t count;
   uint32_t cap;
+  uint32_t hcap;
 } JsonObj;
 
 static const Value *jsink_copy_text(JsonSinkCtx *c, const char *utf8, size_t len) {
@@ -3127,24 +3129,141 @@ static void *jsink_array_end(void *vp, void *arrp) {
   return (void *)v;
 }
 
-static int jsink_obj_find(const JsonObj *o, const Value *key, uint32_t *pos) {
-  uint32_t lo = 0u;
-  uint32_t hi = o->count;
-  while (lo < hi) {
-    uint32_t mid = lo + (hi - lo) / 2u;
-    int ord = 0;
-    ev_gmap_cmp(o->items[mid * 2u], key, &ord);
-    if (ord == 0) {
-      *pos = mid;
-      return 1;
-    }
-    if (ord < 0)
-      lo = mid + 1u;
-    else
-      hi = mid;
+static uint32_t jsink_key_hash(const Value *key) {
+  uint32_t h = 2166136261u;
+  size_t i;
+  for (i = 0u; i < key->byte_len; i++) {
+    h ^= (uint32_t)key->bytes[i];
+    h *= 16777619u;
   }
-  *pos = lo;
-  return 0;
+  return h;
+}
+
+static int jsink_key_eq(const Value *a, const Value *b) {
+  if (a->byte_len != b->byte_len)
+    return 0;
+  return a->byte_len == 0u || memcmp(a->bytes, b->bytes, a->byte_len) == 0;
+}
+
+static int jsink_obj_has(JsonSinkCtx *c, const JsonObj *o, const Value *key) {
+  uint32_t mask;
+  uint32_t slot;
+  if (o->hcap == 0u)
+    return 0;
+  mask = o->hcap - 1u;
+  slot = jsink_key_hash(key) & mask;
+  for (;;) {
+    uint32_t entry;
+    if (!spend(c->m, 1u)) {
+      c->failed = 1;
+      return -1;
+    }
+    entry = o->htab[slot];
+    if (entry == 0u)
+      return 0;
+    if (jsink_key_eq(o->items[(entry - 1u) * 2u], key))
+      return 1;
+    slot = (slot + 1u) & mask;
+  }
+}
+
+static int jsink_obj_rehash(JsonSinkCtx *c, JsonObj *o, uint32_t new_hcap) {
+  uint32_t *ht;
+  uint32_t mask = new_hcap - 1u;
+  uint32_t i;
+  if (!spend(c->m, (uint64_t)new_hcap)) {
+    c->failed = 1;
+    return 0;
+  }
+  ht = arena_alloc(c->m->arena, (size_t)new_hcap * sizeof *ht);
+  if (ht == NULL) {
+    oom(c->m);
+    c->failed = 1;
+    return 0;
+  }
+  memset(ht, 0, (size_t)new_hcap * sizeof *ht);
+  for (i = 0u; i < o->count; i++) {
+    uint32_t slot = jsink_key_hash(o->items[i * 2u]) & mask;
+    while (ht[slot] != 0u) {
+      if (!spend(c->m, 1u)) {
+        c->failed = 1;
+        return 0;
+      }
+      slot = (slot + 1u) & mask;
+    }
+    ht[slot] = i + 1u;
+  }
+  o->htab = ht;
+  o->hcap = new_hcap;
+  return 1;
+}
+
+static int jsink_obj_sort(JsonSinkCtx *c, JsonObj *o) {
+  const Value **src;
+  const Value **dst;
+  const Value **tmp;
+  uint32_t n = o->count;
+  uint32_t width;
+  if (n <= 1u)
+    return 1;
+  tmp = arena_alloc(c->m->arena, (size_t)n * 2u * sizeof *tmp);
+  if (tmp == NULL) {
+    oom(c->m);
+    c->failed = 1;
+    return 0;
+  }
+  src = o->items;
+  dst = tmp;
+  for (width = 1u; width < n; width <<= 1u) {
+    uint32_t left;
+    if (!spend(c->m, (uint64_t)n)) {
+      c->failed = 1;
+      return 0;
+    }
+    for (left = 0u; left < n; ) {
+      uint32_t mid = (n - left > width) ? left + width : n;
+      uint32_t end = (n - mid > width) ? mid + width : n;
+      uint32_t i = left;
+      uint32_t j = mid;
+      uint32_t k = left;
+      while (i < mid && j < end) {
+        int ord = 0;
+        ev_gmap_cmp(src[i * 2u], src[j * 2u], &ord);
+        if (ord <= 0) {
+          dst[k * 2u] = src[i * 2u];
+          dst[k * 2u + 1u] = src[i * 2u + 1u];
+          i++;
+        } else {
+          dst[k * 2u] = src[j * 2u];
+          dst[k * 2u + 1u] = src[j * 2u + 1u];
+          j++;
+        }
+        k++;
+      }
+      while (i < mid) {
+        dst[k * 2u] = src[i * 2u];
+        dst[k * 2u + 1u] = src[i * 2u + 1u];
+        i++;
+        k++;
+      }
+      while (j < end) {
+        dst[k * 2u] = src[j * 2u];
+        dst[k * 2u + 1u] = src[j * 2u + 1u];
+        j++;
+        k++;
+      }
+      left = end;
+    }
+    {
+      const Value **swap = src;
+      src = dst;
+      dst = swap;
+    }
+    if (width > UINT32_MAX / 2u)
+      break;
+  }
+  o->items = src;
+  return 1;
 }
 
 static void *jsink_object_new(void *vp) {
@@ -3161,8 +3280,10 @@ static void *jsink_object_new(void *vp) {
     return &c->sentinel;
   }
   o->items = NULL;
+  o->htab = NULL;
   o->count = 0u;
   o->cap = 0u;
+  o->hcap = 0u;
   return o;
 }
 
@@ -3170,7 +3291,7 @@ static void *jsink_object_key(void *vp, void *objp, const char *utf8, size_t len
   JsonSinkCtx *c = vp;
   JsonObj *o = objp;
   const Value *k;
-  uint32_t pos = 0u;
+  int has;
   *dup = 0;
   if (c->failed || objp == &c->sentinel || !spend_bytes(c->m, len)) {
     c->failed = 1;
@@ -3179,7 +3300,10 @@ static void *jsink_object_key(void *vp, void *objp, const char *utf8, size_t len
   k = jsink_copy_text(c, utf8, len);
   if (k == NULL)
     return &c->sentinel;
-  if (jsink_obj_find(o, k, &pos))
+  has = jsink_obj_has(c, o, k);
+  if (has < 0)
+    return &c->sentinel;
+  if (has)
     *dup = 1;
   return (void *)k;
 }
@@ -3188,12 +3312,13 @@ static void *jsink_object_put(void *vp, void *objp, void *keyp, void *item) {
   JsonSinkCtx *c = vp;
   JsonObj *o = objp;
   const Value *k = keyp;
-  uint32_t pos = 0u;
+  uint32_t mask;
+  uint32_t slot;
   if (c->failed || objp == &c->sentinel || keyp == &c->sentinel) {
     c->failed = 1;
     return &c->sentinel;
   }
-  if (!spend(c->m, (uint64_t)o->count + 1u)) {
+  if (!spend(c->m, 1u)) {
     c->failed = 1;
     return &c->sentinel;
   }
@@ -3202,6 +3327,10 @@ static void *jsink_object_put(void *vp, void *objp, void *keyp, void *item) {
     const Value **fresh;
     if (new_cap <= o->cap || new_cap > UINT32_MAX / 2u) {
       oom(c->m);
+      c->failed = 1;
+      return &c->sentinel;
+    }
+    if (o->count > 0u && !spend(c->m, (uint64_t)o->count)) {
       c->failed = 1;
       return &c->sentinel;
     }
@@ -3216,11 +3345,28 @@ static void *jsink_object_put(void *vp, void *objp, void *keyp, void *item) {
     o->items = fresh;
     o->cap = new_cap;
   }
-  jsink_obj_find(o, k, &pos);
-  if (pos < o->count)
-    memmove(o->items + (pos + 1u) * 2u, o->items + pos * 2u, (size_t)(o->count - pos) * 2u * sizeof *o->items);
-  o->items[pos * 2u] = k;
-  o->items[pos * 2u + 1u] = (const Value *)item;
+  if (o->hcap == 0u || (o->count + 1u) > o->hcap / 2u) {
+    uint32_t new_hcap = o->hcap == 0u ? 16u : o->hcap * 2u;
+    if (new_hcap <= o->hcap || new_hcap > UINT32_MAX / 2u) {
+      oom(c->m);
+      c->failed = 1;
+      return &c->sentinel;
+    }
+    if (!jsink_obj_rehash(c, o, new_hcap))
+      return &c->sentinel;
+  }
+  o->items[o->count * 2u] = k;
+  o->items[o->count * 2u + 1u] = (const Value *)item;
+  mask = o->hcap - 1u;
+  slot = jsink_key_hash(k) & mask;
+  while (o->htab[slot] != 0u) {
+    if (!spend(c->m, 1u)) {
+      c->failed = 1;
+      return &c->sentinel;
+    }
+    slot = (slot + 1u) & mask;
+  }
+  o->htab[slot] = o->count + 1u;
   o->count++;
   return o;
 }
@@ -3234,6 +3380,8 @@ static void *jsink_object_end(void *vp, void *objp) {
     c->failed = 1;
     return NULL;
   }
+  if (!jsink_obj_sort(c, o))
+    return NULL;
   map = val_op(c->m, VAL_OP, OP_GMAP_OF, 0, 0, o->items, o->count * 2u);
   if (map == NULL) {
     c->failed = 1;

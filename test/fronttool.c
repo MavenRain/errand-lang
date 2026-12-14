@@ -1414,6 +1414,69 @@ static int gl_u7_standalone_and_has_sort(void) {
   return ok;
 }
 
+static int test_json_wide_object(void) {
+  size_t cap = 160000u;
+  char *buf = malloc(cap);
+  size_t pos = 0u;
+  int i;
+  int n;
+  int ok = 1;
+  if (buf == NULL)
+    return 0;
+  n = snprintf(buf + pos, cap - pos, "def wideRaw : Text := \"\\{");
+  if (n < 0 || (size_t)n >= cap - pos) {
+    free(buf);
+    return 0;
+  }
+  pos += (size_t)n;
+  for (i = 6999; i >= 0; i--) {
+    n = snprintf(buf + pos, cap - pos, "%s\\\"k%d\\\":%d",
+                 i == 6999 ? "" : ",", i, i);
+    if (n < 0 || (size_t)n >= cap - pos) {
+      free(buf);
+      return 0;
+    }
+    pos += (size_t)n;
+  }
+  n = snprintf(buf + pos, cap - pos,
+    "}\"\n"
+    "def readKey : Text -> Json -> Option Int := fun (k : Text) (j : Json) => bind (jsonField j k) jsonAsInt\n"
+    "def lawWideOk : Path (Option (Prod (Option Int) (Prod (Option Int) (Option Int)))) "
+    "(map (fun (j : Json) => pair (readKey \"k0\" j) (pair (readKey \"k3500\" j) (readKey \"k6999\" j))) (jsonDecode wideRaw)) "
+    "(some (pair (some 0) (pair (some 3500) (some 6999)))) := refl\n");
+  if (n < 0 || (size_t)n >= cap - pos) {
+    free(buf);
+    return 0;
+  }
+  ok &= guest(buf, NULL);
+  pos = 0u;
+  n = snprintf(buf + pos, cap - pos, "def wideDupRaw : Text := \"\\{");
+  if (n < 0 || (size_t)n >= cap - pos) {
+    free(buf);
+    return 0;
+  }
+  pos += (size_t)n;
+  for (i = 0; i < 7000; i++) {
+    n = snprintf(buf + pos, cap - pos, "%s\\\"k%d\\\":%d",
+                 i == 0 ? "" : ",", i, i);
+    if (n < 0 || (size_t)n >= cap - pos) {
+      free(buf);
+      return 0;
+    }
+    pos += (size_t)n;
+  }
+  n = snprintf(buf + pos, cap - pos,
+    ",\\\"k0\\\":1}\"\n"
+    "def lawWideDup : Path (Option Json) (jsonDecode wideDupRaw) none := refl\n");
+  if (n < 0 || (size_t)n >= cap - pos) {
+    free(buf);
+    return 0;
+  }
+  ok &= guest(buf, NULL);
+  free(buf);
+  return ok;
+}
+
 int main(void) {
   int ok = 1;
   ok &= native_closure_applies();
@@ -1837,6 +1900,7 @@ int main(void) {
   ok &= domain_hint("family Bad (A : Type 0) := bg (a : A) | mk (x : Bad A) (p : Path (Flag -> Bad A) (fun (y : Flag) => x) (fun (y : Flag) => x))", "REFUSE_CELL", "first-order recursive fields");
   ok &= domain_hint("state State := makeState (held : Nat) (next : Nat -> State)", "REFUSE_CELL", "first order");
   ok &= domain_hint("family A := a0 | a1 (f : B -> A) and B := b0 | b1 (x : A)", "REFUSE_CELL", "function domain");
+  ok &= test_json_wide_object();
   if (ok) puts("domain regressions: passed");
   return ok ? 0 : 1;
 }

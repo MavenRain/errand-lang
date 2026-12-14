@@ -600,6 +600,15 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
   fold steps (adds a dedicated unit U3 before the hook and kit ports; runtime
   ABI and pins may move). U2 probe P3 confirmed linear arena growth in pure
   `Entry` folds up to the 512 MiB `RUN_OOM` cap.
+- Q-S9-13 (U6 classifier input). RULED (2026-12-12, USER). Count all
+  stdin bytes, including JSON whitespace. Classify up to and including
+  8,388,608 bytes. Above this limit, exit 0 with no stdout. On each
+  engine, 906 of 938 results matched the frozen hook. All 32 differences
+  were above the limit and met this rule.
+- Q-S9-14 (U6 JSON depth). RULED (2026-12-12, USER). Use a fixed, minimal
+  environment for the frozen reference child only. On this host the
+  reference accepted 130,775 open containers and refused 130,776. Both
+  counts include the root. The classifier matched both results.
 
 ## 2. The reading of R1 for a scripting language
 
@@ -1010,8 +1019,8 @@ S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
 | U8 | Cross-unit mutation pass, hygiene, red controls | DONE: 5 audit fixes (dead export `fmt_term_text` removed, `check-rt-nm` `fmt_*` guards, doc fixes), 18/18 mutants killed, R1 red control killed, Q-S8-13 raised |
 | U9 | Q-S8-13 (a) gate rows, docs close (`docs/STATUS.md`, `SPEC.md:3`, `docs/PLAN.md`, `README.md`, `AGENTS.md`), full gate, stage, commit message | DONE (2026-12-11, committed `6c12097`): 4/4 Q-S8-13 probes + 18/18 mutants killed, 176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens` |
 
-Slice S9 status (2026-12-11): IN PROGRESS on base `d022416` (`bytesDotI16`, parent `6c12097`).
-Q-S9-0, Q-S9-0b, and Q-S9-1 to Q-S9-12 are RULED (2026-12-11, USER; Q-S9-4 (b), Q-S9-8 (b), Q-S9-12 (b), all others (a); verbatim labels in `errand-lang-work/USER-ASK.md`).
+Slice S9 remains IN PROGRESS on base `d022416` (`bytesDotI16`, parent `6c12097`) as of 2026-12-14.
+Q-S9-0, Q-S9-0b, and Q-S9-1 to Q-S9-12 are RULED (2026-12-11, USER; Q-S9-4 (b), Q-S9-8 (b), Q-S9-12 (b), all others (a); verbatim labels in `errand-lang-work/USER-ASK.md`), and Q-S9-13 and Q-S9-14 are RULED (2026-12-12, USER; section 1).
 
 S9 units (revised unit table in `errand-lang-work/s9/u2-plan.md`):
 
@@ -1022,7 +1031,7 @@ S9 units (revised unit table in `errand-lang-work/s9/u2-plan.md`):
 | U3 | `Entry` fold arena reclamation between fold steps (Q-S9-12 (b)) | DONE (2026-12-11): `ArenaHole` (`base.{h,c}`), `FoldGc` / `PatLog` (`core.h`), `ev_fold_begin` / `ev_fold_step` (`eval.c`, `ops.c`), `pat_log` (`pattern.c`), `run_fold_compact` (`state_copy.c`), native `rt_fold_begin` / `rt_fold_step` (`RT_ABI_VERSION 5u`, `rt_abi.h`, `gen_lower.c`, `native.c`), 9 `test/run/foldgc.lang` vectors (162 total, 160 built/UB/UBSan, 7 built peak), 4/4 mutants killed, P3 flat RSS across N=250,000 and N=500,000 |
 | U4 | Hook protocol pattern; port `agent-type-guard` (33 suite checks on 23 invocations + 88 parity cases); shadow wrapper and live shadow install (Q-S9-4 (b)) | DONE (2026-12-11): `ports/agent-type-guard/port.lang` (hook-proto block, 49 `Path` laws, including nine review regressions, 111/111 `checkExpect` and `diffLive` across eval, native, and built exe), `ports/shadow.lang` (13 `Path` laws) + `ports/shadow-tests.lang` (7/7), `ports/diff.lang` cap bump, 64/64 `ports` gate checks, 15/15 `make ports-diff`, red control killed (3/3 forms), live shadow mode installed and verified under `~/.claude/` |
 | U5 | Port `kit-gate-head` (`lend-lang/test/gate.sh`) with two isolated test kits | DONE (2026-12-11). The port has 92 `Path` laws. The stub and the case runner use errand-lang. Eval, native and the built executable each passed 21/21 cases with `checkExpect` and `diffLive`. Each form detected the wrong kit list. The gate has 107 port checks. `make ports-diff` has 23 checks. For parity with `old/gate.sh`, the port keeps two source weaknesses and does not harden them. `evalOk` uses a prefix match on a pipe-joined key (so stdout with a pipe or any stderr first line on non-trap rows passes), and expectation files skip a last row with no final newline. |
-| U6 | Port `prefer-rg-sd` part 1 (shell command parser and classifier) | PLANNED |
+| U6 | Port `prefer-rg-sd` part 1 (shell command parser and classifier) | DONE (2026-12-13; review fixes 2026-12-14). The port has 369 `Path` laws. Eval, native and the built executable each passed 104 cases (31 source and 73 synthetic) against saved results and the frozen hook. Each form detected all 51 wrong replies in the mutation test. The gate has 129 port checks (including permanent negative stdout, deny-exit, and non-object root-exit checks). `make ports-diff` has 36 live checks. Q-S9-13 and Q-S9-14 apply to the classifier. |
 | U7 | Port `prefer-rg-sd` part 2 (rewriter); 45,240-row W replay; shadow wrapper and live shadow install (Q-S9-4 (b)) | PLANNED |
 | U8 | MCP `check_json` and `fmt` tools (`src/mcp.c:98-105` range fix, `serverInfo` `0.9.0`) | PLANNED |
 | U9 | `docs/TOKENS.md` port rows; `test/toktool.c` task table; `docs/PORTS.md`; `ports/measure.lang` | PLANNED |

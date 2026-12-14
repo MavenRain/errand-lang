@@ -4010,10 +4010,15 @@ s9u2_pin ports/kit-gate-head/fixtures/kit/test/parse/expect.txt 7f1f7d369150b78c
 s9u2_pin ports/kit-gate-head/fixtures/kit/test/parse/kit.txt 1609b1e645f852a872cc9a6cbc85d9e68012f8df3eb1a6d1cc13e89cbd92990c
 s9u2_pin ports/kit-gate-head/fixtures/kit/test/parse/listed.lang 4d4698f347d1bac860661fd89a89e96fd79ebf280af25bb8e8e30fa2db8f1fde
 s9u2_pin ports/kit-gate-head/old/gate.sh fd5c7ae57a1ce096c2ed7ac6c6ccf981e28e386470dbd433720bb7f1943653fb
+s9u2_pin ports/prefer-rg-sd/old/prefer-rg-sd.py 3380f61fce2c3ce789b7fd81f5f1debc2562544bdd80aadae40b6c4837ba5ddc
+s9u2_pin ports/prefer-rg-sd/cases-first.jsonl b887508c3ef7f12c01eee69f0b87f3618c3e6c7a3563bca640f11dca70486553
+s9u2_pin ports/prefer-rg-sd/cases-later.jsonl 24f52b1252b6cf2f2d2ad078137900eab7ee02ede129a565d262a031473ae1a0
+s9u2_pin ports/prefer-rg-sd/expect.jsonl 80da1f7d8e8563202983fe835a52f8ffa85d1c6b21a20af7d72403816fbc8761
 
 # 3. Check and canonical fmt --check on all ports/*.lang sources.
 for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang ports/output-tests.lang ports/agent-type-guard/port.lang ports/shadow.lang ports/shadow-tests.lang \
-  ports/kit-gate-head/port.lang ports/kit-gate-head/stub/langc.lang ports/kit-gate-head/kitrun.lang; do
+  ports/kit-gate-head/port.lang ports/kit-gate-head/stub/langc.lang ports/kit-gate-head/kitrun.lang \
+  ports/prefer-rg-sd/port.lang; do
   s9u2_rc=0
   build/langc check "$s9u2_src" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
   if [ "$s9u2_rc" -eq 0 ] && [ ! -s "$tmp/s9u2.err" ]; then
@@ -4049,6 +4054,7 @@ s9u2_build ports/shadow.lang main "$tmp/s9u2-shadow"
 s9u2_build ports/kit-gate-head/port.lang main "$tmp/s9u5-port"
 s9u2_build ports/kit-gate-head/stub/langc.lang main "$tmp/s9u5-stub"
 s9u2_build ports/kit-gate-head/kitrun.lang main "$tmp/s9u5-kitrun"
+s9u2_build ports/prefer-rg-sd/port.lang classifyOnly "$tmp/s9u6-classifier"
 
 # 5. Harness diffLive JSON comparison and negative refusal self-tests (zero python3).
 s9u2_run_harness() {
@@ -4150,7 +4156,44 @@ s9u2_run_harness "kit-gate-head neg stdout" 1 "FAIL pass: stdout mismatch" "$tmp
 s9u2_run_harness "kit-gate-head neg exit" 1 "FAIL pass: exit 0 != 1" "$tmp/s9u5-one.jsonl" \
   "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u5-bad-exit.jsonl\",\"port\":$s9u5_exe}"
 
-s9u2_want=107
+# 10. Check both prefer-rg-sd groups with one set of saved results (S9 U6).
+# Each report pin covers all 52 PASS lines in order and the summary with LF.
+s9u6_dir=ports/prefer-rg-sd
+s9u6_eval="[\"build/langc\",\"--engine\",\"eval\",\"run\",\"$s9u6_dir/port.lang\",\"classifyOnly\"]"
+s9u6_native="[\"build/langc\",\"--engine\",\"native\",\"run\",\"$s9u6_dir/port.lang\",\"classifyOnly\"]"
+s9u6_exe="[\"$tmp/s9u6-classifier\"]"
+s9u6_cfg="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$s9u6_dir/expect.jsonl\",\"port\":"
+s9u6_summary="expect: 52/52 passed (0 failed)"
+s9u6_first=014c206bc0092138c5991c39bffbc3be76c0f0319fdd6e61155f65abe9e61fa4
+s9u6_later=f362160e118574feb9770d78ad14a6f51dbcbd4322bba13d9a4a9a234a494c74
+s9u2_run_harness "prefer-rg-sd eval first" 0 "$s9u6_summary" "$s9u6_dir/cases-first.jsonl" "$tmp/s9u2-checkexpect" "$s9u6_cfg$s9u6_eval}"
+s9u2_pin "$tmp/s9u2.out" "$s9u6_first"
+s9u2_run_harness "prefer-rg-sd eval later" 0 "$s9u6_summary" "$s9u6_dir/cases-later.jsonl" "$tmp/s9u2-checkexpect" "$s9u6_cfg$s9u6_eval}"
+s9u2_pin "$tmp/s9u2.out" "$s9u6_later"
+s9u2_run_harness "prefer-rg-sd native first" 0 "$s9u6_summary" "$s9u6_dir/cases-first.jsonl" "$tmp/s9u2-checkexpect" "$s9u6_cfg$s9u6_native}"
+s9u2_pin "$tmp/s9u2.out" "$s9u6_first"
+s9u2_run_harness "prefer-rg-sd native later" 0 "$s9u6_summary" "$s9u6_dir/cases-later.jsonl" "$tmp/s9u2-checkexpect" "$s9u6_cfg$s9u6_native}"
+s9u2_pin "$tmp/s9u2.out" "$s9u6_later"
+s9u2_run_harness "prefer-rg-sd exe first" 0 "$s9u6_summary" "$s9u6_dir/cases-first.jsonl" "$tmp/s9u2-checkexpect" "$s9u6_cfg$s9u6_exe}"
+s9u2_pin "$tmp/s9u2.out" "$s9u6_first"
+s9u2_run_harness "prefer-rg-sd exe later" 0 "$s9u6_summary" "$s9u6_dir/cases-later.jsonl" "$tmp/s9u2-checkexpect" "$s9u6_cfg$s9u6_exe}"
+s9u2_pin "$tmp/s9u2.out" "$s9u6_later"
+
+awk 'NR==15 {print}' "$s9u6_dir/cases-first.jsonl" >"$tmp/s9u6-one-first.jsonl"
+awk 'NR==15 {sub(/PreToolUse/, "PostToolUse")} {print}' "$s9u6_dir/expect.jsonl" >"$tmp/s9u6-bad-stdout.jsonl"
+s9u2_run_harness "prefer-rg-sd neg stdout" 1 "FAIL source-39: stdout mismatch" "$tmp/s9u6-one-first.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u6-bad-stdout.jsonl\",\"port\":$s9u6_exe}"
+
+awk 'NR==15 {sub(/"exit":0/, "\"exit\":1")} {print}' "$s9u6_dir/expect.jsonl" >"$tmp/s9u6-bad-exit.jsonl"
+s9u2_run_harness "prefer-rg-sd neg exit" 1 "FAIL source-39: exit 0 != 1" "$tmp/s9u6-one-first.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u6-bad-exit.jsonl\",\"port\":$s9u6_exe}"
+
+awk 'NR==19 {print}' "$s9u6_dir/cases-later.jsonl" >"$tmp/s9u6-one-root.jsonl"
+awk 'NR==71 {sub(/"exit":1/, "\"exit\":0")} {print}' "$s9u6_dir/expect.jsonl" >"$tmp/s9u6-bad-root-exit.jsonl"
+s9u2_run_harness "prefer-rg-sd neg root exit" 1 "FAIL protocol-root-null: exit 1 != 0" "$tmp/s9u6-one-root.jsonl" \
+  "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u6-bad-root-exit.jsonl\",\"port\":$s9u6_exe}"
+
+s9u2_want=129
 echo "ports (S9 U2): $s9u2_ok/$s9u2_total checks passed"
 [ "$s9u2_total" -eq "$s9u2_want" ] && [ "$s9u2_ok" -eq "$s9u2_want" ] || { echo "FAIL ports: want ${s9u2_want}/${s9u2_want}, got $s9u2_ok/$s9u2_total"; fail=$((fail + 1)); }
 

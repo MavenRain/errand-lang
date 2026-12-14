@@ -1,0 +1,1443 @@
+-- Quote scans for prefer-rg-sd. Keep all positions in code points.
+def escapePair : Pattern Unit := skipThen (literal "\\") anyChar
+
+def singleBody : Pattern (List Unit) := zeroOrMore (anyCharExcept (literal "'"))
+
+def doubleBody : Pattern (List Unit) := zeroOrMore (or escapePair (anyCharExcept (oneOf "\"\\")))
+
+-- Both scans use the same closing rules. Capture only the body.
+def quoted : (A : Type 0) -> (Text -> Pattern (List Unit) -> Pattern A) -> Pattern A := fun (A : Type 0) (capture : Text -> Pattern (List Unit) -> Pattern A) => or (skipThen (literal "'") (thenSkip (capture "'" singleBody) (literal "'"))) (skipThen (literal "\"") (thenSkip (capture "\"" doubleBody) (literal "\"")))
+
+-- Try this branch last. Consume the full suffix so a later quote cannot restart the scan.
+def unclosedQuote : Pattern Unit := thenSkip (oneOf "'\"") (zeroOrMore anyChar)
+
+def activeQuote : Pattern Unit := or (literal "$(") (or (literal "`") (literal "$\{"))
+
+def maskText : Text -> Text := fun (s : Text) => patReplaceAll anyChar (fun (_ : Unit) => "x") s
+
+def maskBody : Text -> Text -> Text := fun (q body : Text) => textConcat q (textConcat (boolIf (patContains activeQuote body) body (maskText body)) q)
+
+def maskedQuote : Pattern Text := quoted Text (fun (q : Text) (body : Pattern (List Unit)) => patMap (maskBody q) (matched body))
+
+def containsText : Text -> Text -> Bool := fun (part s : Text) => option false (fun (_ : Nat) => true) (textFind part s)
+
+-- Skip the pattern on parts without quotes. An outside backslash
+-- does not prevent either quote from starting a match.
+def maskQuotes : Text -> Text := fun (s : Text) => boolIf (boolOr (containsText "'" s) (containsText "\"" s)) (patReplaceAll (or maskedQuote (matched unclosedQuote)) (fun (t : Text) => t)) (fun (t : Text) => t) s
+
+-- The range scan skips outside escape pairs and keeps even empty interiors.
+def bodyRange : Pattern (List (Prod Nat Nat)) := quoted (List (Prod Nat Nat)) (fun (_ : Text) (body : Pattern (List Unit)) => patMap (fun (r : Prod Nat Nat) => cons r nil) (span body))
+
+def noRanges : List (Prod Nat Nat) := nil
+
+def rangeScan : Pattern (List (Prod Nat Nat)) := or bodyRange (skipThen (or escapePair unclosedQuote) (patPure noRanges))
+
+def quotedRanges : Text -> List (Prod Nat Nat) := fun (s : Text) => bind (patFindAll rangeScan s) (fun (hit : Found (List (Prod Nat Nat))) => foundValue hit)
+
+def lawMaskLiteral : Path Text (maskQuotes "rg 'grep|sed'") "rg 'xxxxxxxx'" := refl
+def lawMaskUnquoted : Path Text (maskQuotes "out=$(grep x)") "out=$(grep x)" := refl
+def lawMaskSubstitution : Path Text (maskQuotes "rg \"$(grep x)\"") "rg \"$(grep x)\"" := refl
+def lawMaskUnterminated : Path Text (maskQuotes "a 'unterminated") "a 'unterminated" := refl
+
+def lawMaskEmpty : Path Text (maskQuotes "") "" := refl
+def lawMaskAdjacent : Path Text (maskQuotes "''\"\"'b'") "''\"\"'x'" := refl
+def lawMaskDoubleEscape : Path Text (maskQuotes "echo \"x\\\"|sed x\"") "echo \"xxxxxxxxx\"" := refl
+def lawMaskDoubleSlash : Path Text (maskQuotes "\"a\\\\\"") "\"xxx\"" := refl
+def lawMaskSingleSlash : Path Text (maskQuotes "a'\\'z") "a'x'z" := refl
+def lawMaskOutsideEscape : Path Text (maskQuotes "echo \\\"|grep x\"") "echo \\\"xxxxxxx\"" := refl
+def lawMaskSingleActive : Path Text (maskQuotes "echo '$(grep a)'") "echo '$(grep a)'" := refl
+def lawMaskEscapedMarker : Path Text (maskQuotes "echo \"\\$(fgrep a)\"") "echo \"\\$(fgrep a)\"" := refl
+def lawMaskBacktick : Path Text (maskQuotes "'a`b'") "'a`b'" := refl
+def lawMaskBareBackticks : Path Text (maskQuotes "`ab`") "`ab`" := refl
+def lawMaskParameter : Path Text (maskQuotes "\"a$\{v}b\"") "\"a$\{v}b\"" := refl
+def lawMaskBareDollar : Path Text (maskQuotes "'$v'") "'xx'" := refl
+def lawMaskBeforeOpen : Path Text (maskQuotes "'ok' \"a 'b'") "'xx' \"a 'b'" := refl
+def lawMaskEscapedEnd : Path Text (maskQuotes "\"a\\\"") "\"a\\\"" := refl
+def lawMaskTrailingSlash : Path Text (maskQuotes "\"a\\") "\"a\\" := refl
+def lawMaskLineBreak : Path Text (maskQuotes "\"a\n'b'\"") "\"xxxxx\"" := refl
+def lawMaskCodePoints : Path Text (maskQuotes "echo 'é🙂|grep z' | sed q") "echo 'xxxxxxxxx' | sed q" := refl
+def lawMaskLength : Path Nat (textLen (maskQuotes "echo 'é🙂|grep z' | sed q")) 24 := refl
+
+def lawRangesEmpty : Path (List (Prod Nat Nat)) (quotedRanges "") nil := refl
+def lawRangesUnquoted : Path (List (Prod Nat Nat)) (quotedRanges "out=$(grep x)") nil := refl
+def lawRangesAdjacent : Path (List (Prod Nat Nat)) (quotedRanges "''\"\"'b'") [pair 1 1, pair 3 3, pair 5 6] := refl
+def lawRangesDoubleEscape : Path (List (Prod Nat Nat)) (quotedRanges "echo \"x\\\"|sed x\"") [pair 6 15] := refl
+def lawRangesDoubleSlash : Path (List (Prod Nat Nat)) (quotedRanges "\"a\\\\\"") [pair 1 4] := refl
+def lawRangesSingleSlash : Path (List (Prod Nat Nat)) (quotedRanges "a'\\'z") [pair 2 3] := refl
+def lawRangesOutsideEscape : Path (List (Prod Nat Nat)) (quotedRanges "echo \\\"|grep x\"") nil := refl
+def lawRangesOutsidePair : Path (List (Prod Nat Nat)) (quotedRanges "\\\\'a'") [pair 3 4] := refl
+def lawRangesActive : Path (List (Prod Nat Nat)) (quotedRanges "echo '$(grep a)'") [pair 6 15] := refl
+def lawRangesBareBackticks : Path (List (Prod Nat Nat)) (quotedRanges "`ab`") nil := refl
+def lawRangesBeforeOpen : Path (List (Prod Nat Nat)) (quotedRanges "'ok' \"a 'b'") [pair 1 3] := refl
+def lawRangesEscapedEnd : Path (List (Prod Nat Nat)) (quotedRanges "\"a\\\"") nil := refl
+def lawRangesTrailingSlash : Path (List (Prod Nat Nat)) (quotedRanges "\"a\\") nil := refl
+def lawRangesLineBreak : Path (List (Prod Nat Nat)) (quotedRanges "\"a\n'b'\"") [pair 1 6] := refl
+def lawRangesCodePoints : Path (List (Prod Nat Nat)) (quotedRanges "echo 'é🙂|grep z' | sed q") [pair 6 15] := refl
+def lawRangesAfterWide : Path (List (Prod Nat Nat)) (quotedRanges "🙂'é'文\"ab\"") [pair 2 3, pair 6 8] := refl
+
+-- Use the hook's whitespace set. The built-in class covers ASCII only.
+def hookWhitespace : Pattern Unit := or whitespace (or (inRange "\u{1c}" "\u{1f}") (or (inRange " " " ") (oneOf "      　")))
+
+-- A longer run of signs cannot start a head.
+def heredocSign : Pattern Unit := skipThen (notBehind (literal "<")) (thenSkip (literal "<<") (notAhead (literal "<")))
+
+def heredocName : Pattern Text := matched (thenSkip (or letter (literal "_")) (zeroOrMore (or wordChar (oneOf ".-"))))
+
+def quotedName : Text -> Pattern Text := fun (q : Text) => skipThen (literal q) (thenSkip heredocName (literal q))
+
+def heredocHead : Pattern Text := skipThen (literal "<<") (skipThen (optional (literal "-")) (skipThen (zeroOrMore hookWhitespace) (or (quotedName "'") (or (quotedName "\"") heredocName))))
+
+-- Strip whitespace on this line only. Keep its first position for the range end.
+def linePadding : Pattern (List Unit) := zeroOrMore (skipThen (notAhead (literal "\n")) hookWhitespace)
+
+def heredocTerminator : Text -> Pattern Unit := fun (name : Text) => skipThen lineStart (skipThen linePadding (thenSkip (literal name) (thenSkip linePadding lineEnd)))
+
+-- Both positions refer to the same text. The sum is at most its length.
+def offsetBy : Nat -> Nat -> Nat := fun (base delta : Nat) => option 0 (fun (n : Nat) => n) (intToNat (intAdd (natToInt base) (natToInt delta)))
+
+def heredocEnd : Text -> Text -> Nat -> Nat := fun (s name : Text) (start : Nat) => option (textLen s) (fun (hit : Found Unit) => offsetBy start (foundStart hit)) (patFind (heredocTerminator name) (textSlice s start (textLen s)))
+
+-- Read the heads in source order. The first matching line stays first
+-- until a body starts past it. The end of the text records no match.
+def savedEnd : Map Text Nat -> Text -> Nat -> Option Nat := fun (ends : Map Text Nat) (name : Text) (start : Nat) => bind (mapLookup ends name) (fun (end : Nat) => boolIf (intLe (natToInt start) (natToInt end)) (some end) none)
+
+def lawSavedEnd : Path (List (Option Nat)) (map (fun (p : Prod Text Nat) => savedEnd (mapInsert mapEmpty "A" 12) (first p) (second p)) [pair "A" 10, pair "A" 12, pair "A" 13, pair "B" 10]) [some 12, some 12, none, none] := refl
+
+def heredocBody : Map Text Nat -> Text -> Text -> Nat -> Prod Nat Nat := fun (ends : Map Text Nat) (s name : Text) (start : Nat) => pair start (option (heredocEnd s name) (fun (end _ : Nat) => end) (savedEnd ends name start) start)
+
+-- With no LF after the head, the body is the rest of the text.
+def afterHead : Map Text Nat -> Text -> Text -> Nat -> Prod Nat Nat := fun (ends : Map Text Nat) (s name : Text) (endPos : Nat) => option (pair endPos (textLen s)) (fun (lf : Nat) => heredocBody ends s name (offsetBy endPos (offsetBy lf 1))) (textFind "\n" (textSlice s endPos (textLen s)))
+
+def HereNext : Type 0 := Map Text Nat -> List (Prod Nat Nat)
+
+def addHereRange : Text -> Nat -> Found Text -> HereNext -> HereNext := fun (s : Text) (pos : Nat) (head : Found Text) (next : HereNext) (ends : Map Text Nat) => (fun (r : Prod Nat Nat) => cons r (next (mapInsert ends (foundValue head) (second r)))) (afterHead ends s (foundValue head) (offsetBy pos (foundEnd head)))
+
+def hereRange : Text -> Nat -> HereNext -> HereNext := fun (s : Text) (pos : Nat) (next : HereNext) => option next (fun (head : Found Text) => addHereRange s pos head next) (patMatchPrefix heredocHead (textSlice s pos (textByteLen s)))
+
+def hereDone : HereNext := fun (_ : Map Text Nat) => noRanges
+
+-- A valid name cannot start with a third sign or contain another head.
+-- Exclude a pair at the end of a longer run.
+def fullHead : Pattern Text := skipThen (notBehind (literal "<")) heredocHead
+
+def lawFullHead : Path (List (Found Text)) (patFindAll fullHead "<<<Z <<A <<-'B' <<\n C <<D.") [found 5 8 "A", found 9 15 "B", found 16 21 "C", found 22 26 "D."] := refl
+
+def heredocAt : Text -> Nat -> List (Prod Nat Nat) := fun (s : Text) (pos : Nat) => hereRange s pos hereDone mapEmpty
+
+-- Read the heads once if the mask kept all characters. Otherwise find
+-- the signs in the quote mask and read each name in the original text.
+def sharedRanges : Text -> Text -> List (Prod Nat Nat) := fun (s q : Text) => boolIf (textEq s q) (fun (raw : Text) => fold (addHereRange raw 0) hereDone (patFindAll fullHead raw) mapEmpty) (fun (raw : Text) => fold (fun (hit : Found Unit) => hereRange raw (foundStart hit)) hereDone (patFindAll heredocSign q) mapEmpty) s
+
+def lawSharedEnds : Path (List (Prod Nat Nat)) ((fun (s : Text) => sharedRanges s (maskQuotes s)) "<<A <<A\n<<A\nA\n<<A\nZ\nA") [pair 8 12, pair 8 12, pair 12 12, pair 18 20] := refl
+
+def heredocLine : Text -> Text := fun (line : Text) => boolIf (boolOr (containsText "$(" line) (containsText "`" line)) (fun (s : Text) => s) maskText line
+
+def maskHeredocBody : Text -> Text := fun (body : Text) => textJoin "\n" (map heredocLine (textSplit "\n" body))
+
+-- Restore active lines from the original, including text that the quote scan hid.
+def applyHeredoc : Text -> Prod Nat Nat -> Text -> Text := fun (s : Text) (r : Prod Nat Nat) (out : Text) => textConcat (textSlice out 0 (first r)) (textConcat (maskHeredocBody (textSlice s (first r) (second r))) (textSlice out (second r) (textLen out)))
+
+-- Body starts follow head order. Each end is a line start or the end of
+-- the text. Two masks of a complete line use the same original line.
+-- Keep a partial last line because its suffix can have a different mask.
+def bodyWriteStart : Text -> Nat -> Nat -> Nat := fun (s : Text) (covered start : Nat) => boolIf (intLt (natToInt start) (natToInt covered)) (fun (p : Nat) => boolIf (textEq (textSlice s (option 0 (fun (n : Nat) => n) (intToNat (intSub (natToInt p) 1))) p) "\n") covered p) (fun (p : Nat) => p) start
+
+def bodyWrite : Text -> Prod Nat Nat -> (Nat -> List (Prod Nat Nat)) -> Nat -> List (Prod Nat Nat) := fun (s : Text) (r : Prod Nat Nat) (next : Nat -> List (Prod Nat Nat)) (covered : Nat) => (fun (start : Nat) => boolIf (intLt (natToInt start) (natToInt (second r))) (fun (end : Nat) => cons (pair start end) (next end)) (fun (_ : Nat) => next covered) (second r)) (bodyWriteStart s covered (first r))
+
+-- Only remove duplicate writes. Keep all ranges for command spans.
+def bodyEdits : Text -> List (Prod Nat Nat) -> List (Prod Nat Nat) := fun (s : Text) (rs : List (Prod Nat Nat)) => fold (bodyWrite s) (fun (_ : Nat) => noRanges) rs 0
+
+-- The list fold starts at the end. Apply earlier heads first when bodies overlap.
+def sharedMask : Text -> Text -> Text := fun (s q : Text) => fold (fun (r : Prod Nat Nat) (next : Text -> Text) (out : Text) => next (applyHeredoc s r out)) (fun (out : Text) => out) (bodyEdits s (sharedRanges s q)) q
+
+def HereView : Type 0 := Prod (List (Prod Nat Nat)) Text
+
+-- Keep the quote mask, the body ranges and the classification mask in source order.
+def HereParts : Type 0 := Prod (List Text) (Prod (List (Prod Nat Nat)) (List Text))
+
+def noHereParts : Option HereParts := none
+
+def herePiece : Pattern Text := matched (skipThen heredocSign (zeroOrMore (anyCharExcept heredocSign)))
+
+def hereGap : HereParts -> Text -> Option HereParts := fun (rest : HereParts) (gap : Text) => (fun (q : Text) => some (pair (cons q (first rest)) (pair (first (second rest)) (cons q (second (second rest)))))) (maskQuotes gap)
+
+-- Use absolute code point positions for the ranges. Edit only this part.
+def hereBody : HereParts -> Nat -> Text -> Prod Nat Nat -> Option HereParts := fun (rest : HereParts) (base : Nat) (s : Text) (r : Prod Nat Nat) => (fun (q : Text) => some (pair (cons q (first rest)) (pair (cons (pair (offsetBy base (first r)) (offsetBy base (second r))) (first (second rest))) (cons (applyHeredoc s r q) (second (second rest)))))) (maskQuotes s)
+
+-- Before another sign, require LF on the terminator line. Text on the
+-- same line can invalidate a match. An absent terminator also fails this test.
+def hereClosed : Nat -> Found Text -> Prod Nat Nat -> Bool := fun (end : Nat) (hit : Found Text) (r : Prod Nat Nat) => boolOr (intEq (natToInt (foundEnd hit)) (natToInt end)) (option false (fun (_ : Nat) => true) (textFind "\n" (textSlice (foundValue hit) (second r) (textByteLen (foundValue hit)))))
+
+def hereHit : Nat -> HereParts -> Found Text -> Option HereParts := fun (end : Nat) (rest : HereParts) (hit : Found Text) => option noHereParts (fun (r : Prod Nat Nat) => boolIf (hereClosed end hit r) (hereBody rest (foundStart hit) (foundValue hit)) (fun (_ : Prod Nat Nat) => noHereParts) r) (listGet (heredocAt (foundValue hit) 0) 0)
+
+def hereStep : Nat -> Piece Text -> Option HereParts -> Option HereParts := fun (end : Nat) (piece : Piece Text) => option noHereParts (fun (rest : HereParts) => fold (hereGap rest) (hereHit end rest) piece)
+
+-- If a quote crosses a cut, the local masks can hide different signs.
+-- Use the parts only if they reproduce the full quote mask exactly.
+def hereJoin : Text -> HereParts -> Option HereView := fun (q : Text) (parts : HereParts) => boolIf (textEq q (textJoin "" (first parts))) (some (pair (first (second parts)) (textJoin "" (second (second parts))))) none
+
+def noHereView : Option HereView := none
+
+def independentHeredocs : Text -> Text -> Option HereView := fun (s q : Text) => option noHereView (hereJoin q) (fold (hereStep (textLen s)) (some (pair nil (pair nil nil))) (patScan herePiece s))
+
+def hereScan : Text -> Text -> Option HereView := fun (s q : Text) => option (some (pair noRanges q)) (fun (_ : Nat) => independentHeredocs s q) (textFind "<<" q)
+
+def heredocRanges : Text -> Text -> List (Prod Nat Nat) := fun (s q : Text) => option sharedRanges (fun (v : HereView) (_ _ : Text) => first v) (hereScan s q) s q
+
+def maskHeredocs : Text -> Text -> Text := fun (s q : Text) => option sharedMask (fun (v : HereView) (_ _ : Text) => second v) (hereScan s q) s q
+
+def classificationMask : Text -> Text := fun (s : Text) => maskHeredocs s (maskQuotes s)
+
+-- Check the complete range list, the writes and the final mask. A head
+-- on the last line can change its suffix even if the line was active.
+def lawBodyEdits : Path (List (Prod (List (Prod Nat Nat)) HereView)) (map (fun (s : Text) => (fun (rs : List (Prod Nat Nat)) => pair rs (pair (bodyEdits s rs) (classificationMask s))) (heredocRanges s (maskQuotes s))) ["<<A <<B\np\nA\nq\nB", "<<X <<X\n\nX", "<<X\nX", "<<Z\n$(x) <<B grep x", "<<K\np\nK<<B\nsed x\nB\ngrep x"]) [pair [pair 8 10, pair 8 14] (pair [pair 8 10, pair 10 14] "<<A <<B\nx\nx\nx\nB"), pair [pair 8 9, pair 8 9] (pair [pair 8 9] "<<X <<X\n\nX"), pair [pair 4 4] (pair nil "<<X\nX"), pair [pair 4 19, pair 12 19] (pair [pair 4 19, pair 12 19] "<<Z\n$(x) <<Bxxxxxxx"), pair [pair 4 25, pair 11 17] (pair [pair 4 25] "<<K\nx\nxxxx\nxxxxx\nx\nxxxxxx")] := refl
+
+-- Check the original delimiters, absolute positions and active lines together.
+def lawHereIndependent : Path (List (Option HereView)) (map (fun (s : Text) => independentHeredocs s (maskQuotes s)) ["é <<'K'\ngrep\nK\ncat <<B\n$(sed x)\nB\nfind .", "<<A\nok\nA\n<<Z grep x", "<<A <<B\np\nA\nq\nB", "<<K\np\nK<<B\nsed x\nB\ngrep x", "'a <<X\nq\nX\n' <<B\nsed x\nB"]) [some (pair [pair 8 13, pair 23 32] "é <<'x'\nxxxx\nK\ncat <<B\n$(sed x)\nB\nfind ."), some (pair [pair 4 7, pair 12 19] "<<A\nxx\nA\n<<Zxxxxxxx"), none, none, none] := refl
+
+-- The next head can make a possible terminator invalid.
+def lawHereJoinedLine : Path HereView ((fun (s : Text) => pair (heredocRanges s (maskQuotes s)) (classificationMask s)) "<<K\np\nK<<B\nsed x\nB\ngrep x") (pair [pair 4 25, pair 11 17] "<<K\nx\nxxxx\nxxxxx\nx\nxxxxxx") := refl
+
+-- Check the quote mask, body ranges and classification mask separately.
+def lawHereQuotedQ : Path Text (maskQuotes "cat <<'END'\ngrep x\nEND") "cat <<'xxx'\ngrep x\nEND" := refl
+def lawHereQuotedH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<'END'\ngrep x\nEND" "cat <<'xxx'\ngrep x\nEND") [pair 12 19] := refl
+def lawHereQuotedC : Path Text (classificationMask "cat <<'END'\ngrep x\nEND") "cat <<'xxx'\nxxxxxx\nEND" := refl
+
+def lawHereActiveQ : Path Text (maskQuotes "cat <<'END'\n$(sed q)\nEND") "cat <<'xxx'\n$(sed q)\nEND" := refl
+def lawHereActiveH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<'END'\n$(sed q)\nEND" "cat <<'xxx'\n$(sed q)\nEND") [pair 12 21] := refl
+def lawHereActiveC : Path Text (classificationMask "cat <<'END'\n$(sed q)\nEND") "cat <<'xxx'\n$(sed q)\nEND" := refl
+
+def lawHereLineQ : Path Text (maskQuotes "cat <<END\ngrep x # $(x)\nEND") "cat <<END\ngrep x # $(x)\nEND" := refl
+def lawHereLineH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<END\ngrep x # $(x)\nEND" "cat <<END\ngrep x # $(x)\nEND") [pair 10 24] := refl
+def lawHereLineC : Path Text (classificationMask "cat <<END\ngrep x # $(x)\nEND") "cat <<END\ngrep x # $(x)\nEND" := refl
+
+def lawHereParameterQ : Path Text (maskQuotes "cat <<END\ngrep $\{x}\nEND") "cat <<END\ngrep $\{x}\nEND" := refl
+def lawHereParameterH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<END\ngrep $\{x}\nEND" "cat <<END\ngrep $\{x}\nEND") [pair 10 20] := refl
+def lawHereParameterC : Path Text (classificationMask "cat <<END\ngrep $\{x}\nEND") "cat <<END\nxxxxxxxxx\nEND" := refl
+
+def lawHereStripQ : Path Text (maskQuotes "cat <<-K.2\nsed q\n  K.2 \t\nbfs x") "cat <<-K.2\nsed q\n  K.2 \t\nbfs x" := refl
+def lawHereStripH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<-K.2\nsed q\n  K.2 \t\nbfs x" "cat <<-K.2\nsed q\n  K.2 \t\nbfs x") [pair 11 17] := refl
+def lawHereStripC : Path Text (classificationMask "cat <<-K.2\nsed q\n  K.2 \t\nbfs x") "cat <<-K.2\nxxxxx\n  K.2 \t\nbfs x" := refl
+
+def lawHereEofQ : Path Text (maskQuotes "cat <<Z\nfind x") "cat <<Z\nfind x" := refl
+def lawHereEofH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<Z\nfind x" "cat <<Z\nfind x") [pair 8 14] := refl
+def lawHereEofC : Path Text (classificationMask "cat <<Z\nfind x") "cat <<Z\nxxxxxx" := refl
+
+def lawHereNoLfQ : Path Text (maskQuotes "cat <<Z|egrep x") "cat <<Z|egrep x" := refl
+def lawHereNoLfH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<Z|egrep x" "cat <<Z|egrep x") [pair 7 15] := refl
+def lawHereNoLfC : Path Text (classificationMask "cat <<Z|egrep x") "cat <<Zxxxxxxxx" := refl
+
+def lawHereTripleQ : Path Text (maskQuotes "cat <<<Z\nfind a") "cat <<<Z\nfind a" := refl
+def lawHereTripleH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<<Z\nfind a" "cat <<<Z\nfind a") nil := refl
+def lawHereTripleC : Path Text (classificationMask "cat <<<Z\nfind a") "cat <<<Z\nfind a" := refl
+
+def lawHereBadQ : Path Text (maskQuotes "cat <<2\nsed x\n2") "cat <<2\nsed x\n2" := refl
+def lawHereBadH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<2\nsed x\n2" "cat <<2\nsed x\n2") nil := refl
+def lawHereBadC : Path Text (classificationMask "cat <<2\nsed x\n2") "cat <<2\nsed x\n2" := refl
+
+def lawHereRestoreQ : Path Text (maskQuotes "cat <<Z\necho 'a|grep x' $(q)\nZ") "cat <<Z\necho 'xxxxxxxx' $(q)\nZ" := refl
+def lawHereRestoreH : Path (List (Prod Nat Nat)) (heredocRanges "cat <<Z\necho 'a|grep x' $(q)\nZ" "cat <<Z\necho 'xxxxxxxx' $(q)\nZ") [pair 8 29] := refl
+def lawHereRestoreC : Path Text (classificationMask "cat <<Z\necho 'a|grep x' $(q)\nZ") "cat <<Z\necho 'a|grep x' $(q)\nZ" := refl
+
+def lawHereKeepQ : Path Text (maskQuotes "find x | cat <<K\nfoo -size\nK") "find x | cat <<K\nfoo -size\nK" := refl
+def lawHereKeepH : Path (List (Prod Nat Nat)) (heredocRanges "find x | cat <<K\nfoo -size\nK" "find x | cat <<K\nfoo -size\nK") [pair 17 27] := refl
+def lawHereKeepC : Path Text (classificationMask "find x | cat <<K\nfoo -size\nK") "find x | cat <<K\nxxxxxxxxx\nK" := refl
+
+-- Each head starts its own search. Keep the order and all empty ranges.
+def lawHereOverlapH : Path (List (Prod Nat Nat)) (heredocRanges "<<A <<B\np\nA\nq\nB" "<<A <<B\np\nA\nq\nB") [pair 8 10, pair 8 14] := refl
+def lawHereOverlapC : Path Text (classificationMask "<<A <<B\np\nA\nq\nB") "<<A <<B\nx\nx\nx\nB" := refl
+def lawHereSeparateH : Path (List (Prod Nat Nat)) (heredocRanges "<<A\nA\n<<B\nb\nB" "<<A\nA\n<<B\nb\nB") [pair 4 4, pair 10 12] := refl
+def lawHereSeparateC : Path Text (classificationMask "<<A\nA\n<<B\nb\nB") "<<A\nA\n<<B\nx\nB" := refl
+def lawHereEmptyH : Path (List (Prod Nat Nat)) (heredocRanges "<<Q" "<<Q") [pair 3 3] := refl
+def lawHereLastLfH : Path (List (Prod Nat Nat)) (heredocRanges "<<Q\n" "<<Q\n") [pair 4 4] := refl
+def lawHereEmptyC : Path Text (classificationMask "<<Q\nQ\n'qq'") "<<Q\nQ\n'xx'" := refl
+def lawHereNone : Path Text (classificationMask "") "" := refl
+
+-- Find the sign pair in the quote mask. Read the head in the original.
+def lawHereHiddenQ : Path Text (maskQuotes "'<<Z'\nabc\nZ") "'xxx'\nabc\nZ" := refl
+def lawHereHiddenH : Path (List (Prod Nat Nat)) (heredocRanges "'<<Z'\nabc\nZ" "'xxx'\nabc\nZ") nil := refl
+def lawHereHiddenC : Path Text (classificationMask "'<<Z'\nabc\nZ") "'xxx'\nabc\nZ" := refl
+def lawHereFourH : Path (List (Prod Nat Nat)) (heredocRanges "<<<<X\nb\nX" "<<<<X\nb\nX") nil := refl
+def lawHereBadQuoteH : Path (List (Prod Nat Nat)) (heredocRanges "<<'X\"\nb\nX" "<<'X\"\nb\nX") nil := refl
+def lawHereNonAsciiH : Path (List (Prod Nat Nat)) (heredocRanges "<<é\nz\né" "<<é\nz\né") nil := refl
+def lawHerePrefixH : Path (List (Prod Nat Nat)) (heredocRanges "<<A+q\np\nA" "<<A+q\np\nA") [pair 6 8] := refl
+def lawHereAcrossLfH : Path (List (Prod Nat Nat)) (heredocRanges "<<\n E\np\nE" "<<\n E\np\nE") [pair 6 8] := refl
+def lawHereAcrossLfC : Path Text (classificationMask "<<\n E\np\nE") "<<\n E\nx\nE" := refl
+
+def lawHereWideQ : Path Text (maskQuotes "🙂<<- \"_e-2.\"\n文😀\n　_e-2. \r\n'k'") "🙂<<- \"xxxxx\"\n文😀\n　_e-2. \r\n'x'" := refl
+def lawHereWideH : Path (List (Prod Nat Nat)) (heredocRanges "🙂<<- \"_e-2.\"\n文😀\n　_e-2. \r\n'k'" "🙂<<- \"xxxxx\"\n文😀\n　_e-2. \r\n'x'") [pair 13 16] := refl
+def lawHereWideC : Path Text (classificationMask "🙂<<- \"_e-2.\"\n文😀\n　_e-2. \r\n'k'") "🙂<<- \"xxxxx\"\nxx\n　_e-2. \r\n'x'" := refl
+def lawHereLength : Path Nat (textLen (classificationMask "🙂<<- \"_e-2.\"\n文😀\n　_e-2. \r\n'k'")) 28 := refl
+def lawHereControlH : Path (List (Prod Nat Nat)) (heredocRanges "<<\u{1c}Z\n\nZx\n\u{1f}Z\r" "<<\u{1c}Z\n\nZx\n\u{1f}Z\r") [pair 5 9] := refl
+def lawHereTickQ : Path Text (maskQuotes "<<A\n'a' `x`\n\nz\nA") "<<A\n'x' `x`\n\nz\nA" := refl
+def lawHereTickH : Path (List (Prod Nat Nat)) (heredocRanges "<<A\n'a' `x`\n\nz\nA" "<<A\n'x' `x`\n\nz\nA") [pair 4 15] := refl
+def lawHereTickC : Path Text (classificationMask "<<A\n'a' `x`\n\nz\nA") "<<A\n'a' `x`\n\nx\nA" := refl
+def lawHereRestoreLfQ : Path Text (maskQuotes "<<A\n'aaa\nbb'\nA") "<<A\n'xxxxxx'\nA" := refl
+def lawHereRestoreLfC : Path Text (classificationMask "<<A\n'aaa\nbb'\nA") "<<A\nxxxx\nxxx\nA" := refl
+def lawHereOrderH : Path (List (Prod Nat Nat)) (heredocRanges "<<A\n$(q)<<B|c" "<<A\n$(q)<<B|c") [pair 4 13, pair 11 13] := refl
+def lawHereOrderC : Path Text (classificationMask "<<A\n$(q)<<B|c") "<<A\n$(q)<<Bxx" := refl
+
+-- UNICODE LICENSE V3
+
+-- COPYRIGHT AND PERMISSION NOTICE
+
+-- Copyright © 1991-2026 Unicode, Inc.
+
+-- NOTICE TO USER: Carefully read the following legal agreement. BY
+-- DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+-- SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+-- TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+-- DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+-- Permission is hereby granted, free of charge, to any person obtaining a
+-- copy of data files and any associated documentation (the "Data Files") or
+-- software and any associated documentation (the "Software") to deal in the
+-- Data Files or Software without restriction, including without limitation
+-- the rights to use, copy, modify, merge, publish, distribute, and/or sell
+-- copies of the Data Files or Software, and to permit persons to whom the
+-- Data Files or Software are furnished to do so, provided that either (a)
+-- this copyright and permission notice appear with all copies of the Data
+-- Files or Software, or (b) this copyright and permission notice appear in
+-- associated Documentation.
+
+-- THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+-- KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+-- MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+-- THIRD PARTY RIGHTS.
+
+-- IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+-- BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+-- OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+-- WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+-- ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+-- FILES OR SOFTWARE.
+
+-- Except as contained in this notice, the name of a copyright holder shall
+-- not be used in advertising or otherwise to promote the sale, use or other
+-- dealings in these Data Files or Software without prior written
+-- authorization of the copyright holder.
+-- Unicode 17.0.0. These ranges cover letters and numeric values outside ASCII.
+-- The wordChar pattern adds ASCII letters, digits and the underscore.
+
+def wordFrom00AA : Pattern Unit := or (literal "ª") (or (inRange "²" "³") (or (literal "µ") (or (inRange "¹" "º") (or (inRange "¼" "¾") (or (inRange "À" "Ö") (or (inRange "Ø" "ö") (or (inRange "ø" "ˁ") (or (inRange "ˆ" "ˑ") (or (inRange "ˠ" "ˤ") (or (literal "ˬ") (or (literal "ˮ") (or (inRange "Ͱ" "ʹ") (or (inRange "Ͷ" "ͷ") (or (inRange "ͺ" "ͽ") (literal "Ϳ")))))))))))))))
+
+def wordFrom0386 : Pattern Unit := or (literal "Ά") (or (inRange "Έ" "Ί") (or (literal "Ό") (or (inRange "Ύ" "Ρ") (or (inRange "Σ" "ϵ") (or (inRange "Ϸ" "ҁ") (or (inRange "Ҋ" "ԯ") (or (inRange "Ա" "Ֆ") (or (literal "ՙ") (or (inRange "ՠ" "ֈ") (or (inRange "א" "ת") (or (inRange "ׯ" "ײ") (or (inRange "ؠ" "ي") (or (inRange "٠" "٩") (or (inRange "ٮ" "ٯ") (inRange "ٱ" "ۓ")))))))))))))))
+
+def wordFrom06D5 : Pattern Unit := or (literal "ە") (or (inRange "ۥ" "ۦ") (or (inRange "ۮ" "ۼ") (or (literal "ۿ") (or (literal "ܐ") (or (inRange "ܒ" "ܯ") (or (inRange "ݍ" "ޥ") (or (literal "ޱ") (or (inRange "߀" "ߪ") (or (inRange "ߴ" "ߵ") (or (literal "ߺ") (or (inRange "ࠀ" "ࠕ") (or (literal "ࠚ") (or (literal "ࠤ") (or (literal "ࠨ") (inRange "ࡀ" "ࡘ")))))))))))))))
+
+def wordFrom0860 : Pattern Unit := or (inRange "ࡠ" "ࡪ") (or (inRange "ࡰ" "ࢇ") (or (inRange "ࢉ" "࢏") (or (inRange "ࢠ" "ࣉ") (or (inRange "ऄ" "ह") (or (literal "ऽ") (or (literal "ॐ") (or (inRange "क़" "ॡ") (or (inRange "०" "९") (or (inRange "ॱ" "ঀ") (or (inRange "অ" "ঌ") (or (inRange "এ" "ঐ") (or (inRange "ও" "ন") (or (inRange "প" "র") (or (literal "ল") (inRange "শ" "হ")))))))))))))))
+
+def wordFrom09BD : Pattern Unit := or (literal "ঽ") (or (literal "ৎ") (or (inRange "ড়" "ঢ়") (or (inRange "য়" "ৡ") (or (inRange "০" "ৱ") (or (inRange "৴" "৹") (or (literal "ৼ") (or (inRange "ਅ" "ਊ") (or (inRange "ਏ" "ਐ") (or (inRange "ਓ" "ਨ") (or (inRange "ਪ" "ਰ") (or (inRange "ਲ" "ਲ਼") (or (inRange "ਵ" "ਸ਼") (or (inRange "ਸ" "ਹ") (or (inRange "ਖ਼" "ੜ") (literal "ਫ਼")))))))))))))))
+
+def wordFrom0A66 : Pattern Unit := or (inRange "੦" "੯") (or (inRange "ੲ" "ੴ") (or (inRange "અ" "ઍ") (or (inRange "એ" "ઑ") (or (inRange "ઓ" "ન") (or (inRange "પ" "ર") (or (inRange "લ" "ળ") (or (inRange "વ" "હ") (or (literal "ઽ") (or (literal "ૐ") (or (inRange "ૠ" "ૡ") (or (inRange "૦" "૯") (or (literal "ૹ") (or (inRange "ଅ" "ଌ") (or (inRange "ଏ" "ଐ") (inRange "ଓ" "ନ")))))))))))))))
+
+def wordFrom0B2A : Pattern Unit := or (inRange "ପ" "ର") (or (inRange "ଲ" "ଳ") (or (inRange "ଵ" "ହ") (or (literal "ଽ") (or (inRange "ଡ଼" "ଢ଼") (or (inRange "ୟ" "ୡ") (or (inRange "୦" "୯") (or (inRange "ୱ" "୷") (or (literal "ஃ") (or (inRange "அ" "ஊ") (or (inRange "எ" "ஐ") (or (inRange "ஒ" "க") (or (inRange "ங" "ச") (or (literal "ஜ") (or (inRange "ஞ" "ட") (inRange "ண" "த")))))))))))))))
+
+def wordFrom0BA8 : Pattern Unit := or (inRange "ந" "ப") (or (inRange "ம" "ஹ") (or (literal "ௐ") (or (inRange "௦" "௲") (or (inRange "అ" "ఌ") (or (inRange "ఎ" "ఐ") (or (inRange "ఒ" "న") (or (inRange "ప" "హ") (or (literal "ఽ") (or (inRange "ౘ" "ౚ") (or (inRange "౜" "ౝ") (or (inRange "ౠ" "ౡ") (or (inRange "౦" "౯") (or (inRange "౸" "౾") (or (literal "ಀ") (inRange "ಅ" "ಌ")))))))))))))))
+
+def wordFrom0C8E : Pattern Unit := or (inRange "ಎ" "ಐ") (or (inRange "ಒ" "ನ") (or (inRange "ಪ" "ಳ") (or (inRange "ವ" "ಹ") (or (literal "ಽ") (or (inRange "೜" "ೞ") (or (inRange "ೠ" "ೡ") (or (inRange "೦" "೯") (or (inRange "ೱ" "ೲ") (or (inRange "ഄ" "ഌ") (or (inRange "എ" "ഐ") (or (inRange "ഒ" "ഺ") (or (literal "ഽ") (or (literal "ൎ") (or (inRange "ൔ" "ൖ") (inRange "൘" "ൡ")))))))))))))))
+
+def wordFrom0D66 : Pattern Unit := or (inRange "൦" "൸") (or (inRange "ൺ" "ൿ") (or (inRange "අ" "ඖ") (or (inRange "ක" "න") (or (inRange "ඳ" "ර") (or (literal "ල") (or (inRange "ව" "ෆ") (or (inRange "෦" "෯") (or (inRange "ก" "ะ") (or (inRange "า" "ำ") (or (inRange "เ" "ๆ") (or (inRange "๐" "๙") (or (inRange "ກ" "ຂ") (or (literal "ຄ") (or (inRange "ຆ" "ຊ") (inRange "ຌ" "ຣ")))))))))))))))
+
+def wordFrom0EA5 : Pattern Unit := or (literal "ລ") (or (inRange "ວ" "ະ") (or (inRange "າ" "ຳ") (or (literal "ຽ") (or (inRange "ເ" "ໄ") (or (literal "ໆ") (or (inRange "໐" "໙") (or (inRange "ໜ" "ໟ") (or (literal "ༀ") (or (inRange "༠" "༳") (or (inRange "ཀ" "ཇ") (or (inRange "ཉ" "ཬ") (or (inRange "ྈ" "ྌ") (or (inRange "က" "ဪ") (or (inRange "ဿ" "၉") (inRange "ၐ" "ၕ")))))))))))))))
+
+def wordFrom105A : Pattern Unit := or (inRange "ၚ" "ၝ") (or (literal "ၡ") (or (inRange "ၥ" "ၦ") (or (inRange "ၮ" "ၰ") (or (inRange "ၵ" "ႁ") (or (literal "ႎ") (or (inRange "႐" "႙") (or (inRange "Ⴀ" "Ⴥ") (or (literal "Ⴧ") (or (literal "Ⴭ") (or (inRange "ა" "ჺ") (or (inRange "ჼ" "ቈ") (or (inRange "ቊ" "ቍ") (or (inRange "ቐ" "ቖ") (or (literal "ቘ") (inRange "ቚ" "ቝ")))))))))))))))
+
+def wordFrom1260 : Pattern Unit := or (inRange "በ" "ኈ") (or (inRange "ኊ" "ኍ") (or (inRange "ነ" "ኰ") (or (inRange "ኲ" "ኵ") (or (inRange "ኸ" "ኾ") (or (literal "ዀ") (or (inRange "ዂ" "ዅ") (or (inRange "ወ" "ዖ") (or (inRange "ዘ" "ጐ") (or (inRange "ጒ" "ጕ") (or (inRange "ጘ" "ፚ") (or (inRange "፩" "፼") (or (inRange "ᎀ" "ᎏ") (or (inRange "Ꭰ" "Ᏽ") (or (inRange "ᏸ" "ᏽ") (inRange "ᐁ" "ᙬ")))))))))))))))
+
+def wordFrom166F : Pattern Unit := or (inRange "ᙯ" "ᙿ") (or (inRange "ᚁ" "ᚚ") (or (inRange "ᚠ" "ᛪ") (or (inRange "ᛮ" "ᛸ") (or (inRange "ᜀ" "ᜑ") (or (inRange "ᜟ" "ᜱ") (or (inRange "ᝀ" "ᝑ") (or (inRange "ᝠ" "ᝬ") (or (inRange "ᝮ" "ᝰ") (or (inRange "ក" "ឳ") (or (literal "ៗ") (or (literal "ៜ") (or (inRange "០" "៩") (or (inRange "៰" "៹") (or (inRange "᠐" "᠙") (inRange "ᠠ" "ᡸ")))))))))))))))
+
+def wordFrom1880 : Pattern Unit := or (inRange "ᢀ" "ᢄ") (or (inRange "ᢇ" "ᢨ") (or (literal "ᢪ") (or (inRange "ᢰ" "ᣵ") (or (inRange "ᤀ" "ᤞ") (or (inRange "᥆" "ᥭ") (or (inRange "ᥰ" "ᥴ") (or (inRange "ᦀ" "ᦫ") (or (inRange "ᦰ" "ᧉ") (or (inRange "᧐" "᧚") (or (inRange "ᨀ" "ᨖ") (or (inRange "ᨠ" "ᩔ") (or (inRange "᪀" "᪉") (or (inRange "᪐" "᪙") (or (literal "ᪧ") (inRange "ᬅ" "ᬳ")))))))))))))))
+
+def wordFrom1B45 : Pattern Unit := or (inRange "ᭅ" "ᭌ") (or (inRange "᭐" "᭙") (or (inRange "ᮃ" "ᮠ") (or (inRange "ᮮ" "ᯥ") (or (inRange "ᰀ" "ᰣ") (or (inRange "᱀" "᱉") (or (inRange "ᱍ" "ᱽ") (or (inRange "ᲀ" "ᲊ") (or (inRange "Ა" "Ჺ") (or (inRange "Ჽ" "Ჿ") (or (inRange "ᳩ" "ᳬ") (or (inRange "ᳮ" "ᳳ") (or (inRange "ᳵ" "ᳶ") (or (literal "ᳺ") (or (inRange "ᴀ" "ᶿ") (inRange "Ḁ" "ἕ")))))))))))))))
+
+def wordFrom1F18 : Pattern Unit := or (inRange "Ἐ" "Ἕ") (or (inRange "ἠ" "ὅ") (or (inRange "Ὀ" "Ὅ") (or (inRange "ὐ" "ὗ") (or (literal "Ὑ") (or (literal "Ὓ") (or (literal "Ὕ") (or (inRange "Ὗ" "ώ") (or (inRange "ᾀ" "ᾴ") (or (inRange "ᾶ" "ᾼ") (or (literal "ι") (or (inRange "ῂ" "ῄ") (or (inRange "ῆ" "ῌ") (or (inRange "ῐ" "ΐ") (or (inRange "ῖ" "Ί") (inRange "ῠ" "Ῥ")))))))))))))))
+
+def wordFrom1FF2 : Pattern Unit := or (inRange "ῲ" "ῴ") (or (inRange "ῶ" "ῼ") (or (inRange "⁰" "ⁱ") (or (inRange "⁴" "⁹") (or (inRange "ⁿ" "₉") (or (inRange "ₐ" "ₜ") (or (literal "ℂ") (or (literal "ℇ") (or (inRange "ℊ" "ℓ") (or (literal "ℕ") (or (inRange "ℙ" "ℝ") (or (literal "ℤ") (or (literal "Ω") (or (literal "ℨ") (or (inRange "K" "ℭ") (inRange "ℯ" "ℹ")))))))))))))))
+
+def wordFrom213C : Pattern Unit := or (inRange "ℼ" "ℿ") (or (inRange "ⅅ" "ⅉ") (or (literal "ⅎ") (or (inRange "⅐" "↉") (or (inRange "①" "⒛") (or (inRange "⓪" "⓿") (or (inRange "❶" "➓") (or (inRange "Ⰰ" "ⳤ") (or (inRange "Ⳬ" "ⳮ") (or (inRange "Ⳳ" "ⳳ") (or (literal "⳽") (or (inRange "ⴀ" "ⴥ") (or (literal "ⴧ") (or (literal "ⴭ") (or (inRange "ⴰ" "ⵧ") (literal "ⵯ")))))))))))))))
+
+def wordFrom2D80 : Pattern Unit := or (inRange "ⶀ" "ⶖ") (or (inRange "ⶠ" "ⶦ") (or (inRange "ⶨ" "ⶮ") (or (inRange "ⶰ" "ⶶ") (or (inRange "ⶸ" "ⶾ") (or (inRange "ⷀ" "ⷆ") (or (inRange "ⷈ" "ⷎ") (or (inRange "ⷐ" "ⷖ") (or (inRange "ⷘ" "ⷞ") (or (literal "ⸯ") (or (inRange "々" "〇") (or (inRange "〡" "〩") (or (inRange "〱" "〵") (or (inRange "〸" "〼") (or (inRange "ぁ" "ゖ") (inRange "ゝ" "ゟ")))))))))))))))
+
+def wordFrom30A1 : Pattern Unit := or (inRange "ァ" "ヺ") (or (inRange "ー" "ヿ") (or (inRange "ㄅ" "ㄯ") (or (inRange "ㄱ" "ㆎ") (or (inRange "㆒" "㆕") (or (inRange "ㆠ" "ㆿ") (or (inRange "ㇰ" "ㇿ") (or (inRange "㈠" "㈩") (or (inRange "㉈" "㉏") (or (inRange "㉑" "㉟") (or (inRange "㊀" "㊉") (or (inRange "㊱" "㊿") (or (inRange "㐀" "䶿") (or (inRange "一" "ꒌ") (or (inRange "ꓐ" "ꓽ") (inRange "ꔀ" "ꘌ")))))))))))))))
+
+def wordFromA610 : Pattern Unit := or (inRange "ꘐ" "ꘫ") (or (inRange "Ꙁ" "ꙮ") (or (inRange "ꙿ" "ꚝ") (or (inRange "ꚠ" "ꛯ") (or (inRange "ꜗ" "ꜟ") (or (inRange "Ꜣ" "ꞈ") (or (inRange "Ꞌ" "Ƛ") (or (inRange "꟱" "ꠁ") (or (inRange "ꠃ" "ꠅ") (or (inRange "ꠇ" "ꠊ") (or (inRange "ꠌ" "ꠢ") (or (inRange "꠰" "꠵") (or (inRange "ꡀ" "ꡳ") (or (inRange "ꢂ" "ꢳ") (or (inRange "꣐" "꣙") (inRange "ꣲ" "ꣷ")))))))))))))))
+
+def wordFromA8FB : Pattern Unit := or (literal "ꣻ") (or (inRange "ꣽ" "ꣾ") (or (inRange "꤀" "ꤥ") (or (inRange "ꤰ" "ꥆ") (or (inRange "ꥠ" "ꥼ") (or (inRange "ꦄ" "ꦲ") (or (inRange "ꧏ" "꧙") (or (inRange "ꧠ" "ꧤ") (or (inRange "ꧦ" "ꧾ") (or (inRange "ꨀ" "ꨨ") (or (inRange "ꩀ" "ꩂ") (or (inRange "ꩄ" "ꩋ") (or (inRange "꩐" "꩙") (or (inRange "ꩠ" "ꩶ") (or (literal "ꩺ") (inRange "ꩾ" "ꪯ")))))))))))))))
+
+def wordFromAAB1 : Pattern Unit := or (literal "ꪱ") (or (inRange "ꪵ" "ꪶ") (or (inRange "ꪹ" "ꪽ") (or (literal "ꫀ") (or (literal "ꫂ") (or (inRange "ꫛ" "ꫝ") (or (inRange "ꫠ" "ꫪ") (or (inRange "ꫲ" "ꫴ") (or (inRange "ꬁ" "ꬆ") (or (inRange "ꬉ" "ꬎ") (or (inRange "ꬑ" "ꬖ") (or (inRange "ꬠ" "ꬦ") (or (inRange "ꬨ" "ꬮ") (or (inRange "ꬰ" "ꭚ") (or (inRange "ꭜ" "ꭩ") (inRange "ꭰ" "ꯢ")))))))))))))))
+
+def wordFromABF0 : Pattern Unit := or (inRange "꯰" "꯹") (or (inRange "가" "힣") (or (inRange "ힰ" "ퟆ") (or (inRange "ퟋ" "ퟻ") (or (inRange "豈" "舘") (or (inRange "並" "龎") (or (inRange "ﬀ" "ﬆ") (or (inRange "ﬓ" "ﬗ") (or (literal "יִ") (or (inRange "ײַ" "ﬨ") (or (inRange "שׁ" "זּ") (or (inRange "טּ" "לּ") (or (literal "מּ") (or (inRange "נּ" "סּ") (or (inRange "ףּ" "פּ") (inRange "צּ" "ﮱ")))))))))))))))
+
+def wordFromFBD3 : Pattern Unit := or (inRange "ﯓ" "ﴽ") (or (inRange "ﵐ" "ﶏ") (or (inRange "ﶒ" "ﷇ") (or (inRange "ﷰ" "ﷻ") (or (inRange "ﹰ" "ﹴ") (or (inRange "ﹶ" "ﻼ") (or (inRange "０" "９") (or (inRange "Ａ" "Ｚ") (or (inRange "ａ" "ｚ") (or (inRange "ｦ" "ﾾ") (or (inRange "ￂ" "ￇ") (or (inRange "ￊ" "ￏ") (or (inRange "ￒ" "ￗ") (or (inRange "ￚ" "ￜ") (or (inRange "𐀀" "𐀋") (inRange "𐀍" "𐀦")))))))))))))))
+
+def wordFrom10028 : Pattern Unit := or (inRange "𐀨" "𐀺") (or (inRange "𐀼" "𐀽") (or (inRange "𐀿" "𐁍") (or (inRange "𐁐" "𐁝") (or (inRange "𐂀" "𐃺") (or (inRange "𐄇" "𐄳") (or (inRange "𐅀" "𐅸") (or (inRange "𐆊" "𐆋") (or (inRange "𐊀" "𐊜") (or (inRange "𐊠" "𐋐") (or (inRange "𐋡" "𐋻") (or (inRange "𐌀" "𐌣") (or (inRange "𐌭" "𐍊") (or (inRange "𐍐" "𐍵") (or (inRange "𐎀" "𐎝") (inRange "𐎠" "𐏃")))))))))))))))
+
+def wordFrom103C8 : Pattern Unit := or (inRange "𐏈" "𐏏") (or (inRange "𐏑" "𐏕") (or (inRange "𐐀" "𐒝") (or (inRange "𐒠" "𐒩") (or (inRange "𐒰" "𐓓") (or (inRange "𐓘" "𐓻") (or (inRange "𐔀" "𐔧") (or (inRange "𐔰" "𐕣") (or (inRange "𐕰" "𐕺") (or (inRange "𐕼" "𐖊") (or (inRange "𐖌" "𐖒") (or (inRange "𐖔" "𐖕") (or (inRange "𐖗" "𐖡") (or (inRange "𐖣" "𐖱") (or (inRange "𐖳" "𐖹") (inRange "𐖻" "𐖼")))))))))))))))
+
+def wordFrom105C0 : Pattern Unit := or (inRange "𐗀" "𐗳") (or (inRange "𐘀" "𐜶") (or (inRange "𐝀" "𐝕") (or (inRange "𐝠" "𐝧") (or (inRange "𐞀" "𐞅") (or (inRange "𐞇" "𐞰") (or (inRange "𐞲" "𐞺") (or (inRange "𐠀" "𐠅") (or (literal "𐠈") (or (inRange "𐠊" "𐠵") (or (inRange "𐠷" "𐠸") (or (literal "𐠼") (or (inRange "𐠿" "𐡕") (or (inRange "𐡘" "𐡶") (or (inRange "𐡹" "𐢞") (inRange "𐢧" "𐢯")))))))))))))))
+
+def wordFrom108E0 : Pattern Unit := or (inRange "𐣠" "𐣲") (or (inRange "𐣴" "𐣵") (or (inRange "𐣻" "𐤛") (or (inRange "𐤠" "𐤹") (or (inRange "𐥀" "𐥙") (or (inRange "𐦀" "𐦷") (or (inRange "𐦼" "𐧏") (or (inRange "𐧒" "𐨀") (or (inRange "𐨐" "𐨓") (or (inRange "𐨕" "𐨗") (or (inRange "𐨙" "𐨵") (or (inRange "𐩀" "𐩈") (or (inRange "𐩠" "𐩾") (or (inRange "𐪀" "𐪟") (or (inRange "𐫀" "𐫇") (inRange "𐫉" "𐫤")))))))))))))))
+
+def wordFrom10AEB : Pattern Unit := or (inRange "𐫫" "𐫯") (or (inRange "𐬀" "𐬵") (or (inRange "𐭀" "𐭕") (or (inRange "𐭘" "𐭲") (or (inRange "𐭸" "𐮑") (or (inRange "𐮩" "𐮯") (or (inRange "𐰀" "𐱈") (or (inRange "𐲀" "𐲲") (or (inRange "𐳀" "𐳲") (or (inRange "𐳺" "𐴣") (or (inRange "𐴰" "𐴹") (or (inRange "𐵀" "𐵥") (or (inRange "𐵯" "𐶅") (or (inRange "𐹠" "𐹾") (or (inRange "𐺀" "𐺩") (inRange "𐺰" "𐺱")))))))))))))))
+
+def wordFrom10EC2 : Pattern Unit := or (inRange "𐻂" "𐻇") (or (inRange "𐼀" "𐼧") (or (inRange "𐼰" "𐽅") (or (inRange "𐽑" "𐽔") (or (inRange "𐽰" "𐾁") (or (inRange "𐾰" "𐿋") (or (inRange "𐿠" "𐿶") (or (inRange "𑀃" "𑀷") (or (inRange "𑁒" "𑁯") (or (inRange "𑁱" "𑁲") (or (literal "𑁵") (or (inRange "𑂃" "𑂯") (or (inRange "𑃐" "𑃨") (or (inRange "𑃰" "𑃹") (or (inRange "𑄃" "𑄦") (inRange "𑄶" "𑄿")))))))))))))))
+
+def wordFrom11144 : Pattern Unit := or (literal "𑅄") (or (literal "𑅇") (or (inRange "𑅐" "𑅲") (or (literal "𑅶") (or (inRange "𑆃" "𑆲") (or (inRange "𑇁" "𑇄") (or (inRange "𑇐" "𑇚") (or (literal "𑇜") (or (inRange "𑇡" "𑇴") (or (inRange "𑈀" "𑈑") (or (inRange "𑈓" "𑈫") (or (inRange "𑈿" "𑉀") (or (inRange "𑊀" "𑊆") (or (literal "𑊈") (or (inRange "𑊊" "𑊍") (inRange "𑊏" "𑊝")))))))))))))))
+
+def wordFrom1129F : Pattern Unit := or (inRange "𑊟" "𑊨") (or (inRange "𑊰" "𑋞") (or (inRange "𑋰" "𑋹") (or (inRange "𑌅" "𑌌") (or (inRange "𑌏" "𑌐") (or (inRange "𑌓" "𑌨") (or (inRange "𑌪" "𑌰") (or (inRange "𑌲" "𑌳") (or (inRange "𑌵" "𑌹") (or (literal "𑌽") (or (literal "𑍐") (or (inRange "𑍝" "𑍡") (or (inRange "𑎀" "𑎉") (or (literal "𑎋") (or (literal "𑎎") (inRange "𑎐" "𑎵")))))))))))))))
+
+def wordFrom113B7 : Pattern Unit := or (literal "𑎷") (or (literal "𑏑") (or (literal "𑏓") (or (inRange "𑐀" "𑐴") (or (inRange "𑑇" "𑑊") (or (inRange "𑑐" "𑑙") (or (inRange "𑑟" "𑑡") (or (inRange "𑒀" "𑒯") (or (inRange "𑓄" "𑓅") (or (literal "𑓇") (or (inRange "𑓐" "𑓙") (or (inRange "𑖀" "𑖮") (or (inRange "𑗘" "𑗛") (or (inRange "𑘀" "𑘯") (or (literal "𑙄") (inRange "𑙐" "𑙙")))))))))))))))
+
+def wordFrom11680 : Pattern Unit := or (inRange "𑚀" "𑚪") (or (literal "𑚸") (or (inRange "𑛀" "𑛉") (or (inRange "𑛐" "𑛣") (or (inRange "𑜀" "𑜚") (or (inRange "𑜰" "𑜻") (or (inRange "𑝀" "𑝆") (or (inRange "𑠀" "𑠫") (or (inRange "𑢠" "𑣲") (or (inRange "𑣿" "𑤆") (or (literal "𑤉") (or (inRange "𑤌" "𑤓") (or (inRange "𑤕" "𑤖") (or (inRange "𑤘" "𑤯") (or (literal "𑤿") (literal "𑥁")))))))))))))))
+
+def wordFrom11950 : Pattern Unit := or (inRange "𑥐" "𑥙") (or (inRange "𑦠" "𑦧") (or (inRange "𑦪" "𑧐") (or (literal "𑧡") (or (literal "𑧣") (or (literal "𑨀") (or (inRange "𑨋" "𑨲") (or (literal "𑨺") (or (literal "𑩐") (or (inRange "𑩜" "𑪉") (or (literal "𑪝") (or (inRange "𑪰" "𑫸") (or (inRange "𑯀" "𑯠") (or (inRange "𑯰" "𑯹") (or (inRange "𑰀" "𑰈") (inRange "𑰊" "𑰮")))))))))))))))
+
+def wordFrom11C40 : Pattern Unit := or (literal "𑱀") (or (inRange "𑱐" "𑱬") (or (inRange "𑱲" "𑲏") (or (inRange "𑴀" "𑴆") (or (inRange "𑴈" "𑴉") (or (inRange "𑴋" "𑴰") (or (literal "𑵆") (or (inRange "𑵐" "𑵙") (or (inRange "𑵠" "𑵥") (or (inRange "𑵧" "𑵨") (or (inRange "𑵪" "𑶉") (or (literal "𑶘") (or (inRange "𑶠" "𑶩") (or (inRange "𑶰" "𑷛") (or (inRange "𑷠" "𑷩") (inRange "𑻠" "𑻲")))))))))))))))
+
+def wordFrom11F02 : Pattern Unit := or (literal "𑼂") (or (inRange "𑼄" "𑼐") (or (inRange "𑼒" "𑼳") (or (inRange "𑽐" "𑽙") (or (literal "𑾰") (or (inRange "𑿀" "𑿔") (or (inRange "𒀀" "𒎙") (or (inRange "𒐀" "𒑮") (or (inRange "𒒀" "𒕃") (or (inRange "𒾐" "𒿰") (or (inRange "𓀀" "𓐯") (or (inRange "𓑁" "𓑆") (or (inRange "𓑠" "𔏺") (or (inRange "𔐀" "𔙆") (or (inRange "𖄀" "𖄝") (inRange "𖄰" "𖄹")))))))))))))))
+
+def wordFrom16800 : Pattern Unit := or (inRange "𖠀" "𖨸") (or (inRange "𖩀" "𖩞") (or (inRange "𖩠" "𖩩") (or (inRange "𖩰" "𖪾") (or (inRange "𖫀" "𖫉") (or (inRange "𖫐" "𖫭") (or (inRange "𖬀" "𖬯") (or (inRange "𖭀" "𖭃") (or (inRange "𖭐" "𖭙") (or (inRange "𖭛" "𖭡") (or (inRange "𖭣" "𖭷") (or (inRange "𖭽" "𖮏") (or (inRange "𖵀" "𖵬") (or (inRange "𖵰" "𖵹") (or (inRange "𖹀" "𖺖") (inRange "𖺠" "𖺸")))))))))))))))
+
+def wordFrom16EBB : Pattern Unit := or (inRange "𖺻" "𖻓") (or (inRange "𖼀" "𖽊") (or (literal "𖽐") (or (inRange "𖾓" "𖾟") (or (inRange "𖿠" "𖿡") (or (literal "𖿣") (or (inRange "𖿲" "𖿶") (or (inRange "𗀀" "𘳕") (or (inRange "𘳿" "𘴞") (or (inRange "𘶀" "𘷲") (or (inRange "𚿰" "𚿳") (or (inRange "𚿵" "𚿻") (or (inRange "𚿽" "𚿾") (or (inRange "𛀀" "𛄢") (or (literal "𛄲") (inRange "𛅐" "𛅒")))))))))))))))
+
+def wordFrom1B155 : Pattern Unit := or (literal "𛅕") (or (inRange "𛅤" "𛅧") (or (inRange "𛅰" "𛋻") (or (inRange "𛰀" "𛱪") (or (inRange "𛱰" "𛱼") (or (inRange "𛲀" "𛲈") (or (inRange "𛲐" "𛲙") (or (inRange "𜳰" "𜳹") (or (inRange "𝋀" "𝋓") (or (inRange "𝋠" "𝋳") (or (inRange "𝍠" "𝍸") (or (inRange "𝐀" "𝑔") (or (inRange "𝑖" "𝒜") (or (inRange "𝒞" "𝒟") (or (literal "𝒢") (inRange "𝒥" "𝒦")))))))))))))))
+
+def wordFrom1D4A9 : Pattern Unit := or (inRange "𝒩" "𝒬") (or (inRange "𝒮" "𝒹") (or (literal "𝒻") (or (inRange "𝒽" "𝓃") (or (inRange "𝓅" "𝔅") (or (inRange "𝔇" "𝔊") (or (inRange "𝔍" "𝔔") (or (inRange "𝔖" "𝔜") (or (inRange "𝔞" "𝔹") (or (inRange "𝔻" "𝔾") (or (inRange "𝕀" "𝕄") (or (literal "𝕆") (or (inRange "𝕊" "𝕐") (or (inRange "𝕒" "𝚥") (or (inRange "𝚨" "𝛀") (inRange "𝛂" "𝛚")))))))))))))))
+
+def wordFrom1D6DC : Pattern Unit := or (inRange "𝛜" "𝛺") (or (inRange "𝛼" "𝜔") (or (inRange "𝜖" "𝜴") (or (inRange "𝜶" "𝝎") (or (inRange "𝝐" "𝝮") (or (inRange "𝝰" "𝞈") (or (inRange "𝞊" "𝞨") (or (inRange "𝞪" "𝟂") (or (inRange "𝟄" "𝟋") (or (inRange "𝟎" "𝟿") (or (inRange "𝼀" "𝼞") (or (inRange "𝼥" "𝼪") (or (inRange "𞀰" "𞁭") (or (inRange "𞄀" "𞄬") (or (inRange "𞄷" "𞄽") (inRange "𞅀" "𞅉")))))))))))))))
+
+def wordFrom1E14E : Pattern Unit := or (literal "𞅎") (or (inRange "𞊐" "𞊭") (or (inRange "𞋀" "𞋫") (or (inRange "𞋰" "𞋹") (or (inRange "𞓐" "𞓫") (or (inRange "𞓰" "𞓹") (or (inRange "𞗐" "𞗭") (or (inRange "𞗰" "𞗺") (or (inRange "𞛀" "𞛞") (or (inRange "𞛠" "𞛢") (or (inRange "𞛤" "𞛥") (or (inRange "𞛧" "𞛭") (or (inRange "𞛰" "𞛴") (or (inRange "𞛾" "𞛿") (or (inRange "𞟠" "𞟦") (inRange "𞟨" "𞟫")))))))))))))))
+
+def wordFrom1E7ED : Pattern Unit := or (inRange "𞟭" "𞟮") (or (inRange "𞟰" "𞟾") (or (inRange "𞠀" "𞣄") (or (inRange "𞣇" "𞣏") (or (inRange "𞤀" "𞥃") (or (literal "𞥋") (or (inRange "𞥐" "𞥙") (or (inRange "𞱱" "𞲫") (or (inRange "𞲭" "𞲯") (or (inRange "𞲱" "𞲴") (or (inRange "𞴁" "𞴭") (or (inRange "𞴯" "𞴽") (or (inRange "𞸀" "𞸃") (or (inRange "𞸅" "𞸟") (or (inRange "𞸡" "𞸢") (literal "𞸤")))))))))))))))
+
+def wordFrom1EE27 : Pattern Unit := or (literal "𞸧") (or (inRange "𞸩" "𞸲") (or (inRange "𞸴" "𞸷") (or (literal "𞸹") (or (literal "𞸻") (or (literal "𞹂") (or (literal "𞹇") (or (literal "𞹉") (or (literal "𞹋") (or (inRange "𞹍" "𞹏") (or (inRange "𞹑" "𞹒") (or (literal "𞹔") (or (literal "𞹗") (or (literal "𞹙") (or (literal "𞹛") (literal "𞹝")))))))))))))))
+
+def wordFrom1EE5F : Pattern Unit := or (literal "𞹟") (or (inRange "𞹡" "𞹢") (or (literal "𞹤") (or (inRange "𞹧" "𞹪") (or (inRange "𞹬" "𞹲") (or (inRange "𞹴" "𞹷") (or (inRange "𞹹" "𞹼") (or (literal "𞹾") (or (inRange "𞺀" "𞺉") (or (inRange "𞺋" "𞺛") (or (inRange "𞺡" "𞺣") (or (inRange "𞺥" "𞺩") (or (inRange "𞺫" "𞺻") (or (inRange "🄀" "🄌") (or (inRange "🯰" "🯹") (inRange "𠀀" "𪛟")))))))))))))))
+
+def wordFrom2A700 : Pattern Unit := or (inRange "𪜀" "𫠝") (or (inRange "𫠠" "𬺭") (or (inRange "𬺰" "𮯠") (or (inRange "𮯰" "𮹝") (or (inRange "丽" "𪘀") (or (inRange "𰀀" "𱍊") (inRange "𱍐" "𳑹"))))))
+
+def hookWord : Pattern Unit := or wordChar (or wordFrom00AA (or wordFrom0386 (or wordFrom06D5 (or wordFrom0860 (or wordFrom09BD (or wordFrom0A66 (or wordFrom0B2A (or wordFrom0BA8 (or wordFrom0C8E (or wordFrom0D66 (or wordFrom0EA5 (or wordFrom105A (or wordFrom1260 (or wordFrom166F (or wordFrom1880 (or wordFrom1B45 (or wordFrom1F18 (or wordFrom1FF2 (or wordFrom213C (or wordFrom2D80 (or wordFrom30A1 (or wordFromA610 (or wordFromA8FB (or wordFromAAB1 (or wordFromABF0 (or wordFromFBD3 (or wordFrom10028 (or wordFrom103C8 (or wordFrom105C0 (or wordFrom108E0 (or wordFrom10AEB (or wordFrom10EC2 (or wordFrom11144 (or wordFrom1129F (or wordFrom113B7 (or wordFrom11680 (or wordFrom11950 (or wordFrom11C40 (or wordFrom11F02 (or wordFrom16800 (or wordFrom16EBB (or wordFrom1B155 (or wordFrom1D4A9 (or wordFrom1D6DC (or wordFrom1E14E (or wordFrom1E7ED (or wordFrom1EE27 (or wordFrom1EE5F wordFrom2A700))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- Each name starts and ends with a word character. Test only the adjacent character.
+-- A repeat of one lets the pattern engine use a single character set.
+def beforeName : Pattern Unit := notBehind (exactly 1 hookWord)
+
+def afterName : Pattern Unit := notAhead (exactly 1 hookWord)
+
+def nameChoices : List Text -> Pattern Unit := fun (names : List Text) => fold (fun (name : Text) (rest : Pattern Unit) => or (literal name) rest) nothing names
+
+def wrapper : Pattern Unit := nameChoices ["git", "sudo", "xargs", "env", "time", "nice", "nohup", "command"]
+
+def wrapperPrefix : Pattern Unit := skipThen beforeName (thenSkip wrapper hookWhitespace)
+
+def commandSeparator : Pattern Unit := oneOf "|&;(`\{\n"
+
+def commandPrefix : Pattern Unit := or lineStart (or commandSeparator (or (literal "$(") wrapperPrefix))
+
+def toolName : Pattern Unit := nameChoices ["grep", "egrep", "fgrep", "sed", "find", "bfs"]
+
+-- Capture only the tool. The prefix can include a wrapper or a line break.
+def toolSpan : Pattern (Prod Nat Nat) := skipThen commandPrefix (skipThen (zeroOrMore hookWhitespace) (span (thenSkip toolName afterName)))
+
+def commandPositions : Text -> List (Prod Nat Text) := fun (view : Text) => map (fun (hit : Found (Prod Nat Nat)) => (fun (r : Prod Nat Nat) => pair (first r) (textSlice view (first r) (second r))) (foundValue hit)) (patFindAll toolSpan view)
+
+-- Only the device test needs a right boundary. The other tests accept a prefix.
+-- For an existence check, exec covers execdir, ok covers okdir and newer covers all suffixes.
+def keepName : Pattern Unit := nameChoices ["delete", "exec", "ok", "perm", "newer", "size", "empty", "user", "group", "nouser", "nogroup", "inum", "links", "printf", "fprintf"]
+
+def keepDate : Pattern Unit := thenSkip (oneOf "acm") (or (literal "time") (literal "min"))
+
+def keepDevice : Pattern Unit := skipThen (thenSkip (literal "type") (oneOrMore hookWhitespace)) (thenSkip (oneOf "bc") afterName)
+
+def keepTest : Pattern Unit := skipThen (or textStart (behind hookWhitespace)) (skipThen (literal "-") (or keepName (or keepDate keepDevice)))
+
+def hasKeep : Text -> Bool := fun (view : Text) => patContains keepTest view
+
+-- The list fold starts at the end. A traversal can fill an empty result only.
+def preferTool : Prod Nat Text -> Text -> Text := fun (hit : Prod Nat Text) (rest : Text) => (fun (tool : Text) => boolIf (boolOr (textEq tool "find") (textEq tool "bfs")) (boolIf (textEq rest "allow") "find" rest) tool) (second hit)
+
+-- A mask keeps each character or writes x. It cannot add a tool
+-- name or a hyphen. The substring grep also covers egrep and fgrep.
+def possibleTail : Text -> Bool := fun (s : Text) => fold (fun (name : Text) (rest : Bool) => option rest (fun (_ : Nat) => true) (textFind name s)) false ["grep", "sed", "find", "bfs"]
+
+def commandMark : Text -> Bool := fun (s : Text) => boolOr (possibleTail s) (containsText "-" s)
+
+-- The two parts share the middle 32 of these 48 code points. No name
+-- or predicate can start in the overlap or cross either edge.
+-- A nonspace in the middle eight stops a run of whitespace. Each
+-- part has room for a wrapper and its left boundary, or the letter
+-- and right boundary of a device test, even if the spaces are long.
+def commandGap : Text -> Bool := fun (s : Text) => boolAnd (boolNot (commandMark s)) (patContains (anyCharExcept hookWhitespace) (textSlice s 20 28))
+
+-- Test the middle eight code points. A name or hyphen blocks the split.
+def lawCommandGap : Path (List Bool) (map (fun (t : Text) => commandGap "01234567890123456789{t}01234567890123456789") ["abcdefgh", "    🙂   ", "  𐐀     ", "        ", "\t \n\u{1c} 　 \r", "xxfgerxx", "xfgrepxx", "xxsedxxx", "xxbfsxxx", "xxfindxx", "xxxx-xxx"]) [true, true, true, false, false, true, false, false, false, false, false] := refl
+
+-- Only take a tool at position zero followed by space. A traversal
+-- also needs the full scan if a KEEP option can occur in the tail.
+def directTool : Text -> Text := fun (s : Text) => option "" (fun (hit : Found Text) => foundValue hit) (patFind (skipThen textStart (thenSkip (matched toolName) hookWhitespace)) (textSlice s 0 6))
+
+def possibleKeep : Text -> Text -> Bool := fun (name tail : Text) => boolIf (boolOr (textEq name "find") (textEq name "bfs")) (fun (s : Text) => option false (fun (_ : Nat) => true) (textFind "-" s)) (fun (_ : Text) => false) tail
+
+def CommandResult : Type 0 := Prod (List (Prod Nat Text)) Text
+
+def CommandParts : Type 0 := List (Prod Nat Text)
+
+def oneCommandPart : Nat -> Text -> CommandParts := fun (base : Nat) (s : Text) => cons (pair base s) nil
+
+-- Inspect up to three UTF-8 continuation bytes. Use each original
+-- offset once. The list fold gives the first character boundary.
+def commandContinuation : Bytes -> Nat -> Bool := fun (raw : Bytes) (i : Nat) => (fun (c : Bytes) => boolAnd (boolNot (bytesLt c b"\x80")) (bytesLt c b"\xc0")) (bytesSlice raw i (offsetBy i 1))
+
+def commandOffsets : List Nat := [0, 1, 2]
+
+def alignedByte : Bytes -> Nat -> Nat := fun (raw : Bytes) (i : Nat) => fold (fun (delta next : Nat) => (fun (p : Nat) => boolIf (commandContinuation raw p) next p) (offsetBy i delta)) (offsetBy i 3) commandOffsets
+
+def noWindow : Option (Prod Nat Nat) := none
+
+def commandEdges : Nat -> Text -> Option (Prod Nat Nat) := fun (i : Nat) (s : Text) => boolIf (boolAnd (intLe 48 (natToInt (textLen s))) (commandGap (textSlice s 0 48))) (some (pair (offsetBy i (textByteLen (textSlice s 0 8))) (offsetBy i (textByteLen (textSlice s 0 40))))) noWindow
+
+def commandWindow : Bytes -> Nat -> Option (Prod Nat Nat) := fun (raw : Bytes) (at : Nat) => (fun (i : Nat) => option noWindow (commandEdges i) (bytesToText (bytesSlice raw i (alignedByte raw (offsetBy at 196))))) (alignedByte raw at)
+
+def sampleCut : Text := fold (fun (s : Text) => textConcat s s) "z" 6
+
+-- The cut can start inside a code point. Keep the edge indexes in bytes.
+def lawCommandWindow : Path (List (Option (Prod Nat Nat))) (map (fun (p : Prod Text Nat) => commandWindow (textToBytes (first p)) (second p)) [pair sampleCut 0, pair sampleCut 16, pair sampleCut 17, pair "a🙂{sampleCut}" 2, pair "a🙂{sampleCut}" 4, pair "é{sampleCut}" 0, pair "grep{sampleCut}" 0, pair "{fold (fun (s : Text) => textConcat s s) " " 6}" 0]) [some (pair 8 40), some (pair 24 56), none, some (pair 13 45), some (pair 13 45), some (pair 9 41), none, none] := refl
+
+-- Move from right to left. Record the end of the remaining prefix in
+-- bytes and code points. The second field holds the parts in source order.
+def PartState : Type 0 := Prod (Prod Nat Nat) CommandParts
+
+def partAt : PartState -> Nat -> Text -> PartState := fun (st : PartState) (base : Nat) (s : Text) => pair (first st) (boolIf (commandMark s) (cons (pair base s) (second st)) (second st))
+
+def rightPart : PartState -> Nat -> Text -> Option PartState := fun (st : PartState) (endByte : Nat) (t : Text) => map (fun (base : Nat) => partAt (pair (pair endByte (offsetBy base 32)) (second st)) base t) (intToNat (intSub (natToInt (second (first st))) (natToInt (textLen t))))
+
+def readPart : Bytes -> PartState -> Prod Nat Nat -> Option PartState := fun (raw : Bytes) (st : PartState) (edges : Prod Nat Nat) => bind (bytesToText (bytesSlice raw (first edges) (first (first st)))) (rightPart st (second edges))
+
+-- An unsafe window leaves the entire prefix for the next step.
+def scanStride : Nat := 8192
+
+def commandStride : Int := natToInt scanStride
+
+def commandStep : Bytes -> Prod Int (Option PartState) -> Prod Int (Option PartState) := fun (raw : Bytes) (acc : Prod Int (Option PartState)) => pair (intSub (first acc) commandStride) (bind (second acc) (fun (st : PartState) => option (some st) (readPart raw st) (bind (intToNat (first acc)) (commandWindow raw))))
+
+def partCount : Int -> Nat := fun (size : Int) => option 0 (fun (d : NonZero Int) => option 0 (fun (n : Nat) => n) (intToNat (first (intDivMod size d)))) (nonZero commandStride)
+
+def initialPart : Nat -> Nat -> Option PartState := fun (size count : Nat) => some (pair (pair size count) nil)
+
+def collectParts : Bytes -> Nat -> Option PartState := fun (raw : Bytes) (count : Nat) => (fun (size : Int) => second (fold (commandStep raw) (pair (intSub size commandStride) (initialPart (bytesLen raw) count)) (partCount size))) (natToInt (bytesLen raw))
+
+def firstPart : Bytes -> PartState -> Option CommandParts := fun (raw : Bytes) (st : PartState) => map (fun (s : Text) => second (partAt st 0 s)) (bytesToText (bytesSlice raw 0 (first (first st))))
+
+-- Partition the final classification mask only. On a conversion
+-- failure use the full view, with all original code point positions.
+def largeParts : Text -> CommandParts := fun (view : Text) => (fun (raw : Bytes) => option (oneCommandPart 0 view) (fun (ps : CommandParts) => ps) (bind (collectParts raw (textLen view)) (firstPart raw))) (textToBytes view)
+
+def commandParts : Text -> CommandParts := fun (view : Text) => boolIf (intLe (natToInt (textByteLen view)) commandStride) (oneCommandPart 0) largeParts view
+
+def partPositions : Prod Nat Text -> List (Prod Nat Text) := fun (part : Prod Nat Text) => map (fun (hit : Prod Nat Text) => pair (offsetBy (first part) (first hit)) (second hit)) (boolIf (possibleTail (second part)) commandPositions (fun (_ : Text) => nil) (second part))
+
+def partKeep : Prod Nat Text -> Bool -> Bool := fun (part : Prod Nat Text) (rest : Bool) => boolIf (boolOr rest (boolNot (containsText "-" (second part)))) (fun (_ : Text) => rest) hasKeep (second part)
+
+-- A KEEP in one part applies to every traversal. Select the label
+-- only after the hits from all parts are in their original order.
+def commandLabel : CommandParts -> List (Prod Nat Text) -> Text := fun (parts : CommandParts) (hits : List (Prod Nat Text)) => (fun (label : Text) => boolIf (textEq label "find") (fun (_ : Unit) => boolIf (fold partKeep false parts) "allow" "find") (fun (_ : Unit) => label) unit) (fold preferTool "allow" hits)
+
+def scanBefore : Nat -> Nat -> Nat := fun (end width : Nat) => option 0 (fun (n : Nat) => n) (intToNat (intSub (natToInt end) (natToInt width)))
+
+-- A second copy of the first 64 characters gives a possible period.
+-- Compare all bytes at that distance before using the period.
+def scanPeriod : Text -> Option Text := fun (head : Text) => map (fun (i : Nat) => textSlice head 0 (offsetBy i 1)) (textFind (textSlice head 0 64) (textSlice head 1 129))
+
+def scanRepeats : Bytes -> Nat -> Bool := fun (raw : Bytes) (width : Nat) => bytesEq (bytesSlice raw width (bytesLen raw)) (bytesSlice raw 0 (scanBefore (bytesLen raw) width))
+
+-- A line break can start a command. Keep it when the block is all space.
+def scanSpace : Text -> Text := fun (s : Text) => boolIf (containsText "\n" s) "\n" " "
+
+-- Without space or a separator a tool or a KEEP test can start only
+-- at the left edge. Keep 12 characters at each edge for those names,
+-- a device letter, a wrapper at the right and their word boundaries.
+def scanEdges : Text -> Text -> Text := fun (head s : Text) => textConcat (textSlice head 0 12) (textSlice s (scanBefore (textLen s) 12) (textByteLen s))
+
+def scanRepeat : Text -> Text -> Text -> Text := fun (s head period : Text) => boolIf (scanRepeats (textToBytes s) (textByteLen period)) (fun (t : Text) => boolIf (patContains (or hookWhitespace commandSeparator) period) (fun (u : Text) => boolIf (patContains (anyCharExcept hookWhitespace) period) u (scanSpace period)) (scanEdges head) t) (fun (t : Text) => t) s
+
+def scanBlock : Text -> Text := fun (s : Text) => boolIf (intLt (natToInt (textByteLen s)) 128) (fun (t : Text) => t) (fun (t : Text) => boolIf (textEq (textTrim t) "") scanSpace (fun (v : Text) => (fun (head : Text) => option v (scanRepeat v head) (scanPeriod head)) (textSlice v 0 129)) t) s
+
+def sampleScanBlock : Text -> Text := fun (t : Text) => fold (fun (s : Text) => textConcat s s) t 8
+
+-- A repeated prefix is not evidence for the whole block. Keep a late change.
+def lawScanBlock : Path (List Text) (map scanBlock ["-xgrep", sampleScanBlock " ", "{sampleScanBlock "\t "}\n ", sampleScanBlock "\u{1f}　", sampleScanBlock "-xgrep", sampleScanBlock "é🙂", sampleScanBlock "x -size", sampleScanBlock "|grep", "{sampleScanBlock "-"} -size", "{sampleScanBlock "xgrep"}|sed", "{sampleScanBlock " "}x "]) ["-xgrep", " ", "\n", " ", "-xgrep-xgrep-xgrep-xgrep", "é🙂é🙂é🙂é🙂é🙂é🙂é🙂é🙂é🙂é🙂é🙂é🙂", sampleScanBlock "x -size", sampleScanBlock "|grep", "{sampleScanBlock "-"} -size", "{sampleScanBlock "xgrep"}|sed", "{sampleScanBlock " "}x "] := refl
+
+-- Work from the end of the final classification mask. Each change
+-- records the length of the suffix to its right and the number of
+-- removed characters. Both counts are in code points.
+def ScanChanges : Type 0 := List (Prod Nat Nat)
+
+-- The cursor holds the byte end of the unread prefix and the length
+-- of the shorter suffix. The lists are in source order.
+def ScanState : Type 0 := Prod (Prod Nat Nat) (Prod (List Text) ScanChanges)
+
+def scanAdd : ScanState -> Nat -> Text -> Text -> ScanState := fun (st : ScanState) (start : Nat) (s t : Text) => (fun (right kept : Nat) (changes : ScanChanges) => pair (pair start (offsetBy right kept)) (pair (cons t (first (second st))) (boolIf (intLt (natToInt (textByteLen t)) (natToInt (textByteLen s))) (cons (pair right (scanBefore (textLen s) kept)) changes) changes))) (second (first st)) (textLen t) (second (second st))
+
+-- Leave room for the prefix and the last argument. Either can prevent
+-- a long run next to it from occupying a complete block.
+def scanStart : Nat -> Nat := fun (i : Nat) => boolIf (intLt (natToInt i) 128) 128 i
+
+def scanTake : Bytes -> Nat -> ScanState -> Option ScanState := fun (raw : Bytes) (width : Nat) (st : ScanState) => (fun (start : Nat) => map (fun (s : Text) => scanAdd st start s (scanBlock s)) (bytesToText (bytesSlice raw start (first (first st))))) (alignedByte raw (scanStart (scanBefore (first (first st)) width)))
+
+def scanCollect : Bytes -> Option ScanState := fun (raw : Bytes) => fold (fun (acc : Option ScanState) => bind acc (scanTake raw scanStride)) (scanTake raw 128 (pair (pair (bytesLen raw) 0) (pair nil nil))) (offsetBy (partCount (natToInt (bytesLen raw))) 1)
+
+def scanFinish : Bytes -> ScanState -> Option (Prod Text ScanChanges) := fun (raw : Bytes) (st : ScanState) => map (fun (head : Text) => pair (textJoin "" (cons head (first (second st)))) (second (second st))) (bytesToText (bytesSlice raw 0 (first (first st))))
+
+-- A failed conversion selects the entire original mask.
+def scanMask : Text -> Prod Text ScanChanges := fun (view : Text) => boolIf (intLe (natToInt (textByteLen view)) (intAdd commandStride commandStride)) (fun (s : Text) => pair s nil) (fun (s : Text) => (fun (raw : Bytes) => option (pair s nil) (fun (v : Prod Text ScanChanges) => v) (bind (scanCollect raw) (scanFinish raw))) (textToBytes s)) view
+
+-- No hit starts inside a removed run. A hit at the left edge of a
+-- solid block stays there. Shift only hits in the following suffix.
+def scanPosition : ScanChanges -> Nat -> Prod Nat Text -> Prod Nat Text := fun (changes : ScanChanges) (size : Nat) (hit : Prod Nat Text) => (fun (distance : Int) => pair (fold (fun (change : Prod Nat Nat) (pos : Nat) => boolIf (intLe distance (natToInt (first change))) (offsetBy pos (second change)) pos) (first hit) changes) (second hit)) (intSub (natToInt size) (natToInt (first hit)))
+
+def scanPositions : Prod Text ScanChanges -> List (Prod Nat Text) -> List (Prod Nat Text) := fun (view : Prod Text ScanChanges) => option (fun (hits : List (Prod Nat Text)) => hits) (fun (_ : Prod Nat Nat) (hits : List (Prod Nat Text)) => map (scanPosition (second view) (textLen (first view))) hits) (listGet (second view) 0)
+
+-- Build the view once for each nonempty command. Pass it as one value
+-- to the position and label checks, also in the proof of the full entry.
+def scanInput : Text -> Option (Prod Text ScanChanges) := fun (s : Text) => boolIf (textEq s "") (fun (_ : Text) => none) (fun (t : Text) => some (scanMask (classificationMask t))) s
+
+def scanView : Prod Text ScanChanges -> CommandResult := fun (view : Prod Text ScanChanges) => (fun (parts : CommandParts) => (fun (hits : List (Prod Nat Text)) => pair (scanPositions view hits) (commandLabel parts hits)) (bind parts partPositions)) (commandParts (first view))
+
+def scanCommand : Text -> CommandResult := fun (s : Text) => option (pair nil "allow") scanView (scanInput s)
+
+def directResult : Text -> CommandResult := fun (name : Text) => boolIf (textEq name "") (pair nil "allow") (pair [pair 0 name] (preferTool (pair 0 name) "allow"))
+
+-- Return a result only if the tail cannot change the full list or the label.
+def commandShortcut : Text -> Option CommandResult := fun (s : Text) => (fun (name : Text) => (fun (tail : Text) => boolIf (boolOr (possibleTail tail) (possibleKeep name tail)) none (some (directResult name))) (textSlice s (textLen name) (textByteLen s))) (directTool s)
+
+def lawCommandShortcut : Path (List (Option CommandResult)) (map commandShortcut ["echo x", "grep x", "find .", "find . -siz", "bfs -size", "grep x | sed q", "echo 'sed'", "echo $(fgrep x)"]) [some (pair nil "allow"), some (pair [pair 0 "grep"] "grep"), some (pair [pair 0 "find"] "find"), none, none, none, none, none] := refl
+
+-- Share one full scan between short commands and all uncertain tails.
+def classifyCommand : Text -> Prod (List (Prod Nat Text)) Text := fun (s : Text) => option scanCommand (fun (result : CommandResult) (_ : Text) => result) (boolIf (intLe (natToInt (textByteLen s)) 4096) (fun (_ : Text) => none) commandShortcut s) s
+
+-- A cut inside a two-byte character must keep the global positions.
+def sampleWidePart : Text := fold (fun (s : Text) => textConcat s s) "é" 12
+
+def lawCommandParts : Path (Prod (List (Prod Nat Nat)) CommandResult) ((fun (s : Text) => pair (map (fun (p : Prod Nat Text) => pair (first p) (textLen (second p))) (commandParts s)) (classifyCommand s)) "find . {sampleWidePart} | grep x -size") (pair [pair 0 55, pair 23 4095] (pair [pair 0 "find", pair 4106 "grep"] "grep")) := refl
+
+-- Check the tool offsets and the final label together. These are the 31 source cases in order.
+def lawPosSinglePipe : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg 'grep|sed'") (pair nil "allow") := refl
+def lawPosDoublePipe : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg \"grep|sed\"") (pair nil "allow") := refl
+def lawPosQuotedGroup : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg '(sed)'") (pair nil "allow") := refl
+def lawPosQuotedFind : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg 'foo|find'") (pair nil "allow") := refl
+def lawPosQuotedFd : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg -i 'find|fd'") (pair nil "allow") := refl
+def lawPosGrepSpace : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg 'grep '") (pair nil "allow") := refl
+def lawPosQuotedSed : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg 'sed'") (pair nil "allow") := refl
+def lawPosFindSpace : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg 'find '") (pair nil "allow") := refl
+def lawPosQuotedPipes : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg -n 'a|grep|b' src/") (pair nil "allow") := refl
+def lawPosExpression : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg 's/foo/bar/'") (pair nil "allow") := refl
+def lawPosFileName : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat notes-about-sed.txt") (pair nil "allow") := refl
+def lawPosOtherTools : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "fd -e rs | rg 'unwrap'") (pair nil "allow") := refl
+def lawPosLiteralBoundary : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg '\\bgrep\\b'") (pair nil "allow") := refl
+def lawPosTwoArguments : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg -g '!*.md' 'find'") (pair nil "allow") := refl
+def lawPosStart : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "grep pattern file") (pair [pair 0 "grep"] "grep") := refl
+def lawPosPipe : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cmd | grep x") (pair [pair 6 "grep"] "grep") := refl
+def lawPosAnd : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "foo && sed -i 's/a/b/' f") (pair [pair 7 "sed"] "sed") := refl
+def lawPosPipeMiddle : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat f | grep x | wc -l") (pair [pair 8 "grep"] "grep") := refl
+def lawPosGit : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "git grep foo") (pair [pair 4 "grep"] "grep") := refl
+def lawPosSudoGrep : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "sudo grep root /etc/shadow") (pair [pair 5 "grep"] "grep") := refl
+def lawPosSemicolon : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo hi; sed -n 1p f") (pair [pair 9 "sed"] "sed") := refl
+def lawPosSubstitution : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "out=$(grep x f)") (pair [pair 6 "grep"] "grep") := refl
+def lawPosQuotedSubstitution : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg \"$(sed -n 1p f)\"") (pair [pair 6 "sed"] "sed") := refl
+def lawPosFind : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find .") (pair [pair 0 "find"] "find") := refl
+def lawPosRegularFile : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find . -type f") (pair [pair 0 "find"] "find") := refl
+def lawPosName : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find src -name '*.rs'") (pair [pair 0 "find"] "find") := refl
+def lawPosDelete : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find . -name '*.log' -delete") (pair [pair 0 "find"] "allow") := refl
+def lawPosExec : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find . -type f -exec rm \{} \\;") (pair [pair 0 "find"] "allow") := refl
+def lawPosFindAfterAnd : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg 'foo' && find . -type d") (pair [pair 12 "find"] "find") := refl
+def lawPosOther : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "rg foo") (pair nil "allow") := refl
+def lawPosList : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "ls -la") (pair nil "allow") := refl
+
+-- Synthetic cases. A space alone does not introduce a command after an argument.
+def lawPosEmpty : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "") (pair nil "allow") := refl
+def lawPosSpaces : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "  \t \n") (pair nil "allow") := refl
+def lawPosAbsolute : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "/bin/grep data") (pair nil "allow") := refl
+def lawPosSuffixWord : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "grep_2 x") (pair nil "allow") := refl
+def lawPosSuffixHyphen : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "grep-x") (pair [pair 0 "grep"] "grep") := refl
+def lawPosSuffixUnicode : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "grepé") (pair nil "allow") := refl
+def lawPosUnicodeSpace : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand " egrep x") (pair [pair 1 "egrep"] "egrep") := refl
+def lawPosRecordSeparator : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "\u{1e}fgrep x") (pair [pair 1 "fgrep"] "fgrep") := refl
+def lawPosUppercase : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "GREP a") (pair nil "allow") := refl
+def lawPosArgument : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo grep x") (pair nil "allow") := refl
+def lawPosComment : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo x # | sed x") (pair [pair 11 "sed"] "sed") := refl
+def lawPosNewline : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo x\ngrep y") (pair [pair 7 "grep"] "grep") := refl
+def lawPosAmp : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "a & fgrep x") (pair [pair 4 "fgrep"] "fgrep") := refl
+def lawPosGroup : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "( sed a )") (pair [pair 2 "sed"] "sed") := refl
+def lawPosBrace : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "\{ grep b }") (pair [pair 2 "grep"] "grep") := refl
+def lawPosBacktick : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo `bfs x`") (pair [pair 6 "bfs"] "find") := refl
+def lawPosEscapedPipe : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo x\\|egrep y") (pair [pair 8 "egrep"] "egrep") := refl
+
+-- Each wrapper needs a left boundary and at least one space from the hook set.
+def lawPosGitBoundary : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "foo-git grep x") (pair [pair 8 "grep"] "grep") := refl
+def lawPosGitPrefix : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "foogit grep x") (pair nil "allow") := refl
+def lawPosGitUnicode : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "égit grep x") (pair nil "allow") := refl
+def lawPosSudo : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "sudo\tsed x") (pair [pair 5 "sed"] "sed") := refl
+def lawPosFlag : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "sudo -u sample grep y") (pair nil "allow") := refl
+def lawPosXargs : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "xargs fgrep x") (pair [pair 6 "fgrep"] "fgrep") := refl
+def lawPosEnv : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "env grep y") (pair [pair 4 "grep"] "grep") := refl
+def lawPosTime : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "time egrep z") (pair [pair 5 "egrep"] "egrep") := refl
+def lawPosNice : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "nice bfs p") (pair [pair 5 "bfs"] "find") := refl
+def lawPosNohup : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "nohup sed q") (pair [pair 6 "sed"] "sed") := refl
+def lawPosCommand : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "command find x") (pair [pair 8 "find"] "find") := refl
+
+-- The first search or edit tool wins even after a traversal. KEEP applies to all traversals.
+def lawPosOrder : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find a | sed q | grep b") (pair [pair 0 "find", pair 9 "sed", pair 17 "grep"] "sed") := refl
+def lawPosKeepWithTool : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find a -empty | fgrep z") (pair [pair 0 "find", pair 16 "fgrep"] "fgrep") := refl
+def lawPosKeepAnywhere : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find a | echo -size") (pair [pair 0 "find"] "allow") := refl
+def lawPosKeepPrefix : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "bfs a -deleteExtra") (pair [pair 0 "bfs"] "allow") := refl
+def lawPosKeepQuoted : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find a '-delete'") (pair [pair 0 "find"] "find") := refl
+def lawPosKeepDevice : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find a -type c") (pair [pair 0 "find"] "allow") := refl
+def lawPosKeepTypeWord : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find a -type cat") (pair [pair 0 "find"] "find") := refl
+def lawPosKeepNewer : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "bfs a -newermt now") (pair [pair 0 "bfs"] "allow") := refl
+def lawPosKeepPrint : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "bfs a -print") (pair [pair 0 "bfs"] "find") := refl
+def lawPosKeepFprintf : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find a -fprintf x y") (pair [pair 0 "find"] "allow") := refl
+
+-- A quote or a heredoc can change the set of visible tools.
+def lawPosSingleActive : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo '$(grep a)'") (pair [pair 8 "grep"] "grep") := refl
+def lawPosWholeActive : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo \"$\{x}|sed a\"") (pair [pair 11 "sed"] "sed") := refl
+def lawPosEscapedMarker : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo \"\\$(fgrep a)\"") (pair [pair 9 "fgrep"] "fgrep") := refl
+def lawPosDoubleEscape : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo \"x\\\"|sed x\"") (pair nil "allow") := refl
+def lawPosOutsideEscape : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo \\\"|grep x\"") (pair nil "allow") := refl
+def lawPosUnclosed : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo 'abc|egrep z") (pair [pair 10 "egrep"] "egrep") := refl
+def lawPosHiddenHere : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<'END'\ngrep x\nEND") (pair nil "allow") := refl
+def lawPosActiveHere : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<'END'\n$(sed q)\nEND") (pair [pair 14 "sed"] "sed") := refl
+def lawPosHereLine : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<END\ngrep x # $(x)\nEND") (pair [pair 10 "grep"] "grep") := refl
+def lawPosHereParameter : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<END\ngrep $\{x}\nEND") (pair nil "allow") := refl
+def lawPosHereStrip : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<-K.2\nsed q\n  K.2 \t\nbfs x") (pair [pair 25 "bfs"] "find") := refl
+def lawPosHereEof : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<Z\nfind x") (pair nil "allow") := refl
+def lawPosHereNoLf : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<Z|egrep x") (pair nil "allow") := refl
+def lawPosHereString : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<<Z\nfind a") (pair [pair 9 "find"] "find") := refl
+def lawPosHereBadHead : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<2\nsed x\n2") (pair [pair 8 "sed"] "sed") := refl
+def lawPosHereReopen : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "cat <<Z\necho 'a|grep x' $(q)\nZ") (pair [pair 16 "grep"] "grep") := refl
+def lawPosHereKeep : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "find x | cat <<K\nfoo -size\nK") (pair [pair 0 "find"] "find") := refl
+def lawPosWide : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "echo 'é🙂|grep z' | sed q") (pair [pair 19 "sed"] "sed") := refl
+
+-- Check the two views separately. The rewrite scan uses the quote mask.
+def lawPosHereKeepViews : Path (Prod Bool Bool) (pair (hasKeep (maskQuotes "find x | cat <<K\nfoo -size\nK")) (hasKeep (classificationMask "find x | cat <<K\nfoo -size\nK"))) (pair true false) := refl
+def lawPosHereHiddenQ : Path (List (Prod Nat Text)) (commandPositions (maskQuotes "cat <<'END'\ngrep x\nEND")) [pair 12 "grep"] := refl
+def lawPosHereRestoredQ : Path (List (Prod Nat Text)) (commandPositions (maskQuotes "cat <<Z\necho 'a|grep x' $(q)\nZ")) nil := refl
+def lawPosGitTrail : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "git grep x  | next") (pair [pair 4 "grep"] "grep") := refl
+def lawPosAllTools : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "bfs|find|egrep|sed|fgrep|grep") (pair [pair 0 "bfs", pair 4 "find", pair 9 "egrep", pair 15 "sed", pair 19 "fgrep", pair 25 "grep"] "egrep") := refl
+def lawPosKeepBefore : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "-okdirX|bfs|find") (pair [pair 8 "bfs", pair 12 "find"] "allow") := refl
+def lawPosNestedWrapper : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "sudo env grep") (pair [pair 9 "grep"] "grep") := refl
+def lawPosBadWrapperNewline : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "égit\n sed") (pair [pair 6 "sed"] "sed") := refl
+def lawPosOr : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "x||grep;sed") (pair [pair 3 "grep", pair 8 "sed"] "grep") := refl
+def lawPosWrongSide : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "x)grep }sed :find >bfs $grep /sed") (pair nil "allow") := refl
+def lawPosWrapperSpace : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "gitgrep sudo-sed env/grep _time fgrep") (pair nil "allow") := refl
+def lawPosSuffixDigit : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "grep2|sedX|find_|bfs0") (pair nil "allow") := refl
+
+-- Check Unicode letters and numbers, then marks, symbols and punctuation.
+def lawPosWideWord : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "grep中|sed𐐀|find٢|bfs½|egrepⅫ|fgrep²") (pair nil "allow") := refl
+def lawPosWidePrefix : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "中git grep 𐐀sudo sed ٢env find Ⅻtime bfs") (pair nil "allow") := refl
+def lawPosWideSymbol : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "🙂git grep🙂|sed́|bfs·") (pair [pair 5 "grep", pair 11 "sed", pair 16 "bfs"] "grep") := refl
+def lawPosZeroWidth : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "​grep|​sed") (pair nil "allow") := refl
+def lawPosAstral : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "grep𠀀|sed𝟜|find𞸀|bfs𰀀") (pair nil "allow") := refl
+
+-- KEEP needs a space or the start of the view before the hyphen.
+def lawKeepActions : Path (List Bool) (map hasKeep ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-perm"]) [true, true, true, true, true, true] := refl
+def lawKeepTimes : Path (List Bool) (map hasKeep [" -atime", " -ctime", " -mtime", " -amin", " -cmin", " -mmin", " -newer"]) [true, true, true, true, true, true, true] := refl
+def lawKeepProperties : Path (List Bool) (map hasKeep ["-size", "-empty", "-user", "-group", "-nouser", "-nogroup", "-inum", "-links"]) [true, true, true, true, true, true, true, true] := refl
+def lawKeepPrefixes : Path (List Bool) (map hasKeep ["-printfX", "-fprintf", "-oklahoma", "-newer!", "-execfoo", "-mtime2", "-sizeable"]) [true, true, true, true, true, true, true] := refl
+def lawKeepLeft : Path (List Bool) (map hasKeep ["x-delete", "--exec", "|-ok", "x -inum", "x\u{1e}-links", "x\n-group", "x\t-perm"]) [false, false, false, true, true, true, true] := refl
+def lawKeepNear : Path (List Bool) (map hasKeep ["-print", "-fprint", "-time", "-bmin", "-new", "-users", "-Delete", "-noowner"]) [false, false, false, false, false, true, false, false] := refl
+def lawKeepDevice : Path (List Bool) (map hasKeep ["-type b", "-type\tc!", "-type  b-", "-type\nc", "-type c🙂"]) [true, true, true, true, true] := refl
+def lawKeepDeviceWord : Path (List Bool) (map hasKeep ["-typeb", "-type d", "-type bx", "-type c_", "-type c1", "-type bé", "-type c𐐀", "-type c²"]) [false, false, false, false, false, false, false, false] := refl
+
+-- Scan a suffix of the quote mask. A closed expansion ends at its first right brace.
+def braceExpansion : Pattern Unit := thenSkip (literal "$\{") (thenSkip (zeroOrMore (anyCharExcept (literal "}"))) (optional (literal "}")))
+
+def spanQuote : Pattern Unit := quoted Unit (fun (_ : Text) (body : Pattern (List Unit)) => skipThen body (patPure unit))
+
+def spanSkip : Pattern Unit := or escapePair (or spanQuote (or unclosedQuote braceExpansion))
+
+-- Look at the two neighbors of the ampersand even if the scan skipped the first.
+def stopAmpersand : Pattern Unit := skipThen (notBehind (oneOf "<>")) (thenSkip (literal "&") (notAhead (literal ">")))
+
+-- The left parenthesis also counts after a dollar sign. A skipped part has no mark.
+def spanMark : Pattern Text := or (skipThen spanSkip (patPure "")) (matched (or (oneOf "()`|;\n") stopAmpersand))
+
+def markDepth : Text -> Int -> Int := fun (mark : Text) (depth : Int) => boolIf (textEq mark "(") (intAdd depth 1) (boolIf (textEq mark ")") (intSub depth 1) depth)
+
+-- The fold passes depth from left to right. A backtick stops the scan at any depth.
+def spanStep : Found Text -> (Int -> Nat) -> Int -> Nat := fun (hit : Found Text) (next : Int -> Nat) (depth : Int) => (fun (mark : Text) => boolIf (boolOr (textEq mark "`") (boolAnd (intEq depth 0) (boolNot (boolOr (textEq mark "(") (textEq mark ""))))) (foundStart hit) (next (markDepth mark depth))) (foundValue hit)
+
+def spanLength : Text -> Nat := fun (suffix : Text) => fold spanStep (fun (_ : Int) => textLen suffix) (patFindAll spanMark suffix) 0
+
+def spanStart : Text -> Nat -> Nat := fun (q : Text) (start : Nat) => (fun (n : Nat) => boolIf (intLe (natToInt n) (natToInt start)) n (boolIf (boolAnd (textEq (textSlice q start (offsetBy start 1)) "&") (option true (fun (prev : Nat) => (fun (ch : Text) => boolOr (textEq ch "<") (textEq ch ">")) (textSlice q prev start)) (intToNat (intSub (natToInt start) 1)))) (offsetBy start 1) start)) (textLen q)
+
+def spanEnd : Text -> Nat -> Nat := fun (q : Text) (start : Nat) => (fun (pos : Nat) => offsetBy pos (spanLength (textSlice q pos (textLen q)))) (spanStart q start)
+
+-- Both prefix tests end at the tool start, including the pipe test for git grep.
+def pipeBefore : Text -> Bool := fun (prefix : Text) => patContains (skipThen (notBehind (literal "|")) (thenSkip (literal "|") (thenSkip (zeroOrMore (oneOf " \t")) textEnd))) prefix
+
+def prefixStart : Text -> Text -> Option Nat := fun (name prefix : Text) => map (fun (hit : Found Unit) => foundStart hit) (patFind (skipThen beforeName (thenSkip (literal name) (thenSkip (oneOrMore hookWhitespace) textEnd))) prefix)
+
+def splitTrail : Text -> Prod Text Text := fun (raw : Text) => option (pair raw "") (fun (hit : Found Unit) => pair (textSlice raw 0 (foundStart hit)) (textSlice raw (foundStart hit) (foundEnd hit))) (patFind (skipThen (oneOrMore hookWhitespace) textEnd) raw)
+
+def inRanges : List (Prod Nat Nat) -> Nat -> Bool := fun (ranges : List (Prod Nat Nat)) (start : Nat) => fold (fun (r : Prod Nat Nat) (rest : Bool) => boolOr rest (boolAnd (intLe (natToInt (first r)) (natToInt start)) (intLt (natToInt start) (natToInt (second r))))) false ranges
+
+-- Store (edit start, end), (git, external, piped) and (original text, trail).
+-- The text starts at the tool, even if the edit starts at git.
+def SpanFlags : Type 0 := Prod Bool (Prod Bool Bool)
+def SpanFields : Type 0 := Prod (Prod Nat Nat) (Prod SpanFlags (Prod Text Text))
+def Occurrence : Type 0 := Prod (Prod Nat Text) (Result Text SpanFields)
+
+def hasStart : Option Nat -> Bool := option false (fun (_ : Nat) => true)
+
+def spanFields : Text -> Text -> Nat -> Nat -> Option Nat -> SpanFields := fun (s prefix : Text) (start endPos : Nat) (git : Option Nat) => pair (pair (option start (fun (pos : Nat) => pos) git) endPos) (pair (pair (hasStart git) (pair (hasStart (prefixStart "xargs" prefix)) (pipeBefore prefix))) (splitTrail (textSlice s start endPos)))
+
+def toolFields : Text -> Text -> Prod Nat Text -> SpanFields := fun (s q : Text) (hit : Prod Nat Text) => (fun (prefix : Text) => spanFields s prefix (first hit) (spanEnd q (first hit)) (boolIf (textEq (second hit) "grep") (prefixStart "git" prefix) none)) (textSlice q 0 (first hit))
+
+-- Keep each failure with its own hit. The caller can process the hits in source order.
+def occurrenceAt : Text -> Text -> List (Prod Nat Nat) -> List (Prod Nat Nat) -> Bool -> Prod Nat Text -> Occurrence := fun (s q : Text) (h b : List (Prod Nat Nat)) (keep : Bool) (hit : Prod Nat Text) => pair hit (boolIf (inRanges h (first hit)) (resErr Text SpanFields "an occurrence lies inside a heredoc body") (boolIf (inRanges b (first hit)) (resErr Text SpanFields "an occurrence lies inside a quoted string") (boolIf (boolAnd keep (boolOr (textEq (second hit) "find") (textEq (second hit) "bfs"))) (resErr Text SpanFields "find uses a predicate fd cannot replace") (resOk Text SpanFields (toolFields s q hit)))))
+
+-- Use the quote mask for both the tool search and KEEP. Do not hide heredocs here.
+def commandSpans : Text -> List Occurrence := fun (s : Text) => (fun (q : Text) => map (occurrenceAt s q (heredocRanges s q) (quotedRanges s) (hasKeep q)) (commandPositions q)) (maskQuotes s)
+
+-- Count code points from the tool start. The terminator is outside the span.
+def lawSpanStops : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["grep|x", "grep;x", "grep\nx", "grep&x", "grep)x", "grep`x"]) [4, 4, 4, 4, 4, 4] := refl
+def lawSpanEnds : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["grep", "grep ", "grep\\", "grep\rx", "grep}x", "grep\n", "grep&"]) [4, 5, 5, 6, 6, 4, 4] := refl
+def lawSpanOffsets : Path (List Nat) (map (spanEnd "é|grep x|sed q") [2, 9]) [8, 14] := refl
+def lawSpanEscapes : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["sed\\|x|y", "sed\\;x;y", "sed\\\nx\ny", "sed\\&x&y", "sed\\)x)y", "sed\\`x`y", "sed\\\\|x"]) [6, 6, 6, 6, 6, 6, 5] := refl
+def lawSpanOpen : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["grep (x|y", "grep $(x;y", "grep \\(x|y", "grep (x\\)|y)z|"]) [9, 10, 8, 13] := refl
+def lawSpanNested : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["sed (a$(b|c);d)z|t", "sed $(a(b;c)&d)z)t", "sed ((a)\nb)&t", "sed $((a|b))|t", "sed (a`b)c|t"]) [16, 16, 11, 12, 6] := refl
+def lawSpanInside : Path (List Nat) (map (spanEnd "grep $(sed q|grep z);x") [0, 7, 13]) [20, 12, 19] := refl
+def lawSpanQuotes : Path (List Nat) (map (fun (s : Text) => spanEnd (maskQuotes s) 0) ["grep 'a|b'&x", "grep \"a;b\"|x", "grep '`|x'|t", "grep \"$(q)|x\";t", "grep 'a|b", "grep \"a|b\\"]) [10, 10, 10, 13, 9, 10] := refl
+def lawSpanQuoteEscapes : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["sed 'a\\'|t", "sed \"a\\\"|b\"|t", "sed \\'x|t", "sed \\\"x|t", "sed \"a\\\"|t", "sed 'a\\|t"]) [8, 11, 7, 7, 10, 9] := refl
+def lawSpanBrace : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["sed $\{x|y}z;t", "sed $\{x`)&}|t", "sed $\{x|t", "sed $\{a$\{b}|c}|t", "sed $\{a\\}|t", "sed \\$\{x|y}", "sed \{x|t"]) [11, 11, 9, 11, 9, 8, 6] := refl
+def lawSpanRedirect : Path (List Nat) (map (fun (q : Text) => spanEnd q 0) ["sed 2>&1|q", "sed 0<&3;q", "sed &>f|q", "sed &>>f|q", "sed >&", "sed <&", "sed &<f", "sed &&q", "sed > &q", "sed \\>&q|"]) [8, 8, 7, 8, 6, 6, 4, 4, 6, 8] := refl
+def lawSpanEndDirect : Path (List Nat) [spanEnd "&x" 0, spanEnd "&&x" 0, spanEnd "&>x" 0, spanEnd ">&x" 1, spanEnd "<&x" 1, spanEnd ">&&x" 1, spanEnd ">&>x" 1, spanEnd "x&y" 1, spanEnd "x&>y" 1, spanEnd "ab" 5] [2, 1, 3, 3, 3, 2, 4, 1, 4, 2] := refl
+
+-- Test the suffix before the tool. Only a space or tab can follow the pipe.
+def lawSpanPipe : Path (List Bool) (map pipeBefore ["", " ", "|", "| ", "x|\t ", "x||", "x|| \t", "x|||", "x| |", "x|\n", "x|\r", "x| ", "x| git "]) [false, false, true, true, true, false, false, false, true, false, false, false, false] := refl
+def lawSpanGitSuffix : Path (List (Option Nat)) (map (prefixStart "git") ["git ", "-git\t", "x git\n ", "git", "xgit ", "égit ", "_git ", "git x ", "git ", "git git ", "𐐀git ", "🙂git "]) [some 0, some 1, some 2, none, none, none, none, none, some 0, some 4, none, some 1] := refl
+def lawSpanXargsSuffix : Path (List (Option Nat)) (map (prefixStart "xargs") ["xargs\t ", ".xargs\n", "xargs", "xargs -0 ", "7xargs ", "字xargs ", "Xargs "]) [some 0, some 1, none, none, none, none, none] := refl
+def lawSpanStrip : Path (List (Prod Text Text)) (map splitTrail ["", "   ", "  sed", "a b  ", "a\t\r \u{1f}", "é🙂　", "x​", "grep \\ "]) [pair "" "", pair "" "   ", pair "  sed" "", pair "a b" "  ", pair "a" "\t\r \u{1f}", pair "é🙂" "　", pair "x​" "", pair "grep \\" " "] := refl
+
+-- Each hit has its own result. Check the hit, edit range, flags, text and trail together.
+def lawSpanNone : Path (List Occurrence) (commandSpans "echo 'a|grep x'") nil := refl
+def lawSpanGit : Path (List Occurrence) (commandSpans "git grep x  | next") [pair (pair 4 "grep") (resOk Text SpanFields (pair (pair 0 12) (pair (pair true (pair false false)) (pair "grep x" "  "))))] := refl
+def lawSpanGitPipe : Path (List Occurrence) (commandSpans "a| git\tgrep 'é|b' \t| sed q") [pair (pair 7 "grep") (resOk Text SpanFields (pair (pair 3 19) (pair (pair true (pair false false)) (pair "grep 'é|b'" " \t")))), pair (pair 21 "sed") (resOk Text SpanFields (pair (pair 21 26) (pair (pair false (pair false true)) (pair "sed q" ""))))] := refl
+def lawSpanGitOther : Path (List Occurrence) (commandSpans "git egrep a;git sed b") [pair (pair 4 "egrep") (resOk Text SpanFields (pair (pair 4 11) (pair (pair false (pair false false)) (pair "egrep a" "")))), pair (pair 16 "sed") (resOk Text SpanFields (pair (pair 16 21) (pair (pair false (pair false false)) (pair "sed b" ""))))] := refl
+def lawSpanExternal : Path (List Occurrence) (commandSpans "x|xargs fgrep x || grep y") [pair (pair 8 "fgrep") (resOk Text SpanFields (pair (pair 8 16) (pair (pair false (pair true false)) (pair "fgrep x" " ")))), pair (pair 19 "grep") (resOk Text SpanFields (pair (pair 19 25) (pair (pair false (pair false false)) (pair "grep y" ""))))] := refl
+def lawSpanWide : Path (Prod (List (Prod Nat Nat)) (List Occurrence)) ((fun (s : Text) => pair (quotedRanges s) (commandSpans s)) "echo 'é🙂|grep z' | sed q") (pair [pair 6 15] [pair (pair 19 "sed") (resOk Text SpanFields (pair (pair 19 24) (pair (pair false (pair false true)) (pair "sed q" ""))))]) := refl
+def lawSpanSubcommands : Path (List Occurrence) (commandSpans "grep $(sed q|grep z);x") [pair (pair 0 "grep") (resOk Text SpanFields (pair (pair 0 20) (pair (pair false (pair false false)) (pair "grep $(sed q|grep z)" "")))), pair (pair 7 "sed") (resOk Text SpanFields (pair (pair 7 12) (pair (pair false (pair false false)) (pair "sed q" "")))), pair (pair 13 "grep") (resOk Text SpanFields (pair (pair 13 19) (pair (pair false (pair false true)) (pair "grep z" ""))))] := refl
+def lawSpanWhitespace : Path (List Occurrence) (commandSpans "x| sed a \r\nbfs x\t") [pair (pair 3 "sed") (resOk Text SpanFields (pair (pair 3 10) (pair (pair false (pair false false)) (pair "sed a" " \r")))), pair (pair 11 "bfs") (resOk Text SpanFields (pair (pair 11 17) (pair (pair false (pair false false)) (pair "bfs x" "\t"))))] := refl
+
+-- Check both ends of each range. Apply the heredoc, quote and KEEP tests in that order.
+def lawSpanMembership : Path (List Bool) (map (inRanges [pair 2 4, pair 6 6, pair 8 9]) [1, 2, 3, 4, 5, 6, 7, 8, 9]) [false, true, true, false, false, false, false, true, false] := refl
+def lawSpanSingleActive : Path (Prod (List (Prod Nat Nat)) (List Occurrence)) ((fun (s : Text) => pair (quotedRanges s) (commandSpans s)) "echo '$(grep a)'") (pair [pair 6 15] [pair (pair 8 "grep") (resErr Text SpanFields "an occurrence lies inside a quoted string")]) := refl
+def lawSpanHere : Path (List Occurrence) (commandSpans "cat <<K\ngrep x\nK\nsed q") [pair (pair 8 "grep") (resErr Text SpanFields "an occurrence lies inside a heredoc body"), pair (pair 17 "sed") (resOk Text SpanFields (pair (pair 17 22) (pair (pair false (pair false false)) (pair "sed q" ""))))] := refl
+def lawSpanHereHidden : Path (List Occurrence) (commandSpans "cat <<Z\necho 'a|grep x' $(q)\nZ") nil := refl
+def lawSpanHereFirst : Path (List Occurrence) (commandSpans "cat <<K\n'$(find -ok)'\nK") [pair (pair 11 "find") (resErr Text SpanFields "an occurrence lies inside a heredoc body")] := refl
+def lawSpanQuoteFirst : Path (List Occurrence) (commandSpans "echo \"$(bfs -ok)\"") [pair (pair 8 "bfs") (resErr Text SpanFields "an occurrence lies inside a quoted string")] := refl
+def lawSpanHereKeep : Path (Prod Text (List Occurrence)) ((fun (s : Text) => pair (second (classifyCommand s)) (commandSpans s)) "find x | cat <<K\nfoo -size\nK") (pair "find" [pair (pair 0 "find") (resErr Text SpanFields "find uses a predicate fd cannot replace")]) := refl
+def lawSpanKeepOrder : Path (List Occurrence) (commandSpans "bfs x|grep y|find -perm") [pair (pair 0 "bfs") (resErr Text SpanFields "find uses a predicate fd cannot replace"), pair (pair 6 "grep") (resOk Text SpanFields (pair (pair 6 12) (pair (pair false (pair false true)) (pair "grep y" "")))), pair (pair 13 "find") (resErr Text SpanFields "find uses a predicate fd cannot replace")] := refl
+def lawSpanUnclosed : Path (List Occurrence) (commandSpans "find '-exec |sed q") [pair (pair 0 "find") (resOk Text SpanFields (pair (pair 0 18) (pair (pair false (pair false false)) (pair "find '-exec |sed q" "")))), pair (pair 13 "sed") (resOk Text SpanFields (pair (pair 13 18) (pair (pair false (pair false true)) (pair "sed q" ""))))] := refl
+
+-- Only a final backslash can stand alone. A quote must close.
+def tokenEscapeOrQuote : Pattern Unit := or escapePair (or spanQuote (thenSkip (literal "\\") textEnd))
+
+def tokenPart : Pattern Unit := or tokenEscapeOrQuote (anyCharExcept (or hookWhitespace (oneOf "'\"\\")))
+
+-- Capture adjacent parts as one word. Keep separators outside the capture.
+def tokenWord : Pattern Text := thenSkip (matched (oneOrMore tokenPart)) (or textEnd (thenSkip hookWhitespace (zeroOrMore hookWhitespace)))
+
+def tokenize : Text -> Result Text (List Text) := fun (body : Text) => option (resErr Text (List Text) "the command span could not be tokenized") (resOk Text (List Text)) (patMatchWhole (skipThen (zeroOrMore hookWhitespace) (zeroOrMore tokenWord)) body)
+
+-- The character test skips the rest of a token if a quote stays open.
+def hasUnquoted : Text -> Text -> Bool := fun (chars token : Text) => patContains (oneOf chars) (patReplaceAll (or tokenEscapeOrQuote unclosedQuote) (fun (_ : Unit) => "") token)
+
+-- Keep the first word until the redirection split. Use only the body.
+def occurrenceTokens : Occurrence -> Result Text (List Text) := fun (hit : Occurrence) => resultBind Text SpanFields (List Text) (second hit) (fun (fields : SpanFields) => tokenize (first (second (second fields))))
+
+-- Keep the spelling of each word, including the tool and the quote marks.
+def lawTokenEmpty : Path (List (Result Text (List Text))) (map tokenize ["", " \t\r\n", "\u{1c} 　"]) [resOk Text (List Text) nil, resOk Text (List Text) nil, resOk Text (List Text) nil] := refl
+def lawTokenQuotedEmpty : Path (Result Text (List Text)) (tokenize " grep  '' \"\" ''\"\"  ") (resOk Text (List Text) ["grep", "''", "\"\"", "''\"\""]) := refl
+def lawTokenFragments : Path (Result Text (List Text)) (tokenize "x'a b'\"c d\"y 'α'β\"γ\" \"a'b\"'c\"d'") (resOk Text (List Text) ["x'a b'\"c d\"y", "'α'β\"γ\"", "\"a'b\"'c\"d'"]) := refl
+def lawTokenWhitespace : Path (Result Text (List Text)) (tokenize "a\u{1f}bc d e f　g​h\t'i j'\n") (resOk Text (List Text) ["a", "b", "c", "d", "e", "f", "g​h", "'i j'"]) := refl
+def lawTokenEscape : Path (Result Text (List Text)) (tokenize "a\\ b c\\\td e\\\nf g\\　h i\\\\ j \\' \\\"") (resOk Text (List Text) ["a\\ b", "c\\\td", "e\\\nf", "g\\　h", "i\\\\", "j", "\\'", "\\\""]) := refl
+def lawTokenFinalSlash : Path (List (Result Text (List Text))) (map tokenize ["\\", "a b\\", "z\\\\\\"]) [resOk Text (List Text) ["\\"], resOk Text (List Text) ["a", "b\\"], resOk Text (List Text) ["z\\\\\\"]] := refl
+def lawTokenDouble : Path (Result Text (List Text)) (tokenize "\"a\\\" b\" \"c\\\\\" \"d\\q\né\"") (resOk Text (List Text) ["\"a\\\" b\"", "\"c\\\\\"", "\"d\\q\né\""]) := refl
+def lawTokenSingle : Path (Result Text (List Text)) (tokenize "'a\\' b 'c\\ d' 'e\nf'") (resOk Text (List Text) ["'a\\'", "b", "'c\\ d'", "'e\nf'"]) := refl
+def lawTokenExpansions : Path (Result Text (List Text)) (tokenize "p$\{a b}q $(c d) $\{x' y 'z}") (resOk Text (List Text) ["p$\{a", "b}q", "$(c", "d)", "$\{x' y 'z}"]) := refl
+def lawTokenOpenSingle : Path (List (Result Text (List Text))) (map tokenize ["'", "a b'c", "'a\\'b'"]) [resErr Text (List Text) "the command span could not be tokenized", resErr Text (List Text) "the command span could not be tokenized", resErr Text (List Text) "the command span could not be tokenized"] := refl
+def lawTokenOpenDouble : Path (List (Result Text (List Text))) (map tokenize ["\"", "a \"b\\\"", "x'y'\"z\\"]) [resErr Text (List Text) "the command span could not be tokenized", resErr Text (List Text) "the command span could not be tokenized", resErr Text (List Text) "the command span could not be tokenized"] := refl
+
+-- Skip quoted text and escapes. A bare match before an open quote still counts.
+def lawUnquotedAngles : Path (List Bool) (map (hasUnquoted "><") ["", "a>b", "<", "x'<y>'z", "x\"<y>\"z", "a\\<b\\>c", "\\\\>", "'<'x>", "\"\\\">\"", "'\\'>", "$\{a>b}"]) [false, true, true, false, false, false, true, true, false, true, true] := refl
+def lawUnquotedOpen : Path (List Bool) (map (hasUnquoted "><") ["'a>b", "\"a<b", "\"a\\\"<", "x>'a", "x<\"b", "'x'\"<", "\\'a>"]) [false, false, false, true, true, false, true] := refl
+def lawUnquotedSyntax : Path (List Bool) (map (hasUnquoted "'\"\\") ["\\", "\\x", "\\'", "\"'\"", "'\"'", "'open", "\"open\\"]) [false, false, false, false, false, false, false] := refl
+def lawUnquotedPath : Path (List Bool) (map (hasUnquoted "*?[") ["*x", "x?", "[ab]", "]", "\\*", "'?'", "\"[ab]\"", "'x'*"]) [true, true, true, false, false, false, false, true] := refl
+def lawUnquotedSet : Path (List Bool) (map (fun (chars : Text) => hasUnquoted chars "猫'λ'\\π") ["", "λπ", "猫", "π猫"]) [false, false, true, true] := refl
+
+-- Use the original body. Keep earlier span errors and later token errors local.
+def lawTokenSpan : Path (List (Result Text (List Text))) (map occurrenceTokens (commandSpans "git grep 'a|b' '' x\\  | sed \"q")) [resOk Text (List Text) ["grep", "'a|b'", "''", "x\\"], resErr Text (List Text) "the command span could not be tokenized"] := refl
+def lawTokenSpanErrors : Path (List (Result Text (List Text))) (map occurrenceTokens (commandSpans "cat <<K\ngrep x\nK\necho \"$(sed q)\"|find -perm")) [resErr Text (List Text) "an occurrence lies inside a heredoc body", resErr Text (List Text) "an occurrence lies inside a quoted string", resErr Text (List Text) "find uses a predicate fd cannot replace"] := refl
+
+-- A quoted literal has one fragment. Double quotes allow no escapes here.
+def quotedLiteral : Pattern Text := or (skipThen (literal "'") (thenSkip (matched singleBody) (literal "'"))) (skipThen (literal "\"") (thenSkip (matched (zeroOrMore (anyCharExcept (oneOf "\"$`\\")))) (literal "\"")))
+
+-- A bare glob allows four more characters than a plain literal.
+def globMeta : Text := "$`\\\"'\{}~|&;<>!#()"
+
+def literalWith : Text -> Text -> Option Text := fun (meta token : Text) => patMatchWhole (or quotedLiteral (matched (oneOrMore (anyCharExcept (oneOf meta))))) token
+
+def tokenLiteral : Text -> Option Text := literalWith (textConcat globMeta "*?[]")
+
+def globLiteral : Text -> Option Text := literalWith globMeta
+
+def tokenLiterals : Text -> Prod (Option Text) (Option Text) := fun (token : Text) => pair (tokenLiteral token) (globLiteral token)
+
+-- Check the ordinary and glob readings of the same token.
+def lawLiteralEmpty : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["", "''", "\"\""]) [pair none none, pair (some "") (some ""), pair (some "") (some "")] := refl
+def lawLiteralBare : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["-é:1,+/@%=.^_", "字🙂", " \t\n"]) [pair (some "-é:1,+/@%=.^_") (some "-é:1,+/@%=.^_"), pair (some "字🙂") (some "字🙂"), pair (some " \t\n") (some " \t\n")] := refl
+def lawLiteralSingle : Path (Prod (Option Text) (Option Text)) (tokenLiterals "'$`\"\\ *?[]<>'") (pair (some "$`\"\\ *?[]<>") (some "$`\"\\ *?[]<>")) := refl
+def lawLiteralDouble : Path (Prod (Option Text) (Option Text)) (tokenLiterals "\"é ' *?[]\n<>&\"") (pair (some "é ' *?[]\n<>&") (some "é ' *?[]\n<>&")) := refl
+def lawLiteralQuoteEdges : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["'", "\"", "'a", "a\"", "'a\"", "\"a'"]) [pair none none, pair none none, pair none none, pair none none, pair none none, pair none none] := refl
+def lawLiteralFragments : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["'a''b'", "\"a\"\"b\"", "a'b'", "'a'\"b\"", "\"a\"b", "a\\ b"]) [pair none none, pair none none, pair none none, pair none none, pair none none, pair none none] := refl
+def lawLiteralInQuotes : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["'a'b'", "\"a\"b\"", "\"a$b\"", "\"a`b\"", "\"a\\b\""]) [pair none none, pair none none, pair none none, pair none none, pair none none] := refl
+def lawLiteralGlobs : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["*.rs", "?", "[", "]", "--include=[a-z]?*"]) [pair none (some "*.rs"), pair none (some "?"), pair none (some "["), pair none (some "]"), pair none (some "--include=[a-z]?*")] := refl
+def lawLiteralBareSyntax : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["x$y", "x`y", "x\\y", "x\"y", "x'y", "x\{y", "x}y", "x(y", "x)y"]) [pair none none, pair none none, pair none none, pair none none, pair none none, pair none none, pair none none, pair none none, pair none none] := refl
+def lawLiteralBareControl : Path (List (Prod (Option Text) (Option Text))) (map tokenLiterals ["x~y", "x|y", "x&y", "x;y", "x<y", "x>y", "x!y", "x#y", "*.x$y"]) [pair none none, pair none none, pair none none, pair none none, pair none none, pair none none, pair none none, pair none none, pair none none] := refl
+
+-- A descriptor can use only ASCII digits. The end test permits one final LF.
+def descriptorOp : Pattern Unit := skipThen (zeroOrMore (inRange "0" "9")) (or (literal ">>") (oneOf "><"))
+
+def redirectionEnd : Pattern Unit := skipThen (optional (literal "\n")) textEnd
+
+def descriptorMove : Pattern Unit := skipThen descriptorOp (skipThen (literal "&") (skipThen (oneOrMore (inRange "0" "9")) (skipThen (optional (literal "-")) redirectionEnd)))
+
+def bareRedirection : Pattern Unit := thenSkip (or (or (literal "&>>") (literal "&>")) descriptorOp) redirectionEnd
+
+-- After the bare test, the second > can itself satisfy the lookahead.
+def attachedRedirection : Pattern Unit := thenSkip (or (literal "&>") (skipThen (zeroOrMore (inRange "0" "9")) (oneOf "><"))) (ahead (anyCharExcept hookWhitespace))
+
+-- Only a bare operator takes the next word as its target.
+def takesTarget : Pattern Bool := or (skipThen descriptorMove (patPure false)) (or (skipThen bareRedirection (patPure true)) (skipThen attachedRedirection (patPure false)))
+
+def processSubstitution : Pattern Unit := skipThen textStart (thenSkip (oneOf "<>") (literal "("))
+
+def ArgumentLists : Type 0 := Prod (List Text) (List Text)
+def ArgumentResult : Type 0 := Result Text ArgumentLists
+def emptyArguments : ArgumentLists := pair nil nil
+
+def addArgument : Text -> ArgumentResult -> ArgumentResult := fun (word : Text) => resultMap Text ArgumentLists ArgumentLists (fun (parts : ArgumentLists) => pair (cons word (first parts)) (second parts))
+
+def addRedirection : Text -> ArgumentResult -> ArgumentResult := fun (word : Text) => resultMap Text ArgumentLists ArgumentLists (fun (parts : ArgumentLists) => pair (first parts) (cons word (second parts)))
+
+-- The first result reads the suffix normally. The second treats its first
+-- word as a target, even if that word alone would cause a failure.
+def splitWord : Text -> Prod ArgumentResult ArgumentResult -> ArgumentResult := fun (word : Text) (rest : Prod ArgumentResult ArgumentResult) => boolIf (patContains processSubstitution word) (resErr Text ArgumentLists "argument is a process substitution") (option (boolIf (hasUnquoted "><" word) (resErr Text ArgumentLists "argument carries an inline redirection") (addArgument word (first rest))) (fun (op : Found Bool) => addRedirection word (boolIf (foundValue op) (second rest) (first rest))) (patMatchPrefix takesTarget word))
+
+def splitStep : Text -> Prod ArgumentResult ArgumentResult -> Prod ArgumentResult ArgumentResult := fun (word : Text) (rest : Prod ArgumentResult ArgumentResult) => pair (splitWord word rest) (addRedirection word (first rest))
+
+-- A final bare operator has no target. Both empty suffixes succeed.
+def splitRedirections : List Text -> ArgumentResult := fun (words : List Text) => first (fold splitStep (pair (resOk Text ArgumentLists emptyArguments) (resOk Text ArgumentLists emptyArguments)) words)
+
+-- Keep the full suffix and its tail. Drop only the command word.
+def afterTool : List Text -> List Text := fun (words : List Text) => second (fold (fun (word : Text) (rest : Prod (List Text) (List Text)) => pair (cons word (first rest)) (first rest)) emptyArguments words)
+
+def occurrenceArguments : Occurrence -> ArgumentResult := fun (hit : Occurrence) => resultBind Text (List Text) ArgumentLists (occurrenceTokens hit) (fun (words : List Text) => splitRedirections (afterTool words))
+
+-- The splitter receives only the words after the tool.
+def lawSplitEmpty : Path (Result Text (Prod (List Text) (List Text))) (splitRedirections nil) (resOk Text (Prod (List Text) (List Text)) (pair nil nil)) := refl
+def lawSplitArgs : Path (Result Text ArgumentLists) (splitRedirections ["a", "-n", "''", "a", "x\\ y", "*.z", "$v", "&"]) (resOk Text ArgumentLists (pair ["a", "-n", "''", "a", "x\\ y", "*.z", "$v", "&"] nil)) := refl
+def lawSplitOrder : Path (Result Text ArgumentLists) (splitRedirections ["x", "2>log", "y", "<", "'a b'", "z", ">>", "out", "x", "2>log"]) (resOk Text ArgumentLists (pair ["x", "y", "z", "x"] ["2>log", "<", "'a b'", ">>", "out", "2>log"])) := refl
+def lawSplitDescriptors : Path (Result Text ArgumentLists) (splitRedirections ["2>&1", "a", "<&4", "b", "8<&03-", "c", "0>>&5-", "d", ">&02", "e"]) (resOk Text ArgumentLists (pair ["a", "b", "c", "d", "e"] ["2>&1", "<&4", "8<&03-", "0>>&5-", ">&02"])) := refl
+def lawSplitBare : Path (Result Text ArgumentLists) (splitRedirections ["a", ">", "b", "03>>", "c", "1<", "d", "e", ">"]) (resOk Text ArgumentLists (pair ["a", "e"] [">", "b", "03>>", "c", "1<", "d", ">"])) := refl
+def lawSplitBareLast : Path (List (Result Text ArgumentLists)) (map splitRedirections [["0<"], [">>"], ["&>"], ["&>>"]]) [resOk Text ArgumentLists (pair nil ["0<"]), resOk Text ArgumentLists (pair nil [">>"]), resOk Text ArgumentLists (pair nil ["&>"]), resOk Text ArgumentLists (pair nil ["&>>"])] := refl
+def lawSplitAttached : Path (Result Text ArgumentLists) (splitRedirections ["a", "<in", ">>x", "23>y", "2>>z", ">\"q r\"", ">\\ ", "9>(p)", "<<<", "<>", "b"]) (resOk Text ArgumentLists (pair ["a", "b"] ["<in", ">>x", "23>y", "2>>z", ">\"q r\"", ">\\ ", "9>(p)", "<<<", "<>"])) := refl
+def lawSplitAmp : Path (Result Text ArgumentLists) (splitRedirections ["&>", "x", "u", "&>>", "y", "v", "&>a", "w", "&>>b", ">&-", "z"]) (resOk Text ArgumentLists (pair ["u", "v", "w", "z"] ["&>", "x", "&>>", "y", "&>a", "&>>b", ">&-"])) := refl
+def lawSplitProtected : Path (Result Text ArgumentLists) (splitRedirections ["'<(x)'", "\">y\"", "a'>'b", "a\"<\"b", "\\<f", "x\\>y", "q\\<\\>"]) (resOk Text ArgumentLists (pair ["'<(x)'", "\">y\"", "a'>'b", "a\"<\"b", "\\<f", "x\\>y", "q\\<\\>"] nil)) := refl
+def lawSplitTarget : Path (Result Text ArgumentLists) (splitRedirections [">", "<(p)", "a", "<", "x>y", "b", "2>>", ">", "c", "&>", ">(q)", "d"]) (resOk Text ArgumentLists (pair ["a", "b", "c", "d"] [">", "<(p)", "<", "x>y", "2>>", ">", "&>", ">(q)"])) := refl
+
+-- The first failure wins. A process substitution must start the word.
+def lawSplitProcessFirst : Path (Result Text ArgumentLists) (splitRedirections ["a", "<(x)", "b>c"]) (resErr Text ArgumentLists "argument is a process substitution") := refl
+def lawSplitProcessOutput : Path (Result Text ArgumentLists) (splitRedirections ["2>&1", ">("]) (resErr Text ArgumentLists "argument is a process substitution") := refl
+def lawSplitInlineFirst : Path (Result Text ArgumentLists) (splitRedirections ["a", "x<(p)", ">(q)"]) (resErr Text ArgumentLists "argument carries an inline redirection") := refl
+def lawSplitInlineOutput : Path (Result Text ArgumentLists) (splitRedirections ["a'>'b>c"]) (resErr Text ArgumentLists "argument carries an inline redirection") := refl
+def lawSplitBadPrefixes : Path (List (Result Text ArgumentLists)) (map splitRedirections [["&<x"], ["2&>x"], ["３>z"], ["x\\<>y"]]) [resErr Text ArgumentLists "argument carries an inline redirection", resErr Text ArgumentLists "argument carries an inline redirection", resErr Text ArgumentLists "argument carries an inline redirection", resErr Text ArgumentLists "argument carries an inline redirection"] := refl
+def lawSplitNoTargetPrefix : Path (List (Result Text ArgumentLists)) (map splitRedirections [["> x"], ["&>\t"], ["2<\u{1c}y"], ["< z"]]) [resErr Text ArgumentLists "argument carries an inline redirection", resErr Text ArgumentLists "argument carries an inline redirection", resErr Text ArgumentLists "argument carries an inline redirection", resErr Text ArgumentLists "argument carries an inline redirection"] := refl
+def lawSplitShortPrefix : Path (Result Text ArgumentLists) (splitRedirections [">> x", "a", "&>>\t", "b", "2>> ", "c", ">​", "d"]) (resOk Text ArgumentLists (pair ["a", "b", "c", "d"] [">> x", "&>>\t", "2>> ", ">​"])) := refl
+def lawSplitFinalLF : Path (Result Text ArgumentLists) (splitRedirections [">\n", "x", "y", "2>&1\n", "z", "&>>\n", "t"]) (resOk Text ArgumentLists (pair ["y", "z"] [">\n", "x", "2>&1\n", "&>>\n", "t"])) := refl
+
+-- Skip just the first word. Each span keeps its own result.
+def lawSplitSpans : Path (List (Result Text ArgumentLists)) (map occurrenceArguments (commandSpans "git grep 'a|b' '' 2>log x\\ y < in  | sed q &>> out | grep")) [resOk Text ArgumentLists (pair ["'a|b'", "''", "x\\ y"] ["2>log", "<", "in"]), resOk Text ArgumentLists (pair ["q"] ["&>>", "out"]), resOk Text ArgumentLists (pair nil nil)] := refl
+def lawSplitSpanErrors : Path (List (Result Text ArgumentLists)) (map occurrenceArguments (commandSpans "grep <(p) | sed a>b | grep > <(q) keep | sed \"q")) [resErr Text ArgumentLists "argument is a process substitution", resErr Text ArgumentLists "argument carries an inline redirection", resOk Text ArgumentLists (pair ["keep"] [">", "<(q)"]), resErr Text ArgumentLists "the command span could not be tokenized"] := refl
+def lawSplitPriorErrors : Path (List (Result Text ArgumentLists)) (map occurrenceArguments (commandSpans "cat <<K\ngrep x>y\nK\necho \"$(sed q)\"|find -perm <(x)")) [resErr Text ArgumentLists "an occurrence lies inside a heredoc body", resErr Text ArgumentLists "an occurrence lies inside a quoted string", resErr Text ArgumentLists "find uses a predicate fd cannot replace"] := refl
+
+-- Test only for a first hit. Keep each local result for the caller.
+def requireOccurrences : List Occurrence -> Result Text (List Occurrence) := fun (hits : List Occurrence) => option (resErr Text (List Occurrence) "no command-position occurrence was located") (fun (_ : Occurrence) => resOk Text (List Occurrence) hits) (listGet hits 0)
+
+-- Select the function before the scan. Only a block on C needs hits on Q.
+def blockedOccurrences : Text -> Result Text (List Occurrence) := fun (s : Text) => boolIf (textEq (second (classifyCommand s)) "allow") (fun (_ : Text) => resErr Text (List Occurrence) "command is not blocked") (fun (cmd : Text) => requireOccurrences (commandSpans cmd)) s
+
+-- An allow on C wins with no hit, with a hidden hit, and with KEEP.
+def lawBlockedAllow : Path (List (Result Text (List Occurrence))) (map blockedOccurrences ["echo x", "cat <<'END'\ngrep x\nEND", "find a | echo -size", "bfs a -deleteExtra"]) [resErr Text (List Occurrence) "command is not blocked", resErr Text (List Occurrence) "command is not blocked", resErr Text (List Occurrence) "command is not blocked", resErr Text (List Occurrence) "command is not blocked"] := refl
+
+-- C restores the quoted text in this body. Q still masks the hit.
+def lawBlockedNoHit : Path (Result Text (List Occurrence)) (blockedOccurrences "cat <<Z\necho 'a|grep x' $(q)\nZ") (resErr Text (List Occurrence) "no command-position occurrence was located") := refl
+
+-- KEEP on Q can refuse a traversal even when C blocks it.
+def lawBlockedHereKeep : Path (Result Text (List Occurrence)) (blockedOccurrences "find x | cat <<K\nfoo -size\nK") (resOk Text (List Occurrence) [pair (pair 0 "find") (resErr Text SpanFields "find uses a predicate fd cannot replace")]) := refl
+
+-- The later tool sets the label. Keep all hits in source order.
+def lawBlockedOrder : Path (Prod Text (Result Text (List Occurrence))) ((fun (s : Text) => pair (second (classifyCommand s)) (blockedOccurrences s)) "bfs x|grep y|find -perm") (pair "grep" (resOk Text (List Occurrence) [pair (pair 0 "bfs") (resErr Text SpanFields "find uses a predicate fd cannot replace"), pair (pair 6 "grep") (resOk Text SpanFields (pair (pair 6 12) (pair (pair false (pair false true)) (pair "grep y" "")))), pair (pair 13 "find") (resErr Text SpanFields "find uses a predicate fd cannot replace")])) := refl
+
+-- Only the caller selects a local error after it processes each earlier hit.
+def lawBlockedLocal : Path (Result Text (List ArgumentResult)) (resultMap Text (List Occurrence) (List ArgumentResult) (map occurrenceArguments) (blockedOccurrences "find a|sed x>y|grep <(p)|sed 'q")) (resOk Text (List ArgumentResult) [resOk Text ArgumentLists (pair ["a"] nil), resErr Text ArgumentLists "argument carries an inline redirection", resErr Text ArgumentLists "argument is a process substitution", resErr Text ArgumentLists "the command span could not be tokenized"]) := refl
+def lawBlockedGuards : Path (Result Text (List ArgumentResult)) (resultMap Text (List Occurrence) (List ArgumentResult) (map occurrenceArguments) (blockedOccurrences "sed q|cat <<K\n'$(find -ok)'\nK\necho \"$(bfs -ok)\"|find -perm <(x)")) (resOk Text (List ArgumentResult) [resOk Text ArgumentLists (pair ["q"] nil), resErr Text ArgumentLists "an occurrence lies inside a heredoc body", resErr Text ArgumentLists "an occurrence lies inside a quoted string", resErr Text ArgumentLists "find uses a predicate fd cannot replace"]) := refl
+
+-- Read one PreToolUse document. Only the label from the original command
+-- controls the decision. The rewrite parser can see different commands.
+def toolReason : Text -> Text := fun (tool : Text) => "Blocked by your global errgrep/sd policy (PreToolUse hook): this command invokes `{tool}` in command position. Use `errgrep` (compiled errand-lang search and --lines/--fields helper at ~/.local/bin/errgrep) instead of grep/rg/awk, and `sd` instead of sed. `sd` uses Rust-regex syntax: capture groups are $1/$\{1}, there is no s/// wrapper, and it replaces the whole match literally. For editing a single known file, prefer the Edit tool over sd. If grep/sed is genuinely unavoidable here, the user can run it manually to bypass this hook."
+
+def traversalReason : Text := "Blocked by your rg/sd/fd token policy (PreToolUse hook): this runs `find`/`bfs` for plain name/type/path traversal, which in this shell does NOT honor .gitignore and walks target/, .lake/, .git/ (a token bomb on your repos). Use `fd` (installed, gitignore-aware) instead: bare `find .` -> `fd`; `find . -type f` -> `fd -t f`; `find . -type d` -> `fd -t d`; `find . -name '*.rs'` -> `fd -e rs` (or `fd '<regex>'`); `find DIR -name X` -> `fd X DIR`. fd hides dotfiles and ignored paths by default, so add -H/-I/-u for find-parity when you need them. find runs untouched for the predicates fd can't cleanly do (-delete, -perm, -exec, -inum, -links, -printf, and time/size/owner/empty filters). If find is genuinely required here, run it manually to bypass this hook."
+
+-- Match the field order, spaces and final LF of the frozen hook.
+def hookDenyBytes : Text -> Bytes := fun (reason : Text) => textToBytes "\{\"hookSpecificOutput\": \{\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": {jsonPrint (jsonText reason)}}}\n"
+
+def hookLabel : Text -> Bytes := fun (label : Text) => boolIf (textEq label "allow") b"" (hookDenyBytes (boolIf (textEq label "find") traversalReason (toolReason label)))
+
+def hookCommand : Text -> Bytes := fun (s : Text) => hookLabel (second (classifyCommand s))
+
+-- The reference reader accepts three more values. Check the error
+-- position before a retry. The longest spelling has nine characters.
+def hookConstant : Pattern Unit := or (literal "NaN") (or (literal "-Infinity") (literal "Infinity"))
+
+def hookConstantAt : Text -> Nat -> Bool := fun (s : Text) (pos : Nat) => option false (fun (_ : Found Unit) => true) (patMatchPrefix hookConstant (textSlice s pos (offsetBy pos 9)))
+
+-- A constant, a repeated key or a lone surrogate can cause the first
+-- error. Handle all three in one retry. Check the whole document again.
+def hookNeedsRetry : Text -> JsonErr -> Bool := fun (s : Text) (e : JsonErr) => fold (hookConstantAt s) (fun (_ : Nat) => false) (fun (_ : Nat) => false) (fun (_ : Nat) => false) (fun (_ : Nat) => true) (fun (_ : Nat) => false) (hookConstantAt s) (fun (_ : Nat) => true) (fun (_ : Nat) => false) e
+
+-- Match all four hex digits. Leave incomplete escapes for the reader.
+def hookHex : Pattern Unit := oneOf "0123456789abcdefABCDEF"
+
+def hookSurrogate : Text -> Pattern Unit := fun (digits : Text) => skipThen (literal "\\u") (skipThen (oneOf "dD") (skipThen (oneOf digits) (skipThen hookHex hookHex)))
+
+def hookHigh : Pattern Unit := hookSurrogate "89abAB"
+
+def hookLow : Pattern Unit := hookSurrogate "cdefCDEF"
+
+-- Copy pairs first. Consume other escapes as units to protect a quoted
+-- backslash. Like a lone surrogate, U+FFFD is one non-word character,
+-- outside the space and delimiter sets. Only the classifier uses it.
+def hookEscape : Pattern Text := or (matched (skipThen hookHigh hookLow)) (or (skipThen (or hookHigh hookLow) (patPure "\\ufffd")) (matched escapePair))
+
+def hookEscapes : Text -> Text := fun (s : Text) => option s (fun (_ : Nat) => patReplaceAll hookEscape (fun (t : Text) => t) s) (textFind "\\u" s)
+
+def hookWs : Pattern Unit := skipThen (zeroOrMore (oneOf " \t\r\n")) (patPure unit)
+
+def hookPlain : Pattern Unit := skipThen (zeroOrMore (anyCharExcept (oneOf "\"\\"))) (patPure unit)
+
+def hookQuoted : Pattern Unit := thenSkip (literal "\"") (thenSkip (skipThen hookPlain (zeroOrMore (skipThen escapePair hookPlain))) (literal "\""))
+
+-- Scan complete strings as matched slices. A following gap starting with
+-- optional JSON space and a colon identifies an object key.
+def hookString : Pattern Text := matched hookQuoted
+
+def hookColonAfter : Text -> Bool := fun (g : Text) => boolIf (textStartsWith ":" g) true (boolIf (containsText ":" g) (option false (fun (_ : Found Unit) => true) (patMatchPrefix (skipThen hookWs (literal ":")) g)) false)
+
+-- Replace constants only outside strings. Like a number, null is
+-- neither an object nor a string. It cannot join a number or exponent.
+def hookHasConstant : Text -> Bool := fun (s : Text) => boolOr (containsText "NaN" s) (containsText "Infinity" s)
+
+def hookGap : Text -> Text := fun (s : Text) => boolIf (hookHasConstant s) (patReplaceAll hookConstant (fun (_ : Unit) => "null")) (fun (t : Text) => t) s
+
+-- Prefix every key with its opening quote position and a colon. The
+-- positions are unique. The reader still checks all values and syntax.
+def hookTagHit : Found Text -> Bool -> Text := fun (hit : Found Text) (isKey : Bool) => (fun (raw : Text) => boolIf isKey (textConcat "\"{intToText (natToInt (foundStart hit))}:" (hookEscapes (textSlice raw 1 (textByteLen raw)))) (hookEscapes raw)) (foundValue hit)
+
+def hookTagEmpty : List Text := nil
+
+def hookTagPiece : Piece Text -> Prod Bool (List Text) -> Prod Bool (List Text) := fun (p : Piece Text) (st : Prod Bool (List Text)) => fold (fun (g : Text) => pair (hookColonAfter g) (cons (hookGap g) (second st))) (fun (hit : Found Text) => pair false (cons (hookTagHit hit (first st)) (second st))) p
+
+def hookTagged : Text -> Text := fun (s : Text) => textJoin "" (second (fold hookTagPiece (pair false hookTagEmpty) (patScan hookString s)))
+
+-- A key starts after the opening brace, so zero cannot be a key position.
+-- Match the decoded name after the first colon, then compare positions.
+def hookPosition : Text -> Text -> Int := fun (name key : Text) => option 0 (fun (sep : Nat) => boolIf (textEq name (textSlice key (offsetBy sep 1) (textLen key))) (option 0 (fun (pos : Int) => pos) (textToInt (textSlice key 0 sep))) 0) (textFind ":" key)
+
+def hookLater : Int -> Json -> Prod Int (Option Json) -> Prod Int (Option Json) := fun (pos : Int) (v : Json) (prev : Prod Int (Option Json)) => boolIf (intLt (first prev) pos) (pair pos (some v)) prev
+
+def hookMissing : Option Json := none
+
+def hookLast : Json -> Text -> Option Json := fun (j : Json) (name : Text) => option hookMissing (fun (obj : Map Text Json) => second (mapFold (fun (key : Text) (v : Json) => hookLater (hookPosition name key) v) (pair 0 hookMissing) obj)) (jsonAsObject j)
+
+def HookField : Type 0 := Json -> Text -> Option Json
+
+def hookInput : HookField -> Json -> Bytes := fun (field : HookField) (input : Json) => option b"" (fun (v : Json) => option b"" hookCommand (jsonAsText v)) (field input "command")
+
+def hookObject : HookField -> Json -> Bytes := fun (field : HookField) (root : Json) => boolIf (option false (fun (v : Json) => option false (textEq "Bash") (jsonAsText v)) (field root "tool_name")) (fun (j : Json) => option b"" (hookInput field) (field j "tool_input")) (fun (_ : Json) => b"") root
+
+-- A valid non-object stops the reference hook with exit 1.
+def hookRoot : HookField -> Json -> Prod Nat Bytes := fun (field : HookField) (root : Json) => option (pair 1 b"") (fun (_ : Map Text Json) => pair 0 (hookObject field root)) (jsonAsObject root)
+
+-- Keep the key rule with the result. Each part can need its own retry.
+def HookValue : Type 0 := Prod Bool Json
+
+def hookRetry : Text -> Result JsonErr HookValue := fun (s : Text) => resultMap JsonErr Json HookValue (fun (j : Json) => pair true j) (jsonParse (hookTagged s))
+
+def hookReadValue : Text -> Result JsonErr HookValue := fun (s : Text) => resultCase JsonErr Json (Result JsonErr HookValue) (fun (e : JsonErr) => boolIf (hookNeedsRetry s e) hookRetry (fun (_ : Text) => resErr JsonErr HookValue e) s) (fun (j : Json) => resOk JsonErr HookValue (pair false j)) (jsonParse s)
+
+def hookValueReply : HookValue -> Prod Nat Bytes := fun (v : HookValue) => hookRoot (boolIf (first v) hookLast jsonField) (second v)
+
+def hookOtherError : Nat -> Bool := fun (_ : Nat) => false
+
+def hookDepthError : JsonErr -> Bool := fun (e : JsonErr) => fold hookOtherError hookOtherError hookOtherError hookOtherError hookOtherError hookOtherError hookOtherError hookOtherError (fun (_ : Nat) => true) e
+
+-- With the fixed environment, the frozen hook accepts 130775 open containers, including the root.
+-- The strict reader accepts 512. Read from right to left. At each
+-- multiple of 512, save the parent suffix and start a new part.
+def HookParents : Type 0 := Map Int (List Text)
+
+def HookPart : Type 0 := Prod Int (Prod (List Text) HookParents)
+
+def hookInvalid : Option HookPart := none
+
+def hookPart : Int -> List Text -> HookParents -> Option HookPart := fun (depth : Int) (parts : List Text) (parents : HookParents) => some (pair depth (pair parts parents))
+
+def hookBase : HookParents -> Int := fun (parents : HookParents) => intMul 512 (natToInt (mapSize parents))
+
+-- A run can include the first key of each object and JSON whitespace.
+-- Keep quoted brackets in the string. The reader checks keys and escapes.
+def hookClosing : Pattern Unit := oneOf "]}"
+
+def hookCloseSpaced : Pattern Unit := thenSkip hookClosing hookWs
+
+def hookArrSpaced : Pattern Unit := thenSkip (literal "[") hookWs
+
+def hookObjWithKey : Pattern Unit := thenSkip (literal "\{") (skipThen hookWs (thenSkip hookQuoted (skipThen hookWs (thenSkip (literal ":") hookWs))))
+
+def hookSingleOpen : Pattern Unit := thenSkip (or (literal "[") (thenSkip (literal "\{") (skipThen hookWs (optional (thenSkip hookQuoted (skipThen hookWs (literal ":"))))))) hookWs
+
+def hookNonMark : Pattern Unit := skipThen (oneOrMore (anyCharExcept (oneOf "[]\{}\""))) (patPure unit)
+
+-- Each run goes in one direction and crosses at most one cut.
+-- Store one hit per full block of brackets. Use shorter runs for
+-- spaced marks and for openings that include object keys.
+def hookDrop : Pattern (List Unit) -> Pattern Unit := fun (p : Pattern (List Unit)) => skipThen p (patPure unit)
+
+def hookCloseRun : Pattern Unit := or (hookDrop (exactly 512 hookClosing)) (or (hookDrop (exactly 32 hookCloseSpaced)) (or (hookDrop (between 2 511 hookClosing)) hookCloseSpaced))
+
+def hookOpenRun : Pattern Unit := or (hookDrop (exactly 512 (literal "["))) (or (hookDrop (exactly 32 hookArrSpaced)) (or (hookDrop (exactly 32 hookObjWithKey)) (or (hookDrop (between 2 511 (literal "["))) hookSingleOpen)))
+
+def hookMark : Pattern Text := matched (or hookNonMark (or hookCloseRun (or hookOpenRun hookQuoted)))
+
+def hookHasWs : Text -> Bool := fun (s : Text) => boolOr (containsText " " s) (boolOr (containsText "\t" s) (boolOr (containsText "\r" s) (containsText "\n" s)))
+
+def hookStripWs : Text -> Text := fun (s : Text) => boolIf (hookHasWs s) (textReplace " " "" (textReplace "\t" "" (textReplace "\r" "" (textReplace "\n" "" s)))) s
+
+def hookCloseCount : Text -> Int := fun (s : Text) => natToInt (textByteLen (hookStripWs s))
+
+def hookQuoteCount : Text -> Int := fun (s : Text) => (fun (clean : Text) => intSub (natToInt (textByteLen clean)) (natToInt (textByteLen (textReplace "\"" "" clean)))) (boolIf (containsText "\\" s) (textReplace "\\\"" "" (textReplace "\\\\" "" s)) s)
+
+def hookOpenCount : Text -> Int := fun (s : Text) => boolIf (containsText "\"" s) (boolIf (intEq (hookQuoteCount s) 64) 32 1) (natToInt (textByteLen (hookStripWs s)))
+
+def hookMarkDelta : Text -> Int := fun (s : Text) => boolIf (boolOr (textStartsWith "]" s) (textStartsWith "}" s)) (hookCloseCount s) (boolIf (boolOr (textStartsWith "[" s) (textStartsWith "\{" s)) (intNeg (hookOpenCount s)) 0)
+
+-- Count full blocks, the last single marks and a quoted pair.
+def lawHookMarkRuns : Path (List (Found (Prod Text Int))) (map (fun (h : Found Text) => found (foundStart h) (foundEnd h) (pair (foundValue h) (hookMarkDelta (foundValue h)))) (patFindAll hookMark "{sampleScanBlock "[["}[\"[]\"{sampleScanBlock "]}"}]")) [found 0 512 (pair (sampleScanBlock "[[") (intNeg 512)), found 512 513 (pair "[" (intNeg 1)), found 513 517 (pair "\"[]\"" 0), found 517 1029 (pair (sampleScanBlock "]}") 512), found 1029 1030 (pair "]" 1)] := refl
+
+-- Count from the left to split the one run that crosses a boundary.
+-- Use a direct slice when every byte in the run is one single-byte bracket.
+def hookCut : Pattern Unit -> Int -> Int -> Text -> (Text -> Text -> Option HookPart) -> Option HookPart := fun (p : Pattern Unit) (total count : Int) (s : Text) (use : Text -> Text -> Option HookPart) => option hookInvalid (fun (n : Nat) => boolIf (intEq count 0) (use "" s) (boolIf (intEq total (natToInt (textByteLen s))) (use (textSlice s 0 n) (textSlice s n (textByteLen s))) (option hookInvalid (fun (hit : Found (List Unit)) => use (textSlice s 0 (foundEnd hit)) (textSlice s (foundEnd hit) (textByteLen s))) (patMatchPrefix (exactly n p) s)))) (intToNat count)
+
+def hookSave : Int -> Int -> List Text -> HookParents -> Text -> Text -> Option HookPart := fun (d base : Int) (parts : List Text) (parents : HookParents) (left right : Text) => hookPart d [left] (mapInsert parents base (cons right parts))
+
+-- Only a complete, valid child can become null. It is below every
+-- field the hook reads. The parent reader still checks its position.
+def hookPartValid : Text -> Bool := fun (s : Text) => option (fun (t : Text) => resultCase JsonErr HookValue Bool (fun (_ : JsonErr) => false) (fun (_ : HookValue) => true) (hookReadValue t)) (fun (_ : Json) (_ : Text) => true) (jsonDecode s) s
+
+def hookRestore : Int -> Int -> List Text -> HookParents -> Text -> Text -> Option HookPart := fun (d base : Int) (parts : List Text) (parents : HookParents) (left right : Text) => boolIf (hookPartValid (textJoin "" (cons right parts))) (fun (ps : HookParents) => option hookInvalid (fun (suffix : List Text) => hookPart d (cons left (cons "null" suffix)) (mapDelete ps base)) (mapLookup ps base)) (fun (_ : HookParents) => hookInvalid) parents
+
+def hookDepthLimit : Int := 130775
+
+def hookMove : Int -> Int -> List Text -> HookParents -> Text -> Option HookPart := fun (d base : Int) (parts : List Text) (parents : HookParents) => boolIf (boolOr (intLt d 0) (intLt hookDepthLimit d)) (fun (_ : Text) => hookInvalid) (boolIf (intLt (intAdd base 512) d) (fun (s : Text) => hookCut hookCloseSpaced (hookCloseCount s) (intSub d (intAdd base 512)) s (hookSave d (intAdd base 512) parts parents)) (boolIf (boolAnd (intLt 0 base) (intLe d base)) (fun (s : Text) => hookCut (boolIf (containsText "\"" s) hookObjWithKey hookArrSpaced) (hookOpenCount s) (intSub base d) s (hookRestore d base parts parents)) (fun (s : Text) => hookPart d (cons s parts) parents)))
+
+-- Test the old and fixed limits in the last 512-level part.
+def lawHookMoveDepth : Path (List (Option HookPart)) (map (fun (d : Int) => hookMove d 130560 ["]"] mapEmpty "]") [130722, 130723, 130724, 130774, 130775, 130776]) [hookPart 130722 ["]", "]"] mapEmpty, hookPart 130723 ["]", "]"] mapEmpty, hookPart 130724 ["]", "]"] mapEmpty, hookPart 130774 ["]", "]"] mapEmpty, hookPart 130775 ["]", "]"] mapEmpty, none] := refl
+
+def hookPartStep : Text -> HookPart -> Option HookPart := fun (s : Text) (p : HookPart) => (fun (delta : Int) => boolIf (intEq delta 0) (hookPart (first p) (cons s (first (second p))) (second (second p))) (hookMove (intAdd (first p) delta) (hookBase (second (second p))) (first (second p)) (second (second p)) s)) (hookMarkDelta s)
+
+def hookPartGap : Text -> Option HookPart -> Option HookPart := fun (s : Text) => boolIf (textEq s "") (fun (st : Option HookPart) => st) (option hookInvalid (fun (p : HookPart) => hookPart (first p) (cons s (first (second p))) (second (second p))))
+
+def hookPartPiece : Piece Text -> Option HookPart -> Option HookPart := fun (piece : Piece Text) => fold hookPartGap (fun (hit : Found Text) => option hookInvalid (hookPartStep (foundValue hit))) piece
+
+def hookTop : HookPart -> Prod Nat Bytes := fun (p : HookPart) => boolIf (intEq (first p) 0) (fun (parts : List Text) => resultCase JsonErr HookValue (Prod Nat Bytes) (fun (_ : JsonErr) => pair 0 b"") hookValueReply (hookReadValue (textJoin "" parts))) (fun (_ : List Text) => pair 0 b"") (first (second p))
+
+-- After the reader reports excess depth, test the last limit + 1
+-- characters before we build the list of marks. In valid JSON a
+-- final run of closing marks is outside all strings. Each mark
+-- closes a container that was open at the start of the run.
+def hookDepthInput : Int -> Text -> Option Text := fun (limit : Int) (s : Text) => option (some s) (fun (start : Nat) => boolIf (patContains (anyCharExcept hookClosing) (textSlice s start (textByteLen s))) (some s) none) (intToNat (intSub (natToInt (textLen s)) (intAdd limit 1)))
+
+-- Keep the complete input at the limit, after a quote and at a gap.
+def lawHookDepthInput : Path (List (Option Text)) (map (hookDepthInput 3) ["", "]]", "0]}]", "0]}]}", "]]]]]", "é}]}]", "\"}]]]\"}]", "0]] ]]"]) [some "", some "]]", some "0]}]", none, none, none, some "\"}]]]\"}]", some "0]] ]]"] := refl
+
+def hookDeep : Text -> Prod Nat Bytes := fun (s : Text) => option (pair 0 b"") hookTop (bind (hookDepthInput hookDepthLimit s) (fun (t : Text) => fold hookPartPiece (hookPart 0 nil mapEmpty) (patScan hookMark t)))
+
+def hookClosingTotal : Text -> Int := fun (s : Text) => intSub (natToInt (textByteLen s)) (natToInt (textByteLen (textReplace "]" "" (textReplace "}" "" s))))
+
+def hookParse : Text -> Prod Nat Bytes := fun (s : Text) => resultCase JsonErr Json (Prod Nat Bytes) (fun (e : JsonErr) => boolIf (hookDepthError e) hookDeep (fun (t : Text) => boolIf (hookNeedsRetry t e) (boolIf (boolAnd (intLt 1025 (natToInt (textByteLen t))) (intLe 513 (hookClosingTotal t))) hookDeep (fun (u : Text) => resultCase JsonErr HookValue (Prod Nat Bytes) (fun (_ : JsonErr) => pair 0 b"") hookValueReply (hookRetry u))) (fun (_ : Text) => pair 0 b"") t) s) (hookRoot jsonField) (jsonParse s)
+
+-- The reference accepts up to 4300 digits per integer. Validate and
+-- shorten long unquoted digit runs before jsonParse spends quadratic
+-- fuel converting large integers.
+def hookDigitLimit : Int := 4300
+
+def hookShortInput : Text -> Bool := fun (s : Text) => intLe (natToInt (textByteLen s)) 128
+
+-- Every run of 136 ASCII digits covers 8 digits at a positive multiple
+-- of 128 bytes. Run the full digit-run normalizer only on a match.
+def hookStride : Nat := 128
+
+def hookDigitSample : Text -> Bool := fun (s : Text) => textEq "00000000" (fold (fun (d rest : Text) => textReplace d "0" rest) s ["1", "2", "3", "4", "5", "6", "7", "8", "9"])
+
+def hookSampleStep : Bytes -> Prod Nat Bool -> Prod Nat Bool := fun (raw : Bytes) (st : Prod Nat Bool) => boolIf (second st) (fun (_ : Nat) => st) (fun (i : Nat) => pair (offsetBy i hookStride) (option false hookDigitSample (bytesToText (bytesSlice raw i (offsetBy i 8))))) (first st)
+
+def hookSampleCount : Nat -> Nat := fun (n : Nat) => option n (fun (d : NonZero Int) => option n (fun (k : Nat) => k) (intToNat (first (intDivMod (natToInt n) d)))) (nonZero (natToInt hookStride))
+
+def hookDigitRun : Text -> Bool := fun (s : Text) => second (fold (hookSampleStep (textToBytes s)) (pair hookStride false) (hookSampleCount (textByteLen s)))
+
+def hookNumScan : Pattern Text := matched (or hookQuoted (or (hookDrop (atLeast 32 digit)) (hookDrop (atLeast 64 (anyCharExcept (oneOf "\"0123456789"))))))
+
+def hookIsDigitStart : Text -> Bool := fun (s : Text) => boolAnd (intLe 32 (natToInt (textByteLen s))) (containsText (textSlice s 0 1) "0123456789")
+
+def hookBytesTail : Bytes -> Nat -> Text := fun (b : Bytes) (k : Nat) => (fun (n : Nat) => option "" (fun (u : Text) => u) (bytesToText (bytesSlice b (option 0 (fun (i : Nat) => i) (intToNat (intSub (natToInt n) (natToInt k)))) n))) (bytesLen b)
+
+def hookTail2 : Text -> Text -> Text := fun (prev t : Text) => (fun (b : Bytes) => (fun (n : Nat) => boolIf (intEq (natToInt n) 0) prev (boolIf (intEq (natToInt n) 1) (textConcat (hookBytesTail (textToBytes prev) 1) t) (boolIf (intEq (natToInt (textByteLen (hookBytesTail b 2))) 0) (hookBytesTail b 1) (hookBytesTail b 2)))) (bytesLen b)) (textToBytes t)
+
+def hookFirst1 : Text -> Text -> Text := fun (t fallback : Text) => boolIf (intEq (natToInt (textByteLen t)) 0) fallback (textSlice t 0 1)
+
+def hookFloatLeft : Text -> Bool := fun (prev2 : Text) => boolOr (textEndsWith "." prev2) (boolOr (textEndsWith "e" prev2) (boolOr (textEndsWith "E" prev2) (boolOr (textEndsWith "+" prev2) (boolOr (textEndsWith "e-" prev2) (textEndsWith "E-" prev2)))))
+
+def hookFloatRight : Text -> Bool := fun (next1 : Text) => boolOr (textEq "." next1) (boolOr (textEq "e" next1) (textEq "E" next1))
+
+def hookNumEmpty : List Text := nil
+
+def hookRewriteDigits : Text -> Text -> Text -> Option Text := fun (prev2 t next1 : Text) => boolIf (hookFloatLeft prev2) (some "1") (boolIf (textStartsWith "0" t) (some "00") (boolIf (hookFloatRight next1) (some "1") (boolIf (intLe (natToInt (textByteLen t)) hookDigitLimit) (some "1") none)))
+
+def hookNumStep : Piece Text -> (Text -> Option (Prod Text (List Text))) -> Text -> Option (Prod Text (List Text)) := fun (p : Piece Text) (next : Text -> Option (Prod Text (List Text))) (prev2 : Text) => (fun (t : Text) (isDigits : Bool) => bind (next (hookTail2 prev2 t)) (fun (rest : Prod Text (List Text)) => boolIf isDigits (bind (hookRewriteDigits prev2 t (first rest)) (fun (rep : Text) => some (pair (hookFirst1 rep (first rest)) (cons rep (second rest))))) (some (pair (hookFirst1 t (first rest)) (cons t (second rest)))))) (fold (fun (g : Text) => g) foundValue p) (fold (fun (_ : Text) => false) (fun (h : Found Text) => hookIsDigitStart (foundValue h)) p)
+
+def hookCleanNumbers : Text -> Option Text := fun (s : Text) => boolIf (hookShortInput s) (fun (t : Text) => some t) (fun (t : Text) => boolIf (hookDigitRun t) (fun (u : Text) => map (fun (res : Prod Text (List Text)) => textJoin "" (second res)) (fold hookNumStep (fun (_ : Text) => some (pair "" hookNumEmpty)) (patScan hookNumScan u) "")) (fun (u : Text) => some u) t) s
+
+def hookDocument : Text -> Prod Nat Bytes := fun (s : Text) => option (pair 0 b"") hookParse (hookCleanNumbers s)
+
+-- Remove JSON space before a retry scans the whole document.
+-- textTrim also removes vertical tab and form feed. Either raw
+-- character makes JSON invalid, even inside a string.
+def hookOuter : Text -> Text := fun (s : Text) => option (option (textTrim s) (fun (_ : Nat) => "") (textFind "\u{b}" s)) (fun (_ : Nat) => "") (textFind "\u{c}" s)
+
+def hookResponse : Bytes -> Prod Nat Bytes := fun (raw : Bytes) => option (pair 0 b"") (fun (s : Text) => hookDocument (hookOuter s)) (bytesToText raw)
+
+def hookFinish : Prod Nat Bytes -> Script ExitCode := fun (reply : Prod Nat Bytes) => boolIf (bytesEq (second reply) b"") (scriptPure ExitCode (boolIf (intEq (natToInt (first reply)) 0) (exitCodeOf 0) (exitCodeOf 1))) (scriptBind (Result StdioErr Unit) ExitCode (writeStdout (second reply)) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r)))
+
+def hookRead : Capped StdioErr Bytes -> Script ExitCode := fun (r : Capped StdioErr Bytes) => fold (fun (raw : Bytes) => hookFinish (hookResponse raw)) (scriptPure ExitCode (exitCodeOf 0)) (fun (_ : StdioErr) => scriptPure ExitCode (exitCodeOf 0)) r
+
+-- Read one document up to 8 MiB. An overflow leaves no bytes to parse.
+def hookStdin : Script (Capped StdioErr Bytes) := readStdin 8388608
+
+def classifyOnly : Entry := entryOf 8388608 0 (scriptBind (Capped StdioErr Bytes) ExitCode hookStdin hookRead) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))
+
+-- Check status and all bytes on stdout together.
+def lawHookBadInput : Path (List (Prod Nat Bytes)) (map hookResponse [b"", b"{", b"\xff", b"{}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"}} {}", b"[1,]"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+def lawHookRoot : Path (List (Prod Nat Bytes)) (map hookResponse [b"null", b"[]", b"\"Bash\"", b"42", b"false"]) [pair 1 b"", pair 1 b"", pair 1 b"", pair 1 b"", pair 1 b""] := refl
+
+def lawHookTool : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_input\":{\"command\":\"grep z\"}}", b"{\"tool_name\":\"Read\",\"tool_input\":{\"command\":\"grep z\"}}", b"{\"tool_name\":\"bash\",\"tool_input\":{\"command\":\"grep z\"}}", b"{\"tool_name\":[\"Bash\"],\"tool_input\":{\"command\":\"grep z\"}}"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+def lawHookFields : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\"}", b"{\"tool_name\":\"Bash\",\"tool_input\":[]}", b"{\"tool_name\":\"Bash\",\"tool_input\":{}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":[\"grep z\"]}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":null}}", b"{\"tool_name\":\"Bash\",\"command\":\"sed z\",\"tool_input\":null}"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+def lawHookAllow : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"  \"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 'x|grep y'\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs x | echo -size\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat <<'END'\\ngrep x\\nEND\"}}"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- Use the full expected document for each tool. Include the LF.
+def expectedToolDeny : Text -> Prod Nat Bytes := fun (name : Text) => pair 0 (textToBytes "\{\"hookSpecificOutput\": \{\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by your global errgrep/sd policy (PreToolUse hook): this command invokes `{name}` in command position. Use `errgrep` (compiled errand-lang search and --lines/--fields helper at ~/.local/bin/errgrep) instead of grep/rg/awk, and `sd` instead of sed. `sd` uses Rust-regex syntax: capture groups are $1/$\{1}, there is no s/// wrapper, and it replaces the whole match literally. For editing a single known file, prefer the Edit tool over sd. If grep/sed is genuinely unavoidable here, the user can run it manually to bypass this hook.\"}}\n")
+
+def lawHookTools : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat <<Z\\necho 'a|grep x' $(q)\\nZ\"}}", b"{\n \"tool_input\": {\"command\":\"egrep x|sed y\", \"extra\":true},\n \"tool_name\":\"Bash\"\n}\n", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"\\u0066grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find .|sed x\"}}"]) [expectedToolDeny "grep", expectedToolDeny "egrep", expectedToolDeny "fgrep", expectedToolDeny "sed"] := refl
+
+def expectedTraversalDeny : Prod Nat Bytes := pair 0 b"{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by your rg/sd/fd token policy (PreToolUse hook): this runs `find`/`bfs` for plain name/type/path traversal, which in this shell does NOT honor .gitignore and walks target/, .lake/, .git/ (a token bomb on your repos). Use `fd` (installed, gitignore-aware) instead: bare `find .` -> `fd`; `find . -type f` -> `fd -t f`; `find . -type d` -> `fd -t d`; `find . -name '*.rs'` -> `fd -e rs` (or `fd '<regex>'`); `find DIR -name X` -> `fd X DIR`. fd hides dotfiles and ignored paths by default, so add -H/-I/-u for find-parity when you need them. find runs untouched for the predicates fd can't cleanly do (-delete, -perm, -exec, -inum, -links, -printf, and time/size/owner/empty filters). If find is genuinely required here, run it manually to bypass this hook.\"}}\n"
+
+def lawHookTraversal : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find x | cat <<K\\nfoo -size\\nK\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs a\"}}"]) [expectedTraversalDeny, expectedTraversalDeny] := refl
+
+-- A repeated name selects the last decoded key, including a wrong type.
+def lawHookLastName : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Read\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_name\":\"Read\",\"tool_input\":{\"command\":\"grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed x\"},\"tool_\\u006eame\":true}"]) [expectedToolDeny "grep", pair 0 b"", pair 0 b""] := refl
+
+-- Replace the whole input, even when the last object has no command.
+def lawHookLastInput : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":null,\"tool_input\":{\"command\":\"grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"tool_input\":[]}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"tool_\\u0069nput\":{}}", b"{\"tool_input\":{\"command\":\"find .\"},\"tool_name\":\"Bash\",\"\\u0074ool_input\":{\"command\":\"sed x\"}}"]) [expectedToolDeny "grep", pair 0 b"", pair 0 b"", expectedToolDeny "sed"] := refl
+
+def lawHookLastCommand : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo\",\"command\":\"sed x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\",\"command\":\"echo\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\",\"\\u0063ommand\":\"find .\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\",\"command\":null}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"\\u0063ommand\":null,\"command\":\"sed x\",\"comm\\u0061nd\" \t:\n\"grep x\"}}"]) [expectedToolDeny "sed", pair 0 b"", expectedTraversalDeny, pair 0 b"", expectedToolDeny "grep"] := refl
+
+-- Read each object separately. A duplicate can occur outside the selected fields.
+def lawHookOtherKeys : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"n\":[{\"k\":{},\"k\":true}],\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"}}", b"[{\"k\":1,\"k\":2}]", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed x\",\"a\":{\"command\":0,\"command\":\"grep x\"}},\"x\":\"\\\"command\\\":\",\"x\":false,\"command\":\"find .\"}"]) [expectedToolDeny "grep", pair 1 b"", expectedToolDeny "sed"] := refl
+
+-- Reject the entire document if either value, the separator or the tail is invalid.
+def lawHookBadRepeat : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"n\":,\"n\":1,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"n\":1,\"n\":}", b"[{\"k\":\"\\q\",\"k\":0}]", b"[{\"k\":0,\"k\":[1,]}]", b"[{\"k\":1,\"k\",2}]", b"[{\"k\":1,\"k\":2}] {}"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- The reader accepts these three constants in value positions.
+def lawHookNonfiniteObject : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"n\":[NaN,-Infinity,Infinity]}", b"{\"n\":{\"x\":-Infinity},\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed x\",\"v\":NaN}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"n\":Infinity,\"command\":\"find .\"}}"]) [expectedToolDeny "grep", expectedToolDeny "sed", expectedTraversalDeny] := refl
+
+def lawHookNonfiniteRoot : Path (List (Prod Nat Bytes)) (map hookResponse [b"NaN", b"Infinity", b"-Infinity", b" \t[NaN,{\"n\":Infinity},-Infinity]\r\n"]) [pair 1 b"", pair 1 b"", pair 1 b"", pair 1 b""] := refl
+
+-- Preserve quoted text, even next to an escaped quote or backslash.
+def lawHookConstantText : Path Text (hookTagged "[\"NaN\",\"\\\"Infinity\\\"\",\"-Infinity\\\\\",NaN,-Infinity,Infinity]") "[\"NaN\",\"\\\"Infinity\\\"\",\"-Infinity\\\\\",null,null,null]" := refl
+
+-- Select the last decoded key on either side of a constant.
+def lawHookConstantRepeat : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Read\",\"tool_name\":\"Bash\",\"n\":NaN,\"tool_input\":{\"command\":\"grep x\"}}", b"{\"n\":-Infinity,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":NaN,\"comm\\u0061nd\":\"sed x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\",\"command\":Infinity}}", b"{\"tool_input\":Infinity,\"tool_input\":{\"command\":\"fgrep x\"},\"tool_name\":\"Bash\"}"]) [expectedToolDeny "grep", expectedToolDeny "sed", pair 0 b"", expectedToolDeny "fgrep"] := refl
+
+-- Reject other spellings and tokens that could combine with a digit.
+def lawHookBadConstant : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"n\":nan,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"}}", b"-NaN", b"+Infinity", b"Infinite", b"1e-Infinity", b"NaN.0", b"1NaN", b"Infinity0", b"NaNInfinity"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- Check the complete input, including discarded values and trailing bytes.
+def lawHookBadConstantDocument : Path (List (Prod Nat Bytes)) (map hookResponse [b"[{NaN:1}]", b"[{\"n\":1,\"n\":NaN,}]", b"[{\"n\":Infinityx,\"n\":NaN}]", b"[NaN,\"\\q\"]", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"x\":-Infinity} null"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- Keep the exit code and all output bytes for an unpaired unit.
+def lawHookSurrogate : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"meta\":\"\\ud800\"}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep \\udcff\"}}", b"\"\\ud800\""]) [expectedToolDeny "grep", expectedToolDeny "grep", pair 1 b""] := refl
+
+-- A lone unit is one character. It is not a word character or a space.
+def lawHookSurrogateBoundary : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep\\uDBfF\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"\\uDC00grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git\\udfff grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find .\\uD800\"}}"]) [expectedToolDeny "grep", pair 0 b"", pair 0 b"", expectedTraversalDeny] := refl
+
+-- Keep a valid pair as one scalar, even next to another high unit.
+def lawHookSurrogatePair : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"meta\":\"\\udfff\",\"tool_input\":{\"command\":\"grep\\uD801\\udC00|sed x\"}}", b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep\\ud83d\\uDE00\\ud800\"}}", b"[\"\\ud800\\uD801\\udc00\",\"\\udFFF\\ud800\",\"\\uDBFF\\uDFFF\"]"]) [expectedToolDeny "sed", expectedToolDeny "grep", pair 1 b""] := refl
+
+-- Preserve escape spelling, quoted backslashes and the ends of the range.
+def lawHookSurrogateText : Path Text (hookTagged "[\"\\ud7ff\\uD800\\uDC00\\uDbFf\\udFfF\\uE000\",\"\\\\ud800\",\"\\\"\\\\uDc00\",\"\\u005cud800\"]") "[\"\\ud7ff\\uD800\\uDC00\\uDbFf\\udFfF\\uE000\",\"\\\\ud800\",\"\\\"\\\\uDc00\",\"\\u005cud800\"]" := refl
+
+-- Only exact field names and the exact tool name select a command.
+def lawHookSurrogateKey : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"\\uD800\":null,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"egrep x\",\"command\\udc00\":\"sed x\"}}", b"{\"tool_name\":\"Ba\\ud800sh\",\"tool_input\":{\"command\":\"grep x\"}}", b"{\"tool_name\":\"Bash\",\"tool_\\udc00input\":{\"command\":\"grep x\"}}"]) [expectedToolDeny "egrep", pair 0 b"", pair 0 b""] := refl
+
+-- Each extension can be the first error in the strict reader.
+def lawHookSurrogateRetry : Path (List (Prod Nat Bytes)) (map hookResponse [b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"\\uD800\",\"command\":\"fgrep x\"},\"n\":-Infinity}", b"{\"n\":NaN,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\",\"comm\\u0061nd\":\"sed\\udc00\"}}", b"{\"tool_name\":\"Read\",\"tool_name\":\"Bash\",\"n\":[\"\\ud800\",Infinity],\"tool_input\":{\"command\":\"grep x\"}}", b"{\"n\":Infinity,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed\\udfff\",\"command\":NaN}}"]) [expectedToolDeny "fgrep", expectedToolDeny "sed", expectedToolDeny "grep", pair 0 b""] := refl
+
+-- Check all escapes and all syntax, even in a value that a later key hides.
+def lawHookBadSurrogateDocument : Path (List (Prod Nat Bytes)) (map hookResponse [b"\"\\ud800\\uDC0G\"", b"\"\\uD80\"", b"\"\\uD800\\q\"", b"[\"\\udc00\",\\udfff]", b"[NaN,\"\\uD800\",]", b"\"\\ud800\" null", b"{\"tool_name\":\"Bash\",\"x\":\"\\udc00\\u123X\",\"x\":0,\"tool_input\":{\"command\":\"grep x\"}}"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- Use at most 8192 nines in the input laws.
+def sampleDigits : Nat -> Bytes := fun (n : Nat) => bytesSlice (fold (fun (s : Bytes) => bytesConcat s s) b"9" 13) 0 n
+
+def sampleField : Bytes -> Prod Nat Bytes := fun (value : Bytes) => hookResponse (bytesConcat b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"n\":" (bytesConcat value b"}"))
+
+-- Check each length with and without a minus sign.
+def lawHookIntegerLengths : Path (List (Prod (Prod Nat Bytes) (Prod Nat Bytes))) (map (fun (d : Bytes) => pair (sampleField d) (sampleField (bytesConcat b"-" d))) (map sampleDigits [20, 4299, 4300, 4301, 8192])) [pair (expectedToolDeny "grep") (expectedToolDeny "grep"), pair (expectedToolDeny "grep") (expectedToolDeny "grep"), pair (expectedToolDeny "grep") (expectedToolDeny "grep"), pair (pair 0 b"") (pair 0 b""), pair (pair 0 b"") (pair 0 b"")] := refl
+
+-- An integer root gives exit 1 only if the reader accepts it.
+def lawHookIntegerRoots : Path (List (Prod Nat Bytes)) (map hookResponse [sampleDigits 4300, sampleDigits 4301, bytesConcat b"-" (sampleDigits 4300), bytesConcat b"-" (sampleDigits 4301), bytesConcat b"[0," (bytesConcat (sampleDigits 4301) b"]")]) [pair 1 b"", pair 0 b"", pair 1 b"", pair 0 b"", pair 0 b""] := refl
+
+-- A fraction or exponent makes the full token a decimal.
+def lawHookLongDecimal : Path (List (Prod Nat Bytes)) (map sampleField [bytesConcat (sampleDigits 4301) b".0", bytesConcat b"-0." (sampleDigits 4301), bytesConcat (sampleDigits 4301) b"E-3", bytesConcat b"1e+" (sampleDigits 4301), bytesConcat b"-1.5E-" (sampleDigits 4301)]) [expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep"] := refl
+
+-- Skip digits in keys and values. An escaped quote does not end a string.
+def lawHookQuotedDigits : Path (List (Prod Nat Bytes)) (map sampleField [bytesConcat b"\"\\\"" (bytesConcat (sampleDigits 4301) b"\""), bytesConcat b"{\"" (bytesConcat (sampleDigits 4301) b"\":0}"), bytesConcat b"[" (bytesConcat (sampleDigits 4300) (bytesConcat b"," (bytesConcat (sampleDigits 4300) b"]")))]) [expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep"] := refl
+
+-- Check discarded values too. Test each reason to retry the parse.
+def lawHookIntegerRetry : Path (List (Prod Nat Bytes)) (map sampleField [bytesConcat (sampleDigits 4301) b",\"n\":0", bytesConcat b"0,\"n\":" (sampleDigits 4301), bytesConcat b"NaN,\"k\":" (sampleDigits 4301), bytesConcat b"\"\\ud800\",\"k\":" (sampleDigits 4301), bytesConcat b"[NaN,\"\\udfff\"," (bytesConcat (sampleDigits 4300) b"],\"n\":0")]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", expectedToolDeny "grep"] := refl
+
+-- Leave the syntax check to the JSON reader.
+def lawHookBadLongNumber : Path (List (Prod Nat Bytes)) (map sampleField [bytesConcat b"0" (sampleDigits 4300), bytesConcat (sampleDigits 4301) b".", bytesConcat (sampleDigits 4301) b"e+", bytesConcat b"NaN,\"n\":" (bytesConcat (sampleDigits 4300) b"E-")]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- Reject a 65536-digit integer before the reader builds its value.
+-- A fraction of the same length must still reach the reader.
+def sampleWide : Bytes := fold (fun (s : Bytes) => bytesConcat s s) (sampleDigits 8192) 3
+
+def lawHookWideNumber : Path (Prod Nat (List (Prod Nat Bytes))) (pair (bytesLen sampleWide) (map sampleField [sampleWide, bytesConcat b"1." sampleWide])) (pair 65536 [pair 0 b"", expectedToolDeny "grep"]) := refl
+
+-- A syntax error after a large integer must still give a parse failure.
+def lawHookWideSyntax : Path (List (Prod Nat Bytes)) (map sampleField [bytesConcat sampleWide b",\"x\":\"", bytesConcat sampleWide b" 1.0", bytesConcat b"[" (bytesConcat sampleWide b"e+]"), bytesConcat sampleWide b"true", bytesConcat sampleWide b"x.0"]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- Count the arrays in one extra field. The root object adds one level.
+def sampleBrackets : Bytes -> Nat -> Bytes := fun (b : Bytes) (n : Nat) => bytesSlice (fold (fun (s : Bytes) => bytesConcat s s) b 10) 0 n
+
+def sampleArrays : Nat -> Bytes -> Bytes := fun (n : Nat) (v : Bytes) => bytesConcat (sampleBrackets b"[" n) (bytesConcat v (sampleBrackets b"]" n))
+
+def lawHookArrayDepth : Path (List (Prod Nat Bytes)) (map (fun (n : Nat) => sampleField (sampleArrays n b"0")) [510, 511, 512, 513, 950, 1000]) [expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep"] := refl
+
+-- A list at the root has no outer object. Check an empty last list,
+-- an object at the cut and a second cut in the same value.
+def lawHookDeepRoot : Path (List (Prod Nat Bytes)) (map hookResponse [sampleArrays 512 b"0", sampleArrays 513 b"", sampleArrays 512 b"{\"x\":[1]}", sampleArrays 1024 b"[false]"]) [pair 1 b"", pair 1 b"", pair 1 b"", pair 1 b""] := refl
+
+-- Check siblings and preserve quoted brackets and escaped quotes.
+def lawHookDeepMixed : Path (List (Prod Nat Bytes)) (map sampleField [sampleArrays 511 b"{\"}\":[\"]\\\"[\",{},[]],\"n\":2}", sampleArrays 512 b"[0],{\"x\":[true]},[]", bytesConcat (sampleArrays 513 b"0") (bytesConcat b",\"m\":" (sampleArrays 514 b"1"))]) [expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep"] := refl
+
+-- A bad child or a bad parent makes the whole request invalid.
+def lawHookDeepSyntax : Path (List (Prod Nat Bytes)) (map sampleField [sampleArrays 512 b"[0,]", sampleArrays 512 b"{\"a\":1]", sampleArrays 512 b"[\"\\q\"]", sampleArrays 512 b"[]0", sampleArrays 512 b"1[]", sampleArrays 512 b"[] []", sampleArrays 512 b"true,", bytesConcat (sampleArrays 513 b"0") b"]", bytesConcat b"[" (sampleArrays 513 b"1")]) [pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- A duplicate key cannot hide a bad value in an earlier request field.
+def lawHookDeepDiscard : Path (List (Prod Nat Bytes)) (map (fun (v : Bytes) => sampleField (bytesConcat (sampleArrays 512 v) b",\"n\":0")) [b"0", b"{\"n\":1,\"n\":2}", b"1,", b"{\"x\":}", b"[01]"]) [expectedToolDeny "grep", expectedToolDeny "grep", pair 0 b"", pair 0 b"", pair 0 b""] := refl
+
+-- The retry can start on either side of a deep child.
+def lawHookDeepRetry : Path (List (Prod Nat Bytes)) (map sampleField [bytesConcat b"NaN,\"n\":" (sampleArrays 512 b"\"\\ud800\""), bytesConcat b"\"\\udfff\",\"x\":" (sampleArrays 512 b"-Infinity"), bytesConcat b"0,\"n\":" (sampleArrays 512 b"{\"k\":NaN,\"k\":0}"), bytesConcat (sampleArrays 512 b"Infinity") b",\"n\":\"\\udc00\"", sampleArrays 512 b"[NaN0]", sampleArrays 512 b"{\"k\":0,\"k\":\"\\u123\"}"]) [expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", pair 0 b"", pair 0 b""] := refl
+
+-- Keep the last decoded tool input. A list cannot supply a command.
+def lawHookDeepInput : Path (List (Prod Nat Bytes)) (map hookResponse [bytesConcat b"{\"tool_name\":\"Bash\",\"tool_input\":" (bytesConcat (sampleArrays 512 b"0") b",\"tool_\\u0069nput\":{\"command\":\"sed x\"}}"), bytesConcat b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"},\"tool_input\":" (bytesConcat (sampleArrays 512 b"1") b"}"), bytesConcat b"{\"tool_name\":\"Bash\",\"tool_input\":{\"x\":" (bytesConcat (sampleArrays 511 b"{\"command\":\"sed x\"}") b",\"command\":\"grep x\"}}")]) [expectedToolDeny "sed", pair 0 b"", expectedToolDeny "grep"] := refl
+
+-- Check the full number before the depth retry.
+def lawHookDeepDigits : Path (List (Prod Nat Bytes)) (map (fun (v : Bytes) => sampleField (sampleArrays 512 v)) [sampleDigits 4300, sampleDigits 4301, bytesConcat b"1." (sampleDigits 4301), bytesConcat b"NaN," (sampleDigits 4301)]) [expectedToolDeny "grep", pair 0 b"", expectedToolDeny "grep", pair 0 b""] := refl
+
+-- A bracket or an escaped quote in a key does not close a container.
+def sampleObjectRun : Bytes -> Bytes := fun (value : Bytes) => bytesConcat (fold (fun (b : Bytes) => bytesConcat b b) b"{\"\\\"[}\": " 10) (bytesConcat value (sampleBrackets b"}" 1024))
+
+def lawHookDeepKeys : Path (List (Prod Nat Bytes)) (map (fun (v : Bytes) => sampleField (sampleObjectRun v)) [b"[]", b"{\"x\":0}", b"[1,]", b"0,\"n\":true"]) [expectedToolDeny "grep", expectedToolDeny "grep", pair 0 b"", expectedToolDeny "grep"] := refl
+
+-- The 54-byte object ends one byte past the old 4 MiB limit.
+def samplePastCap : Bytes := bytesConcat (bytesSlice (fold (fun (s : Bytes) => bytesConcat s s) b" " 22) 0 4194251) b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"}}"
+
+def lawHookStdinBounds : Path (Prod (Prod (Prod Nat Nat) (Script (Capped StdioErr Bytes))) (Prod Nat (Prod Nat Bytes))) (pair (pair (fold (fun (budget fuel : Nat) (_ : Script ExitCode) (_ : Interrupt -> Script ExitCode) => pair budget fuel) classifyOnly) hookStdin) (pair (bytesLen samplePastCap) (hookResponse samplePastCap))) (pair (pair (pair 8388608 0) (readStdin 8388608)) (pair 4194305 (expectedToolDeny "grep"))) := refl
+
+-- Do not accept a raw vertical tab or form feed as JSON space.
+def lawHookOuter : Path (List (Prod Text (Prod Nat Bytes))) (map (fun (s : Text) => pair (hookOuter s) (hookResponse (textToBytes s))) [" \t[]\r\n", "\u{b}[]", "[]\u{c}", " \" a\\f \" ", "\t[NaN] ", " [0,] "]) [pair "[]" (pair 1 b""), pair "" (pair 0 b""), pair "" (pair 0 b""), pair "\" a\\f \"" (pair 1 b""), pair "[NaN]" (pair 1 b""), pair "[0,]" (pair 0 b"")] := refl
+
+-- Start a run just after a 4096-byte boundary. Check both lengths.
+def lawHookAligned : Path (List (Prod (Prod Nat Bytes) (Prod Nat Bytes))) (map (fun (d : Bytes) => pair (hookResponse (bytesConcat b" " d)) (hookResponse (bytesConcat b"-" d))) [sampleDigits 4300, sampleDigits 4301]) [pair (pair 1 b"") (pair 1 b""), pair (pair 0 b"") (pair 0 b"")] := refl
+
+-- Check all positions and the label on long input.
+def sampleArg : Text := fold (fun (s : Text) => textConcat s s) "x" 13
+
+def lawLongHits : Path (List (Prod (List (Prod Nat Text)) Text)) (map classifyCommand ["grep {sampleArg}|sed x", "find {sampleArg} -size 1", "echo {sampleArg}|bfs", "egrep\t{sampleArg}", "fgrep {sampleArg} 'sed'", "sed{sampleArg}", "bfs {sampleArg}"]) [pair [pair 0 "grep", pair 8198 "sed"] "grep", pair [pair 0 "find"] "allow", pair [pair 8198 "bfs"] "find", pair [pair 0 "egrep"] "egrep", pair [pair 0 "fgrep"] "fgrep", pair nil "allow", pair [pair 0 "bfs"] "find"] := refl
+
+def sampleLongArg : Text := fold (fun (s : Text) => textConcat s s) sampleArg 7
+
+def lawHookLongCommand : Path (List (Prod (List (Prod Nat Text)) Text)) (map classifyCommand [sampleLongArg, "grep {sampleLongArg}"]) [pair nil "allow", pair [pair 0 "grep"] "grep"] := refl
+
+-- Count all input bytes. Above 8 MiB, exit 0 without a write or a second read.
+def lawHookStdinOverflow : Path (Script ExitCode) (hookRead (capOver StdioErr Bytes)) (scriptPure ExitCode (exitCodeOf 0)) := refl
+
+-- Keep all positions after 1024 complete bodies of 12 code points each.
+def sampleManyHeads : Text := fold (fun (s : Text) => textConcat s s) "cat <<K\nx\nK\n" 10
+
+def lawScanManyHeads : Path (Prod (List (Prod Nat Text)) Text) (classifyCommand "{sampleManyHeads}grep x | sed q | find a") (pair [pair 12288 "grep", pair 12297 "sed", pair 12305 "find"] "grep") := refl
+
+-- The apparent K terminator shares its line with another head.
+def sampleJoinedHeads : Text := fold (fun (s : Text) => textConcat s s) "<<K\np\nK<<B\nsed x\nB\ngrep x\n" 7
+
+def lawScanJoinedHeads : Path (Prod Nat (Prod (List (Prod Nat Text)) Text)) ((fun (s : Text) => pair (listLen (heredocRanges s (maskQuotes s))) (classifyCommand s)) "find . \n{sampleJoinedHeads}") (pair 256 (pair [pair 0 "find"] "find")) := refl
+
+-- Keep every code point position across the space after a wrapper.
+def sampleScanSpaces : Text := fold (fun (s : Text) => textConcat s s) " " 18
+
+def lawScanSpaces : Path CommandResult (scanCommand "find é | sudo{sampleScanSpaces}egrep x|sed q|bfs . -size") (pair [pair 0 "find", pair 262157 "egrep", pair 262165 "sed", pair 262171 "bfs"] "egrep") := refl
+
+-- Normalize validated long integer runs before jsonParse spends quadratic fuel.
+def sampleDigitsText : Nat -> Text := fun (n : Nat) => option "" (fun (t : Text) => t) (bytesToText (sampleDigits n))
+
+def lawHookCleanNumbers : Path (List (Option Text)) (map hookCleanNumbers ["[{sampleDigitsText 4300},-{sampleDigitsText 4300}]", "[{sampleDigitsText 4301}]", "[-{sampleDigitsText 4301}]", "[{sampleDigitsText 4301}.0,1.{sampleDigitsText 4301},1e-{sampleDigitsText 4301}]", "[0{sampleDigitsText 4300},{sampleDigitsText 4301}.]", "\"{sampleDigitsText 4301}\""]) [some "[1,-1]", none, none, some "[1.0,1.1,1e-1]", some "[00,1.]", some "\"{sampleDigitsText 4301}\""] := refl
+
+-- Check mark delta classification on gaps, spaced runs, escaped keys, and quoted brackets.
+def sampleTextRepeat : Text -> Nat -> Text := fun (s : Text) (k : Nat) => fold (fun (acc : Text) => textConcat acc acc) s k
+
+def lawHookMarkSpaced : Path (List (Prod Text Int)) (map (fun (h : Found Text) => pair (foundValue h) (hookMarkDelta (foundValue h))) (patFindAll hookMark "   {sampleTextRepeat "[ " 5}{sampleTextRepeat "\{\"\\u0061\":" 5}\{\"\\\"[}\": 0{sampleTextRepeat "] " 5}{sampleTextRepeat "}" 5}")) [pair "   " 0, pair (sampleTextRepeat "[ " 5) (intNeg 32), pair (sampleTextRepeat "\{\"\\u0061\":" 5) (intNeg 32), pair "\{\"\\\"[}\": " (intNeg 1), pair "0" 0, pair (sampleTextRepeat "] " 5) 32, pair (sampleTextRepeat "}" 5) 32] := refl
+
+-- Check closing-mark count used to route deep documents with leading retries.
+def lawHookClosingTotal : Path (List Int) (map hookClosingTotal ["\{}", "[[0]]", "{sampleTextRepeat "\{\"x\":" 9}0{sampleTextRepeat "}" 9}"]) [1, 2, 512] := refl
+
+-- Check spaced deep containers, escaped-key deep objects, and leading NaN retries.
+def sampleWrap513 : Bytes -> Bytes -> Bytes -> Bytes := fun (open close body : Bytes) => bytesConcat (bytesConcat (fold (fun (s : Bytes) => bytesConcat s s) open 9) open) (bytesConcat body (bytesConcat (fold (fun (s : Bytes) => bytesConcat s s) close 9) close))
+
+def lawHookSpacedDeep : Path (List (Prod Nat Bytes)) (map sampleField [sampleWrap513 b"[ " b" ]" b"0", sampleWrap513 b"{ \"a\": " b" }" b"0", sampleWrap513 b"{\"\\u0061\":" b"}" b"0", bytesConcat b"NaN,\"b\":" (sampleWrap513 b"{\"x\":" b"}" b"0"), bytesConcat (sampleWrap513 b"[ " b" ]" b"[0,]") b"", bytesConcat (sampleWrap513 b"{ \"a\": " b" }" b"{\"k\":1]") b""]) [expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", expectedToolDeny "grep", pair 0 b"", pair 0 b""] := refl
