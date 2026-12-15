@@ -745,14 +745,12 @@ components:
   foreign_keys 0` and refuses 31-byte hashes, text hash values and missing
   parent directories.
 - **libtcc in memory (`probe/libtcc-probe.c`)**: links
-  `/Users/oobi/.local/lib/libtcc.a` (550576 bytes), compiles a C string
+  the TinyCC-built ELF archive `libtcc-tiny.a` (see `PIN`), compiles a C string
   with `TCC_OUTPUT_MEMORY`, binds a host callback via `tcc_add_symbol`,
   relocates, calls the entry and checks refusal of invalid C text (`PROBE
-  OK libtcc result 42 control refused`, median start time 4.39 ms over 10
-  runs, 2.5 MB peak). Probe-forced linker finding (O17): `libtcc.a` holds
-  Mach-O arm64 objects while `tcc -c` writes ELF objects, so `$(CC)` links
-  `libtcc-probe` and, since S6, `build/langc`, while standalone
-  tools stay on `$(TCC)`.
+  OK libtcc result 42 control refused`). Section 11.1 of
+  `probe/CAPABILITY.md` records the original S1 measurements and the
+  change of archive for O17.
 - **Poseidon2 hash (`probe/hash-probe.c`)**: TinyCC compiles the BN254 Fr
   Poseidon2 permutation and sponge (width 3, R_F 8, R_P 56, x^5, Grain
   LFSR constants, Q-S1-4 (c)) with `-std=c99 -Wall -Werror` and verifies
@@ -794,7 +792,7 @@ O18 and O19 are the S2 questions Q-S2-2, Q-S2-1 and Q-S2-3 (section 6). O16
 is Q-S3-1 (section 7). O14 is ruled for all base groups B1 to B11 (S4:
 Q-S4-1 (a), Q-S4-8, Q-S4-20 (a); S5: Q-S5-3 (a), Q-S5-9 (a)). O20 and O21
 are ruled in S5 (Q-S5-1 (a), Q-S5-2 (a)). All items O1 to O21 are closed
-(O17 is built in S6: `$(CC)` links `build/langc`).
+(see O17 for the change to the S6 host link).
 
 - O1. Codebase definitions (Q-S1-1). RULED 2026-12-06 (USER): (a) the
   database holds errand-lang definitions; TypeScript is not part of the
@@ -861,12 +859,12 @@ are ruled in S5 (Q-S5-1 (a), Q-S5-2 (a)). All items O1 to O21 are closed
   `src/db/db.c` runs `PRAGMA foreign_keys = ON` on each open and reads
   back `PRAGMA foreign_keys`, refusing the open if the value is not 1
   (gate row (4) and mutant m4).
-- O17. Host linker for `build/langc` with `libtcc.a`. Probe-forced
-  (`probe/CAPABILITY.md` section 11.1): `~/.local/lib/libtcc.a` holds
-  Mach-O arm64 objects and `tcc -c` writes ELF objects, so `$(CC)` links
-  binaries that embed `libtcc.a` (`build/probe/libtcc-probe` in S1 and
-  `build/langc` with `sqlite3-cc.o` in S6), while standalone tools stay on
-  `$(TCC)`. Built in S6.
+- O17. TinyCC links `build/langc`, `build/langc-fault` and
+  `build/probe/libtcc-probe` with the ELF archive `libtcc-tiny.a`.
+  Both hosts use `build/probe/sqlite3.o` and
+  `build/bearssl-run/libbearssl.a`. This supersedes the S6 host link,
+  which used the Mach-O archive (`probe/CAPABILITY.md` section 11.1).
+  Clang is used only for validation.
 - O18. Strict-positivity and finitary-signature rule for user W-type
   families with function fields `B -> F` (from Q-S1-3 (b)). RULED Q-S2-1
   2026-12-06 (USER): "Strict W form". A field can be

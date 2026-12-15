@@ -2,6 +2,7 @@
 # the kernel of notary-lang 1bcab14 (rampart-lang b935f1a, pontoon-lang a82331d).
 # See README.md.
 TCC ?= tcc
+# Only the independent syntax, sanitizer and symbol checks use CC.
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CC_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fno-common -Isrc
@@ -33,7 +34,7 @@ BEARSSL_OBJ = $(patsubst vendor/bearssl/src/%.c,build/probe/bearssl/%.o,$(BEARSS
 BEARSSL_RUN_FLAGS = $(filter-out -DBR_USE_URANDOM=1 -DBR_USE_UNIX_TIME=1,$(BEARSSL_FLAGS)) -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0
 BEARSSL_RUN_OBJ = $(patsubst vendor/bearssl/src/%.c,build/bearssl-run/%.o,$(BEARSSL_SRC))
 BEARSSL_RUN_LIB = build/bearssl-run/libbearssl.a
-# The S6 U2 host object set of BearSSL for $(CC)-linked langc (O17).
+# Keep the host object set of BearSSL for Clang validation and UBSan.
 # Same no-OS-call flags as build/bearssl-run/libbearssl.a.
 BEARSSL_CC_OBJ = $(patsubst vendor/bearssl/src/%.c,build/bearssl-cc/%.o,$(BEARSSL_SRC))
 BEARSSL_CC_LIB = build/bearssl-cc/libbearssl.a
@@ -46,11 +47,11 @@ RT_RUN_FAULT_OBJ = $(patsubst src/run/%.c,build/rt/run-fault/%.o,$(RUN))
 RT_MAIN_OBJ = build/rt/rt_main.o
 RT_LIB = build/rt/librt.a
 RT_FAULT_LIB = build/rt/librt-fault.a
-# libtcc.a holds Mach-O objects on AArch64 Darwin, so $(CC) links langc,
-# langc-fault and libtcc-probe (O17, probe/CAPABILITY.md section 11).
+# TinyCC links ELF objects into a native executable on Darwin (O17).
 # TCC_LIB_DIR holds libtcc1.a and include/.
 TCC_HOME ?= $(HOME)/.local
-TCC_LIB ?= $(TCC_HOME)/lib/libtcc.a
+TCC_LIB ?= $(TCC_HOME)/lib/libtcc-tiny.a
+TCC_INPUTS = $(TCC_LIB) $(TCC_HOME)/include/libtcc.h Makefile
 TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
 .PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins ports-diff
@@ -61,15 +62,20 @@ build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
 	$(TCC) -run gen/embed.c domain/domain.lang build/domain.c
 
-build/langc: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB)
+ifeq ($(wildcard $(TCC_LIB)),)
+$(TCC_LIB):
+	$(error Missing $@. See README.md for the TinyCC archive build or set TCC_LIB)
+endif
+
+build/langc: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB) $(TCC_INPUTS)
 	mkdir -p build
-	$(CC) $(CC_FLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc $(SRC) $(DB) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB) "$(TCC_LIB)"
+	$(TCC) $(CFLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc $(SRC) $(DB) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB) "$(TCC_LIB)"
 
 # The same source list with the fault shim (design section 6.1). Only this
 # binary reads ERRAND_FAULT.
-build/langc-fault: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB)
+build/langc-fault: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB) $(TCC_INPUTS)
 	mkdir -p build
-	$(CC) $(CC_FLAGS) $(TCC_FLAGS) -DERRAND_FAULT_SHIM=1 -DERRAND_RT_LIB='"$(CURDIR)/$(RT_FAULT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc-fault $(SRC) $(DB) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB) "$(TCC_LIB)"
+	$(TCC) $(CFLAGS) $(TCC_FLAGS) -DERRAND_FAULT_SHIM=1 -DERRAND_RT_LIB='"$(CURDIR)/$(RT_FAULT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc-fault $(SRC) $(DB) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB) "$(TCC_LIB)"
 
 build/fronttool: $(FRONT_TOOL) $(HEADERS) $(BEARSSL_RUN_LIB)
 	mkdir -p build
@@ -87,8 +93,7 @@ build/mcptool: $(MCP_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/mcptool $(MCP_TOOL)
 
-# S7 U7: the $(TCC) compile proof of the MCP tool glue (build/langc is
-# built by $(CC)).
+# S7 U7: compile the MCP tool glue separately with $(TCC).
 build/mcp.tcc.o: src/mcp.c $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc -c -o build/mcp.tcc.o src/mcp.c
@@ -97,7 +102,7 @@ build/fmttool: $(FMT_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/fmttool $(FMT_TOOL)
 
-# S8 U3: the $(TCC) compile proof of src/fmt.c (build/langc is built by $(CC)).
+# S8 U3: compile src/fmt.c separately with $(TCC).
 build/fmt.tcc.o: src/fmt.c $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -c -o build/fmt.tcc.o src/fmt.c
@@ -106,7 +111,7 @@ build/checkjsontool: $(CHECK_JSON_TOOL) $(HEADERS) build/domain.c $(BEARSSL_RUN_
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/bearssl/inc -o build/checkjsontool $(CHECK_JSON_TOOL) build/domain.c $(BEARSSL_RUN_LIB)
 
-# S8 U5: the $(TCC) compile proof of src/check_json.c (build/langc is built by $(CC)).
+# S8 U5: compile src/check_json.c separately with $(TCC).
 build/check_json.tcc.o: src/check_json.c $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/bearssl/inc -c -o build/check_json.tcc.o src/check_json.c
@@ -123,20 +128,14 @@ build/probe/sqlite3.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h
 	mkdir -p build/probe
 	$(TCC) $(SQLITE_FLAGS) -c -o build/probe/sqlite3.o vendor/sqlite/sqlite3.c
 
-# The tcc object of build/probe/sqlite3.o is ELF; the $(CC) link of
-# build/langc and build/langc-fault takes this Mach-O object (O17).
-build/probe/sqlite3-cc.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h
-	mkdir -p build/probe
-	$(CC) $(SQLITE_FLAGS) -w -c -o build/probe/sqlite3-cc.o vendor/sqlite/sqlite3.c
-
 build/probe/sqlite-probe: probe/sqlite-probe.c build/probe/sqlite3.o
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -o build/probe/sqlite-probe probe/sqlite-probe.c build/probe/sqlite3.o
 
 # Relink against the requested TinyCC installation on every probe build.
 .PHONY: build/probe/libtcc-probe
-build/probe/libtcc-probe: probe/libtcc-probe.c
+build/probe/libtcc-probe: probe/libtcc-probe.c $(TCC_INPUTS)
 	mkdir -p build/probe
-	$(CC) -std=c99 -Wall -Wextra -Werror $(TCC_FLAGS) -o build/probe/libtcc-probe probe/libtcc-probe.c "$(TCC_LIB)"
+	$(TCC) $(CFLAGS) $(TCC_FLAGS) -o build/probe/libtcc-probe probe/libtcc-probe.c "$(TCC_LIB)"
 
 build/probe/hash-probe: probe/hash-probe.c src/db/fr.c src/db/poseidon2.c src/db/fr.h src/db/poseidon2.h
 	mkdir -p build/probe
@@ -221,6 +220,13 @@ probe-tls: build/probe/tls-probe probe/tls-ca.crt.txt
 	build/probe/tls-probe probe/tls-ca.crt.txt
 
 probes: probe-sqlite probe-libtcc probe-hash probe-tls
+
+# Expand every build recipe, including up-to-date targets, with CC forbidden.
+.PHONY: check-tcc
+check-tcc:
+	@$(MAKE) -nB 'CC=$$(error CC is reserved for validation)' build build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe >/dev/null
+
+check: check-tcc
 
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c

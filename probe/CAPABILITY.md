@@ -190,11 +190,14 @@ No command lists the axioms. A program cannot declare one:
 
 ### 11.1 libtcc in-memory probe (`probe/libtcc-probe.c`, `make probe-libtcc`)
 
-Goal: link `~/.local/lib/libtcc.a`, compile a C string in memory, bind a
-host callback via `tcc_add_symbol`, relocate, call the entry and verify
-both the result (`42`) and refusal of invalid C text.
+TinyCC links the probe with the ELF archive `libtcc-tiny.a` (see `PIN`
+and the build instructions in `README.md`). The probe compiles a C
+string in memory, binds a host callback via `tcc_add_symbol`, relocates
+and calls the entry, then checks refusal of invalid C text.
+`make probe-libtcc` prints `PROBE OK libtcc result 42 control refused`.
 
-Probe-forced linker finding on AArch64 Darwin:
+The original S1 probe used a Mach-O archive on AArch64 Darwin.
+These results and timings describe that build.
 
 - `~/.local/lib/libtcc.a` (550576 bytes) contains `Mach-O 64-bit object
   arm64` members (`libtcc.o` and 10 other objects).
@@ -206,7 +209,7 @@ Probe-forced linker finding on AArch64 Darwin:
   '_tcc_add_symbol'` (and the other `_tcc_*` symbols).
 - Mixed `tcc -c` plus `cc` link failed with `ld: unknown file type in
   'build/probe/libtcc-probe.o'`.
-- Working build line (`Makefile`):
+- Working build line in S1:
   `cc -std=c99 -Wall -Wextra -Werror -I"$HOME/.local/include" -DTCC_LIB_DIR='"'"$HOME/.local/lib/tcc"'"' -o build/probe/libtcc-probe probe/libtcc-probe.c "$HOME/.local/lib/libtcc.a"`
   (exit 0, 0 warnings).
 - Run line: `build/probe/libtcc-probe` -> exit 0,
@@ -435,11 +438,11 @@ the C99/libtcc native backend (`SPEC.md` section 7).
 
 ### 13.1 O17 host build and Wasm removal (Q-S6-2 (a), Q-S6-9 (a))
 
-- **O17 `$(CC)` link**: because `libtcc.a` holds Mach-O arm64 objects
-  (section 11.1), `$(CC)` links `build/langc` and `build/langc-fault` with
-  `libtcc.a`, `build/probe/sqlite3-cc.o`, and `build/bearssl-cc/libbearssl.a`
-  (255 portable C files compiled with the same `-DBR_USE_URANDOM=0
-  -DBR_USE_UNIX_TIME=0` flags as `build/bearssl-run/libbearssl.a`).
+- **O17 host link**. TinyCC now links `build/langc` and `build/langc-fault`
+  with `libtcc-tiny.a` (section 11.1), `build/probe/sqlite3.o` and
+  `build/bearssl-run/libbearssl.a`. The Clang build of BearSSL is for
+  validation only. Both archives use the same 255 portable C files and
+  `-DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0`.
 - **`check-bearssl-nm`**: `Makefile` verifies 0 OS calls in both
   `build/bearssl-run/libbearssl.a` (external symbols limited to `_memcmp`,
   `_memcpy`, `_memmove`, `_memset`, `_strlen`) and
@@ -448,9 +451,7 @@ the C99/libtcc native backend (`SPEC.md` section 7).
   `___stack_chk_guard`).
 - **TinyCC targets**: standalone tools (`fronttool`, `pathtool`, `ubtool`,
   `dbtool`, `http-fixture`), the ELF runtime archives (`librt.a`,
-  `librt-fault.a`) and the `sqlite`, `hash` and `tls` probes stay on
-  `$(TCC)` (with `build/probe/sqlite3.o` and
-  `build/bearssl-run/libbearssl.a`); `libtcc-probe` stays on `$(CC)`.
+  `librt-fault.a`) and all four probes use `$(TCC)`.
 - **Wasm removal**: S6 deletes 14 Wasm paths (`src/wasm.c`, `src/wasmop.h`,
   `test/notraptool.c`, `test/run-wasm.mjs` and the 10 files under
   `test/notrap/bad/`) and removes `node`, `wasm-validate`, `wasm-objdump`
@@ -553,7 +554,7 @@ S7 measurements on the same host (AArch64 Darwin), from
 - **TinyCC targets**: `$(TCC)` builds `build/mcptool` from
   `test/mcptool.c`, `src/mcp_proto.c` and `src/front/json.c`, and compiles
   `src/mcp.c` to `build/mcp.tcc.o` (compile only). `src/mcp_proto.c` and
-  `src/mcp.c` are in `SRC`, which `$(CC)` links. `mcptool` passes 256/256
+  `src/mcp.c` are in `SRC`, which TinyCC now links. `mcptool` passes 256/256
   checks.
 - **Full timed gate (`errand-lang-work/s7/u8/gate.log`)**: `make -j 2
   check` outside the sandbox under `guard.py --rss-mb 4096 --timeout 1800`
@@ -602,12 +603,9 @@ S7 measurements on the same host (AArch64 Darwin), from
    S3 (`SPEC.md` O16 RULED Q-S3-1): `db_open` in `src/db/db.c` runs
    `PRAGMA foreign_keys = ON` on every open and verifies it reads back 1
    (gate row (4) and mutant m4).
-9. `libtcc.a` holds Mach-O arm64 objects and TinyCC cannot link it directly
-   (section 11.1). Built in S6 (`SPEC.md` O17, Q-S6-2 (a), section 13.1):
-   `$(CC)` links `build/langc` and `build/langc-fault` with `libtcc.a`,
-   `build/probe/sqlite3-cc.o` and `build/bearssl-cc/libbearssl.a`, while
-   standalone tools, ELF runtime archives and non-libtcc probes stay on
-   TinyCC.
+9. The original `libtcc.a` holds Mach-O arm64 objects that TinyCC cannot
+   link directly (section 11.1). The ELF archive `libtcc-tiny.a` resolves
+   this for all hosts and probes (`SPEC.md` O17, section 13.1 above).
 10. Q-S1-13 (b) admits a native HTTP/HTTPS client backed by a TLS library
     compiled by TinyCC. S5 pinned and integrated BearSSL 0.6 (Q-S5-1 (a),
     section 12): 255 portable C files compile with 0 errors and 0 warnings

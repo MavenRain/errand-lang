@@ -1,5 +1,5 @@
 /* The libtcc in-memory probe of slice S1 (docs/PLAN.md T3, Q-S1-9).
-   Links ~/.local/lib/libtcc.a, compiles a C string in memory, relocates it,
+   Links the ELF libtcc archive, compiles a C string in memory, relocates it,
    calls its entry (with one host callback via tcc_add_symbol), and checks
    that invalid C text is refused.
    Exit 0: PROBE OK. Exit 1: a step failed. Exit 2: usage. */

@@ -13,6 +13,29 @@ execution.
 Status: S8 complete (2026-12-11, staged). `docs/PLAN.md` holds the plan,
 the rulings, the slices and the open questions.
 
+## Building the compiler
+
+`make build` uses TinyCC for the compiler, SQLite and all tools. Use the
+`tcc` revision in [PIN](PIN) on your PATH with its header and runtime
+installed under `$HOME/.local` (override with `TCC_HOME`).
+
+On Apple Silicon, TinyCC links ELF objects into a native executable.
+It needs a matching ELF archive of libtcc. To build it once, start in a
+clean checkout of the pinned TinyCC revision and run
+
+```sh
+./configure --cc=tcc --prefix="$HOME/.local"
+make GITHASH=no ONE_SOURCE=yes libtcc.a
+cp -n libtcc.a "$HOME/.local/lib/libtcc-tiny.a"
+```
+
+This leaves any existing Mach-O `libtcc.a` in place. To use a different
+ELF archive, run `make -B build TCC_LIB=/absolute/path/to/libtcc.a` in
+this project and keep `TCC_LIB` set for subsequent builds.
+
+`make check-tcc` checks that the build recipes do not use `CC`.
+`make check` also runs the independent Clang syntax, symbol and UBSan checks.
+
 ## Running and building scripts
 
 Slice S5 adds the `Script` cell monad, `Entry` contract and runner (B6

@@ -297,12 +297,12 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
 - Q-S6-1 (closure form). RULED (a): defunctionalized `Value` records
   `[lambda id, free vars]` and one generated `apply` switch per module;
   emitted C has no function pointers.
-- Q-S6-2 (O17 host build). RULED (a): `$(CC)` links `build/langc` and
-  `build/langc-fault` with `libtcc.a`, `build/probe/sqlite3-cc.o` and
-  `build/bearssl-cc/libbearssl.a` (same no-OS-call flags, `nm` check);
-  tools and probes stay on `$(TCC)`.
+- Q-S6-2 (O17 host build). The original S6 ruling (a) used `$(CC)`
+  with Mach-O `libtcc.a`. The current O17 build uses TinyCC for both
+  hosts, the tools and all probes (see `SPEC.md` and `PIN`). This change
+  also applies to the host links described in Q-S6-3 and Q-S7-7.
 - Q-S6-3 (runtime linkage). RULED (a): one runtime source set compiled
-  twice: by `$(CC)` into `langc` and bound into libtcc with `-nostdlib` and
+  twice: by `$(TCC)` into `langc` and bound into libtcc with `-nostdlib` and
   an explicit symbol table (runtime ABI plus `memcpy`, `memmove`, `memset`);
   by `$(TCC)` into an ELF runtime archive linked by `langc build` via
   `tcc_add_file` (`TCC_OUTPUT_EXE`).
@@ -406,8 +406,8 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
 - Q-S7-7 (`langc mcp` placement). RULED (a): `src/mcp_proto.c` (framing,
   host `JsonSink`, JSON-RPC dispatch and writer; no SQLite or front end)
   plus `src/mcp.c` (tool glue) linked into `build/langc` and
-  `build/langc-fault` by `$(CC)`; command `langc [--db P] mcp`; a new
-  `$(TCC)` compile target proves TinyCC-clean; `check-clang` covers both
+  `build/langc-fault` by `$(TCC)` for `langc [--db P] mcp`. A separate
+  `$(TCC)` compile target checks the glue. `check-clang` covers both
   through `SRC`.
 - Q-S7-8 (MCP protocol scope). RULED (a): stdio transport, one JSON-RPC 2.0
   message per LF-delimited UTF-8 line, stdout protocol only, stderr empty;
@@ -1154,9 +1154,10 @@ Open S5 item awaiting USER confirmation:
 
 All 21 S6 design questions Q-S6-0 to Q-S6-20 are RULED (a) (2026-12-09,
 USER; details in section 1 and verbatim labels in
-`errand-lang-work/USER-ASK.md`), closing O17 (`$(CC)` linking `build/langc`
+`errand-lang-work/USER-ASK.md`), closing O17 (original S6 link, superseded
+by the TinyCC build in `SPEC.md`). At the time, `$(CC)` linked `build/langc`
 and `build/langc-fault` with `libtcc.a`, `build/probe/sqlite3-cc.o` and
-`build/bearssl-cc/libbearssl.a`):
+`build/bearssl-cc/libbearssl.a`.
 
 - Q-S6-0 to Q-S6-11: Value-model C99 over shared `Value` heap with
   `CLOS_NATIVE` arm; defunctionalized closures (no function pointers); O17
