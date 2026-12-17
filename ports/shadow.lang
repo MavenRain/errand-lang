@@ -25,13 +25,11 @@ def shadowOutEq : Bytes -> Bytes -> Bool := fun (a b : Bytes) => boolIf (boolAnd
 
 def mismatchKind : Nat -> Nat -> Bytes -> Bytes -> Option Text := fun (oldCode newCode : Nat) (oldOut newOut : Bytes) => (fun (codeSame outSame : Bool) => boolIf (boolAnd codeSame outSame) (miss Text) (boolIf codeSame (some "stdout-mismatch") (boolIf outSame (some "exit-mismatch") (some "exit-and-stdout-mismatch")))) (natEqB oldCode newCode) (shadowOutEq oldOut newOut)
 
-def bytesSnippet : Bytes -> Text := fun (b : Bytes) => option "hex:{hexEncode (bytesSlice b 0 512)}" (fun (t : Text) => boolIf (intLe (natToInt (textLen t)) 2048) t "{textSlice t 0 2048}...[truncated]") (bytesToText b)
-
 def optNatJson : Option Nat -> Json := fun (on : Option Nat) => option jsonNull (fun (n : Nat) => jsonInt (natToInt n)) on
 
 def jIns : Text -> Json -> Map Text Json -> Map Text Json := fun (k : Text) (v : Json) (mp : Map Text Json) => mapInsert mp k v
 
-def mkLogLine : Text -> Option Nat -> Option Nat -> Bytes -> Bytes -> Bytes -> Bytes -> Text := fun (kind : Text) (oldExit newExit : Option Nat) (oldOut newOut newErr rawIn : Bytes) => jsonPrint (jsonObject (jIns "kind" (jsonText kind) (jIns "old_exit" (optNatJson oldExit) (jIns "new_exit" (optNatJson newExit) (jIns "old_stdout" (jsonText (bytesSnippet oldOut)) (jIns "new_stdout" (jsonText (bytesSnippet newOut)) (jIns "new_stderr" (jsonText (bytesSnippet newErr)) (jIns "payload_sha256" (jsonText (hexEncode (sha256ToBytes (sha256 rawIn)))) (jIns "payload" (jsonText (bytesSnippet rawIn)) emptyObj)))))))))
+def mkLogLine : Text -> Option Nat -> Option Nat -> Bytes -> Bytes -> Bytes -> Bytes -> Text := fun (kind : Text) (oldExit newExit : Option Nat) (_ _ _ rawIn : Bytes) => jsonPrint (jsonObject (jIns "kind" (jsonText kind) (jIns "old_exit" (optNatJson oldExit) (jIns "new_exit" (optNatJson newExit) (jIns "payload_sha256" (jsonText (hexEncode (sha256ToBytes (sha256 rawIn)))) emptyObj)))))
 
 def appendLog : Bytes -> Text -> Script Unit := fun (logPathB : Bytes) (line : Text) => option (scriptPure Unit unit) (fun (fp : FsPath) => scriptBind (Result FsErr Unit) Unit (fsAppend fp (textToBytes "{line}\n")) (fun (_ : Result FsErr Unit) => scriptPure Unit unit)) (fsPath logPathB)
 
@@ -78,3 +76,51 @@ def lawDropTwo : Path (List Bytes) (dropTwo [b"a", b"b", b"c", b"d"]) [b"c", b"d
 def lawDropTwoShort : Path (List Bytes) (dropTwo [b"a", b"b"]) nil := refl
 
 def lawLogLineValidJson : Path Bool (resultCase JsonErr Json Bool (fun (_ : JsonErr) => false) (fun (_ : Json) => true) (jsonParse (mkLogLine "stdout-mismatch" (some 0) (some 0) b"{\"a\":1}" b"{\"a\":2}" b"" b"{}"))) true := refl
+
+-- Do not put request or reply text in the compatibility log.
+-- Keep the old digest field only for this interface.
+def lawRedact : Path (Prod Text Text) ((fun (log : Bytes -> Text) => pair (log b"secret") (log b"different")) (fun (b : Bytes) => mkLogLine "new-spawn" (some 0) none b b b b"abc")) ((fun (want : Text) => pair want want) "\{\"kind\":\"new-spawn\",\"new_exit\":null,\"old_exit\":0,\"payload_sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}") := refl
+
+-- Install observe as a second command beside the original hook.
+-- The first command controls the result even when a child fails or
+-- the input exceeds the observer limit. This entry writes no reply.
+-- Its only records are a UTC time and a fixed observation kind.
+def observation : Text -> Text -> Text := fun (at kind : Text) => jsonPrint (jsonObject (jIns "at" (jsonText at) (jIns "kind" (jsonText kind) emptyObj)))
+
+def shadowTool : Text -> Bool := fun (s : Text) => boolOr (textEq s "Bash") (boolOr (textEq s "Agent") (textEq s "Task"))
+
+def shadowTraffic : Bytes -> Bool := fun (b : Bytes) => option false (fun (j : Json) => boolAnd (option false (fun (v : Json) => option false shadowTool (jsonAsText v)) (jsonField j "tool_name")) (option false (fun (v : Json) => option false (fun (_ : Map Text Json) => true) (jsonAsObject v)) (jsonField j "tool_input"))) (parseJsonBytes b)
+
+def shadowFrame : Bytes -> Bool := fun (b : Bytes) => boolOr (bytesEq b b"") (option false (fun (t : Text) => (fun (xs : List Text) => boolAnd (natEqB (listLen xs) 2) (boolAnd (option false (fun (s : Text) => boolNot (boolOr (textEq s "") (patContains (literal "\r") s))) (listGet xs 0)) (option false (fun (s : Text) => textEq s "") (listGet xs 1)))) (textSplit "\n" t)) (bytesToText b))
+
+def observedExit : Text -> Nat -> Bytes -> Bytes -> Sum Text Bytes := fun (name : Text) (code : Nat) (out err : Bytes) => boolIf (natEqB code 0) (boolIf (bytesEq err b"") (boolIf (shadowFrame out) (inr out) (inl "{name}-framing")) (inl "{name}-stderr")) (inl "{name}-exit")
+
+def observedChild : Text -> ProcResult -> Sum Text Bytes := fun (name : Text) (r : ProcResult) => fold (observedExit name) (fun (_ : Nat) (_ _ : Bytes) => inl "{name}-signal") (fun (_ : FsErr) => inl "{name}-spawn") (fun (_ _ : Bytes) => inl "{name}-timeout") (inl "{name}-over") r
+
+def observePair : ProcResult -> ProcResult -> Text := fun (old new : ProcResult) => either (fun (why : Text) => why) (fun (a : Bytes) => either (fun (why : Text) => why) (fun (b : Bytes) => boolIf (shadowOutEq a b) "match" "stdout-mismatch") (observedChild "new" new)) (observedChild "old" old)
+
+def observeRun : List Bytes -> Bytes -> Script ProcResult := fun (cmd : List Bytes) (raw : Bytes) => option (scriptPure ProcResult (procSpawnFailed fsIo)) (fun (spec : CmdSpec) => procRun spec raw) (cmdSpec cmd twentySec 262144 65536)
+
+def observeBoth : List Bytes -> Bytes -> Bytes -> Script Text := fun (cmd : List Bytes) (exe raw : Bytes) => scriptBind ProcResult Text (observeRun cmd raw) (fun (old : ProcResult) => scriptBind ProcResult Text (observeRun (cons exe nil) raw) (fun (new : ProcResult) => scriptPure Text (boolIf (shadowTraffic raw) (observePair old new) "unverified-input")))
+
+def observeInput : List Bytes -> Bytes -> Script Text := fun (cmd : List Bytes) (exe : Bytes) => scriptBind (Capped StdioErr Bytes) Text (readStdin 8388608) (fun (input : Capped StdioErr Bytes) => fold (observeBoth cmd exe) (scriptPure Text "stdin-cap-over") (fun (_ : StdioErr) => scriptPure Text "stdin-err") input)
+
+def observeAt : List Bytes -> Bytes -> Bytes -> Text -> Script ExitCode := fun (cmd : List Bytes) (exe log : Bytes) (at : Text) => scriptBind Unit ExitCode (appendLog log (observation at "start")) (fun (_ : Unit) => scriptBind Text ExitCode (observeInput cmd exe) (fun (kind : Text) => scriptBind Unit ExitCode (appendLog log (observation at kind)) (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0))))
+
+def observeArgs : List Bytes -> Script ExitCode := fun (args : List Bytes) => (fun (skip : Script ExitCode) => option skip (fun (log : Bytes) => option skip (fun (exe : Bytes) => boolIf (intLe 3 (natToInt (listLen args))) (scriptBind UtcTime ExitCode utcNow (fun (t : UtcTime) => observeAt (dropTwo args) exe log (intToText (natToInt (utcTimeMicros t))))) skip) (listGet args 1)) (listGet args 0)) (scriptPure ExitCode (exitCodeOf 0))
+
+-- Reserve 8 MiB for the full hook input and 1 MiB for the two
+-- capped child results and metadata. Keep main's budget unchanged.
+def observe : Entry := entryOf 9437184 0 (scriptBind (List Bytes) ExitCode argv observeArgs) onInt
+
+-- Only the observation kind and a time appear in this log.
+-- Use the same time on both records for one invocation.
+def lawObservation : Path (List Text) (map (observation "T") ["start", "match", "new-timeout"]) ["\{\"at\":\"T\",\"kind\":\"start\"}", "\{\"at\":\"T\",\"kind\":\"match\"}", "\{\"at\":\"T\",\"kind\":\"new-timeout\"}"] := refl
+
+-- Accept only traffic for the two configured command groups.
+def lawTraffic : Path (List Bool) (map shadowTraffic [b"{\"tool_name\":\"Bash\",\"tool_input\":{}}", b"{\"tool_name\":\"Agent\",\"tool_input\":{}}", b"{\"tool_name\":\"Task\",\"tool_input\":{}}", b"{\"tool_name\":\"Write\",\"tool_input\":{}}", b"{\"tool_name\":\"Bash\"}", b"{\"tool_name\":\"Task\",\"tool_input\":false}", b"bad"]) [true, true, true, false, false, false, false] := refl
+
+-- A missing LF, an extra line, or a diagnostic is significant.
+def lawObserveChild : Path (List Text) (map (observePair (procExited 0 b"{\"x\":1}\n" b"")) [procExited 0 b"{\"x\": 1}\n" b"", procExited 0 b"{\"x\":1}" b"", procExited 0 b"{\"x\":1}\n\n" b"", procExited 0 b"{\"x\":2}\n" b"", procExited 0 b"" b"", procExited 0 b"{\"x\":1}\n" b"private", procExited 1 b"" b"", procSignaled 9 b"" b"", procSpawnFailed fsIo, procTimedOut b"private" b"", procOver]) ["match", "new-framing", "new-framing", "stdout-mismatch", "stdout-mismatch", "new-stderr", "new-exit", "new-signal", "new-spawn", "new-timeout", "new-over"] := refl
+
+def lawObserveReference : Path (List Text) (map (fun (p : ProcResult) => observePair p (procExited 0 b"" b"")) [procExited 0 b"" b"", procExited 0 b"\n" b"", procExited 0 b"" b"private", procExited 1 b"" b"", procSignaled 9 b"" b"", procSpawnFailed fsIo, procTimedOut b"" b"", procOver]) ["match", "old-framing", "old-stderr", "old-exit", "old-signal", "old-spawn", "old-timeout", "old-over"] := refl

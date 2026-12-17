@@ -1,0 +1,553 @@
+-- The two launchers pass the repository directory before all switches.
+-- A removal has no replacement permission. Only the CLI can replace
+-- an existing compiler, and only by its exact SHA-256 digest.
+def Operation : Type 0 := Sum Unit (Option Bytes)
+
+def Request : Type 0 := Prod Bool Operation
+
+-- A file has bytes. A link has a target, even when it is dangling.
+def Item : Type 0 := Sum Bytes FsPath
+
+def Slot : Type 0 := Option Item
+
+-- A receipt can describe an existing file (no ownership), a new file,
+-- or a bullet added to a file with or without a final LF.
+def Bullet : Type 0 := Sum (Option Unit) Bool
+
+def Claim : Type 0 := Option Bytes
+
+def Agents : Type 0 := Prod Bullet (Prod Claim (Prod Claim (Prod Claim Claim)))
+
+def Links : Type 0 := Prod Bool (Prod Bool Claim)
+
+def Store : Type 0 := Map Text Slot
+
+-- Edit a file or move an exact file to or from the backup path.
+def Change : Type 0 := Prod FsPath (Prod Slot Slot)
+
+def Transfer : Type 0 := Prod FsPath (Prod FsPath Sha256Digest)
+
+def Edit : Type 0 := Sum Change Transfer
+
+def Plan : Type 0 := List Edit
+def sizeIs : Nat -> Nat -> Bool := fun (a b : Nat) => intEq (natToInt a) (natToInt b)
+
+def yes : (A : Type 0) -> Bool -> A -> Option A := fun (A : Type 0) (ok : Bool) (v : A) => boolIf ok (some v) none
+
+def decodeDigest : Text -> Option Bytes := fun (s : Text) => bind (hexDecode s) (fun (b : Bytes) => yes Bytes (boolAnd (sizeIs (bytesLen b) 32) (textEq (hexEncode b) s)) b)
+
+def flagAt : List Bytes -> Nat -> Bytes -> Bool := fun (args : List Bytes) (i : Nat) (flag : Bytes) => option false (fun (s : Bytes) => bytesEq s flag) (listGet args i)
+
+def installArgs : Bool -> List Bytes -> Nat -> Option Operation := fun (cli : Bool) (args : List Bytes) (n : Nat) => boolIf (sizeIs n 1) (some (inr none)) (boolIf (boolAnd (sizeIs n 2) (flagAt args 1 b"--uninstall")) (some (inl unit)) (boolIf (boolAnd cli (boolAnd (sizeIs n 3) (flagAt args 1 b"--replace"))) (map (fun (d : Bytes) => inr (some d)) (bind (bind (listGet args 2) (fun (s : Bytes) => bytesToText s)) decodeDigest)) none))
+
+def dryOptions : Bool -> List Bytes -> List Bytes -> Option Request := fun (cli : Bool) (args rest : List Bytes) => (fun (dry : Bool) => bind (installArgs cli rest (listLen rest)) (fun (op : Operation) => yes Request (boolOr (sizeIs (listLen args) (listLen rest)) dry) (pair dry op))) (boolAnd (intEq (intSub (natToInt (listLen args)) (natToInt (listLen rest))) 1) (boolOr (flagAt args 1 b"--dry-run") (boolAnd (flagAt args 1 b"--uninstall") (flagAt args 2 b"--dry-run"))))
+
+def options : Bool -> List Bytes -> Option Request := fun (cli : Bool) (args : List Bytes) => boolIf (flagAt args 0 b"--dry-run") none (dryOptions cli args (filter (fun (s : Bytes) => boolNot (bytesEq s b"--dry-run")) args))
+
+def has : Text -> Text -> Bool := fun (needle s : Text) => option false (fun (_ : Nat) => true) (textFind needle s)
+
+def cleanRoot : Text -> Bool := fun (s : Text) => boolAnd (textStartsWith "/" s) (boolNot (boolOr (textEndsWith "/" s) (boolOr (has "//" s) (boolOr (has "/../" "{s}/") (has "/./" "{s}/")))))
+
+def homePath : Bytes -> Option FsPath := fun (b : Bytes) => bind (bytesToText b) (fun (s : Text) => boolIf (cleanRoot s) (fsPath b) none)
+
+-- readlink and pwd add one LF. Other trailing bytes are significant.
+def linePath : Bytes -> Nat -> Option FsPath := fun (b : Bytes) (end : Nat) => boolIf (boolAnd (boolNot (sizeIs end 0)) (bytesEq (bytesSlice b end (bytesLen b)) b"\n")) (fsPath (bytesSlice b 0 end)) none
+
+def linkOutput : Bytes -> Option FsPath := fun (b : Bytes) => bind (intToNat (intSub (natToInt (bytesLen b)) 1)) (linePath b)
+
+def missing : FsErr -> Bool := fun (e : FsErr) => fold true false false false false false false false false false false (fun (_ : Nat) => false) e
+def lawOptions : Path (List (Option Request)) (map (options false) [[b"repo"], [b"x", b"--dry-run"], [b"x", b"--uninstall"], [b"x", b"--dry-run", b"--uninstall"], [b"x", b"--uninstall", b"--dry-run"], [b"x", b"--dry-run", b"--dry-run"], [b"x", b"--replace", b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"], [b"x", b"--extra"], nil]) [some (pair false (inr none)), some (pair true (inr none)), some (pair false (inl unit)), some (pair true (inl unit)), some (pair true (inl unit)), none, none, none, none] := refl
+
+def lawReplace : Path (List (Option Request)) (map (options true) [[b"repo", b"--replace", b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"], [b"repo", b"--dry-run", b"--replace", b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"], [b"repo", b"--replace", b"xyz"], [b"x", b"--replace"], [b"x", b"--replace", b"00"], [b"x", b"--uninstall", b"--replace", b"00"]]) [some (pair false (inr (some (sha256ToBytes (sha256 b""))))), some (pair true (inr (some (sha256ToBytes (sha256 b""))))), none, none, none, none] := refl
+
+def lawHome : Path (List (Option FsPath)) (map homePath [b"/house/with space", b"relative", b"/", b"/a/b/../c", b"/bad\x00path", b"", b"/a/./c"]) [fsPath b"/house/with space", none, none, none, none, none, none] := refl
+
+def lawReadTarget : Path (List (Option FsPath)) (map linkOutput [b"langc\n", b"/a/b \n", b"../target\n\n", b"", b"../target", b"\n"]) [fsPath b"langc", fsPath b"/a/b ", fsPath b"../target\n", none, none, none] := refl
+
+def lawNotThere : Path (List Bool) (map missing [fsNotFound, fsPermission, fsNotDir, fsIsDir, fsExists, fsNotEmpty, fsNoSpace, fsCrossDevice, fsNameTooLong, fsIo, fsLimit, fsOther 2]) [true, false, false, false, false, false, false, false, false, false, false, false] := refl
+-- Own one complete line. Record whether the old file needed a final LF.
+def mark : Text := "<!-- errand-lang:skill -->"
+
+def pointer : Text := "- For new scripts, use the errand-lang skill in ~/.codex/skills/errand-lang/SKILL.md. {mark}\n"
+
+def onePointer : Text -> Bool := fun (s : Text) => boolAnd (sizeIs (listLen (textSplit mark s)) 2) (boolOr (textStartsWith pointer s) (has "\n{pointer}" s))
+
+def appendPointer : Text -> Bool -> Prod Bullet Bytes := fun (s : Text) (lf : Bool) => pair (inr lf) (textToBytes (boolIf lf "{s}\n{pointer}" "{s}{pointer}"))
+
+def appendTo : Text -> Option (Prod Bullet Bytes) := fun (s : Text) => boolIf (has mark s) (yes (Prod Bullet Bytes) (onePointer s) (pair (inl none) (textToBytes s))) (some (appendPointer s (boolNot (boolOr (textEq s "") (textEndsWith "\n" s)))))
+
+def attach : Option Bytes -> Option (Prod Bullet Bytes) := fun (old : Option Bytes) => option (some (pair (inl (some unit)) (textToBytes pointer))) (fun (b : Bytes) => bind (bytesToText b) appendTo) old
+
+def dropCreated : Option Unit -> Text -> Option Bytes := fun (made : Option Unit) (s : Text) => option (some (textToBytes s)) (fun (_ : Unit) => boolIf (textEq s pointer) none (some (textToBytes (textReplace pointer "" s)))) made
+
+def removeLine : Bool -> Text -> Option Bytes := fun (lf : Bool) (s : Text) => yes Bytes (boolOr (boolNot lf) (has "\n{pointer}" s)) (textToBytes (boolIf (boolAnd lf (textEndsWith pointer s)) (textReplace "\n{pointer}" "" s) (textReplace pointer "" s)))
+
+def detach : Bullet -> Bytes -> Option (Option Bytes) := fun (owned : Bullet) (b : Bytes) => bind (bytesToText b) (fun (s : Text) => boolIf (onePointer s) (either (fun (made : Option Unit) => some (dropCreated made s)) (fun (lf : Bool) => map (fun (r : Bytes) => some r) (removeLine lf s)) owned) none)
+
+-- Only the header selects the trigger. Reject an open header or a
+-- second trigger. Ignore examples in the body.
+def oneTrigger : Text -> Bool := fun (header : Text) => boolAnd (has "\ntrigger: always_on\n" "{header}\n") (sizeIs (listLen (filter (fun (line : Text) => textStartsWith "trigger:" (textTrim line)) (textLines header))) 1)
+
+def activeRule : Text -> Bool := fun (s : Text) => boolAnd (textStartsWith "---\n" s) (boolAnd (has "errand-lang" s) (option false (fun (end : Nat) => oneTrigger (textSlice s 0 end)) (textFind "\n---\n" s)))
+
+def existingPlugin : Bytes -> Bytes -> Bool := fun (skill rule : Bytes) => boolAnd (boolNot (sizeIs (bytesLen skill) 0)) (option false (fun (s : Text) => activeRule (textReplace "\r\n" "\n" s)) (bytesToText rule))
+
+-- An incomplete old plugin is a conflict. Never write to its tree.
+def priorGemini : Option Bytes -> Option Bytes -> Option Bool := fun (skill rule : Option Bytes) => option (option (some false) (fun (_ : Bytes) => none) rule) (fun (doc : Bytes) => bind rule (fun (r : Bytes) => yes Bool (existingPlugin doc r) true)) skill
+
+def digestOf : Bytes -> Bytes := fun (b : Bytes) => sha256ToBytes (sha256 b)
+
+def claimFile : Bytes -> Option Bytes -> Option Claim := fun (wanted : Bytes) (old : Option Bytes) => option (some (some (digestOf wanted))) (fun (b : Bytes) => yes Claim (bytesEq wanted b) none) old
+
+-- A receipt contains flags and digests. It never supplies a path.
+-- Require the canonical encoding before using any ownership claim.
+def flag : Bool -> Text := fun (b : Bool) => boolIf b "1" "0"
+
+def showClaim : Claim -> Text := fun (c : Claim) => option "-" (fun (b : Bytes) => hexEncode b) c
+
+def getWord : List Text -> Nat -> Text := fun (xs : List Text) (i : Nat) => option "" (fun (s : Text) => s) (listGet xs i)
+
+def claimAt : List Text -> Nat -> Option Claim := fun (xs : List Text) (i : Nat) => (fun (s : Text) => boolIf (textEq s "-") (some none) (map (fun (d : Bytes) => some d) (decodeDigest s))) (getWord xs i)
+
+def receiptWords : Bytes -> Option (List Text) := fun (b : Bytes) => map (fun (s : Text) => textSplit " " (textTrim s)) (bytesToText b)
+
+def showLinks : Links -> Bytes := fun (r : Links) => textToBytes "cli-v1 {flag (first r)} {flag (first (second r))} {showClaim (second (second r))}\n"
+
+def linkClaim : Bytes -> Links -> Option Links := fun (b : Bytes) (r : Links) => yes Links (boolAnd (bytesEq b (showLinks r)) (option true (fun (_ : Bytes) => first r) (second (second r)))) r
+
+def parseLinks : Bytes -> Option Links := fun (b : Bytes) => bind (receiptWords b) (fun (xs : List Text) => bind (claimAt xs 3) (fun (c : Claim) => linkClaim b (pair (textEq (getWord xs 1) "1") (pair (textEq (getWord xs 2) "1") c))))
+
+def showBullet : Bullet -> Text := fun (x : Bullet) => either (fun (m : Option Unit) => option "keep" (fun (_ : Unit) => "new") m) (fun (lf : Bool) => boolIf lf "lf" "line") x
+
+def bulletOf : Text -> Bullet := fun (s : Text) => boolIf (textEq s "keep") (inl none) (boolIf (textEq s "new") (inl (some unit)) (inr (textEq s "lf")))
+
+def showAgents : Agents -> Bytes := fun (r : Agents) => (fun (k : Bullet) (a b c d : Claim) => textToBytes "agents-v1 {showBullet k} {showClaim a} {showClaim b} {showClaim c} {showClaim d}\n") (first r) (first (second r)) (first (second (second r))) (first (second (second (second r)))) (second (second (second (second r))))
+
+def decodeAgents : List Text -> Option Agents := fun (xs : List Text) => bind (claimAt xs 2) (fun (a : Claim) => bind (claimAt xs 3) (fun (b : Claim) => bind (claimAt xs 4) (fun (c : Claim) => map (fun (d : Claim) => pair (bulletOf (getWord xs 1)) (pair a (pair b (pair c d)))) (claimAt xs 5))))
+
+def parseAgents : Bytes -> Option Agents := fun (b : Bytes) => bind (bind (receiptWords b) decodeAgents) (fun (r : Agents) => yes Agents (bytesEq b (showAgents r)) r)
+def lawGeminiHeader : Path (List Bool) (map (existingPlugin b"skill") [b"---\ntrigger: manual\n---\ntrigger: always_on\nSee errand-lang.\n", b"---\ntrigger: always_on\nSee errand-lang.\n", b"---\ntrigger: always_on\ntrigger: manual\n---\nSee errand-lang.\n", b"---\r\ntrigger: always_on\r\n---\r\nUse errand-lang.\r\n", b"---\ndescription: local\ntrigger: always_on\n---\nSee errand-lang.\n"]) [false, false, false, true, true] := refl
+def noFile : Option Bytes := none
+
+def noLinkReceipt : Links := pair false (pair true none)
+
+def lawPointers : Path (List (Option (Prod Bullet Bytes))) (map attach [noFile, some b"", some b"keep", some b"keep\n", some b"keep\r\n", some b"- For new scripts, use the errand-lang skill in ~/.codex/skills/errand-lang/SKILL.md. <!-- errand-lang:skill -->\n", some b"x <!-- errand-lang:skill -->", some b"\xff"]) [some (pair (inl (some unit)) (textToBytes pointer)), some (pair (inr false) (textToBytes pointer)), some (pair (inr true) (textToBytes "keep\n{pointer}")), some (pair (inr false) (textToBytes "keep\n{pointer}")), some (pair (inr false) (textToBytes "keep\r\n{pointer}")), some (pair (inl none) (textToBytes pointer)), none, none] := refl
+
+def lawRestore : Path (List (Option (Option Bytes))) (map (detach (inr true)) (map (fun (s : Text) => textToBytes s) ["keep\n{pointer}", "keep\n{pointer}user\n", "changed", "{pointer}", "keep\n{pointer}{pointer}", "keep\n{pointer}<!-- errand-lang:skill -->"])) [some (some b"keep"), some (some b"keep\nuser\n"), none, none, none, none] := refl
+
+def lawKeepAdditions : Path (List (Option (Option Bytes))) (map (detach (inl (some unit))) [textToBytes pointer, textToBytes "{pointer}more\n", textToBytes "before\n{pointer}"]) [some none, some (some b"more\n"), some (some b"before\n")] := refl
+
+def lawOldGemini : Path (List (Option Bool)) (map (fun (p : Prod (Option Bytes) (Option Bytes)) => priorGemini (first p) (second p)) [pair noFile noFile, pair (some b"skill") (some b"---\ntrigger: always_on\n---\nUse the errand-lang skill.\n"), pair (some b"skill") none, pair none (some b"trigger: always_on"), pair (some b"") (some b"trigger: always_on"), pair (some b"skill") (some b"disabled"), pair (some b"skill") (some b"---\ntrigger: always_on_later\n---\n")]) [some false, some true, none, none, none, none, none] := refl
+
+def lawFileClaim : Path (List (Option Claim)) (map (claimFile b"skill") [noFile, some b"skill", some b"different"]) [some (some (sha256ToBytes (sha256 b"skill"))), some none, none] := refl
+
+def lawReceiptLinks : Path (List (Option Links)) (map (fun (x : Links) => parseLinks (showLinks x)) [noLinkReceipt, pair true (pair true (some (sha256ToBytes (sha256 b"old")))), pair true (pair false none)]) [some (pair false (pair true none)), some (pair true (pair true (some (sha256ToBytes (sha256 b"old"))))), some (pair true (pair false none))] := refl
+
+def lawReceiptAgents : Path (Option Agents) (parseAgents (showAgents (pair (inr true) (pair (some (sha256ToBytes (sha256 b"skill"))) (pair none (pair none none)))))) (some (pair (inr true) (pair (some (sha256ToBytes (sha256 b"skill"))) (pair none (pair none none))))) := refl
+
+def lawBadReceipt : Path (List (Prod (Option Links) (Option Agents))) (map (fun (s : Bytes) => pair (parseLinks s) (parseAgents s)) [b"", b"\xff", b"../../other", b"cli-v1 0 1 00\n", b"cli-v1 0 1 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n", b"agents-v1 own - - - - extra\n", b"agents-v1 ? - - - -\n"]) [pair none none, pair none none, pair none none, pair none none, pair none none, pair none none, pair none none] := refl
+def vacant : Slot -> Bool := fun (x : Slot) => option true (fun (_ : Item) => false) x
+
+def sameLink : FsPath -> Slot -> Bool := fun (p : FsPath) (x : Slot) => option false (fun (i : Item) => either (fun (_ : Bytes) => false) (fun (q : FsPath) => bytesEq (fsPathBytes p) (fsPathBytes q)) i) x
+
+def sameFile : Bytes -> Slot -> Bool := fun (b : Bytes) (x : Slot) => option false (fun (i : Item) => either (fun (v : Bytes) => bytesEq b v) (fun (_ : FsPath) => false) i) x
+
+def sameSlot : Slot -> Slot -> Bool := fun (a b : Slot) => option (vacant b) (fun (i : Item) => either (fun (v : Bytes) => sameFile v b) (fun (p : FsPath) => sameLink p b) i) a
+
+def regular : Slot -> Option Bytes := fun (x : Slot) => bind x (fun (i : Item) => either (fun (b : Bytes) => some b) (fun (_ : FsPath) => none) i)
+
+def storedFile : Claim -> Slot -> Bool := fun (claim : Claim) (x : Slot) => option (vacant x) (fun (d : Bytes) => option false (fun (b : Bytes) => bytesEq d (digestOf b)) (regular x)) claim
+
+def linkReady : FsPath -> Slot -> Bool := fun (target : FsPath) (slot : Slot) => boolOr (vacant slot) (sameLink target slot)
+
+def canInstall : FsPath -> Claim -> Slot -> Bool := fun (target : FsPath) (approved : Claim) (old : Slot) => option (linkReady target old) (fun (_ : Bytes) => storedFile approved old) approved
+
+def newLinks : FsPath -> Claim -> Slot -> Slot -> Slot -> Option Links := fun (compiler : FsPath) (approved : Claim) (old alias backup : Slot) => bind (fsPath b"langc") (fun (p : FsPath) => yes Links (boolAnd (vacant backup) (boolAnd (linkReady p alias) (canInstall compiler approved old))) (pair (boolNot (sameLink compiler old)) (pair (vacant alias) approved)))
+
+def inverse : Edit -> Edit := fun (e : Edit) => either (fun (c : Change) => inl (pair (first c) (pair (second (second c)) (first (second c))))) (fun (t : Transfer) => inr (pair (first (second t)) (pair (first t) (second (second t))))) e
+
+-- Keep dependencies in reverse order on failure and uninstall.
+def undo : Plan -> Plan := fun (edits : Plan) => fold (fun (x : Edit) (acc : Plan) => listAppend acc [inverse x]) nil edits
+def absentItem : Slot := none
+
+def compilerItem : Slot := map (fun (p : FsPath) => inr p) (fsPath b"/src/build/langc")
+
+def aliasItem : Slot := map (fun (p : FsPath) => inr p) (fsPath b"langc")
+
+def lawAdopt : Path (List (Option Links)) (map (fun (x : Slot) => bind (fsPath b"/src/build/langc") (fun (p : FsPath) => newLinks p none x aliasItem none)) [absentItem, compilerItem, aliasItem, some (inl b"old")]) [some (pair true (pair false none)), some (pair false (pair false none)), none, none] := refl
+
+def lawExactBackup : Path (List (Option Links)) (map (fun (x : Slot) => bind (fsPath b"/src/build/langc") (fun (p : FsPath) => newLinks p (some (digestOf b"old")) x absentItem none)) [absentItem, compilerItem, some (inl b"old"), some (inl b"other")]) [none, none, some (pair true (pair true (some (sha256ToBytes (sha256 b"old"))))), none] := refl
+
+def lawAliasAndBackup : Path (List (Option Links)) (map (fun (x : Slot) => bind (fsPath b"/src/build/langc") (fun (p : FsPath) => newLinks p none absentItem x none)) [absentItem, aliasItem, compilerItem, some (inl b"langc")]) [some (pair true (pair true none)), some (pair true (pair false none)), none, none] := refl
+
+def lawBadBackup : Path (List (Option Links)) (map (fun (x : Slot) => bind (fsPath b"/src/build/langc") (fun (p : FsPath) => newLinks p none absentItem absentItem x)) [compilerItem, some (inl b"saved")]) [none, none] := refl
+
+def lawKeepManaged : Path (List Bool) (map (fun (x : Slot) => storedFile (some (digestOf b"my skill")) x) [absentItem, compilerItem, some (inl b"my skill"), some (inl b"other")]) [false, false, true, false] := refl
+
+def lawEditInverse : Path (FsPath -> Slot -> Slot -> Edit) (fun (p : FsPath) (a b : Slot) => inverse (inverse (inl (pair p (pair a b))))) (fun (p : FsPath) (a b : Slot) => inl (pair p (pair a b))) := refl
+
+def lawMoveInverse : Path (FsPath -> FsPath -> Sha256Digest -> Edit) (fun (p q : FsPath) (h : Sha256Digest) => inverse (inverse (inr (pair p (pair q h))))) (fun (p q : FsPath) (h : Sha256Digest) => inr (pair p (pair q h))) := refl
+
+def lawUndoOrder : Path (FsPath -> FsPath -> Sha256Digest -> Plan) (fun (p q : FsPath) (h : Sha256Digest) => undo [inr (pair p (pair q h)), inl (pair p (pair none (some (inr q))))]) (fun (p q : FsPath) (h : Sha256Digest) => cons (inl (pair p (pair (some (inr q)) none))) (cons (inr (pair q (pair p h))) nil)) := refl
+-- All file names below are relative to a checked home directory.
+def cliFile : Text := ".local/bin/langc"
+
+def aliasFile : Text := ".local/bin/errand"
+
+def backupFile : Text := ".local/state/errand-lang/langc.previous"
+
+def cliState : Text := ".local/state/errand-lang/cli"
+
+def cliNames : List Text := [cliFile, aliasFile, backupFile, cliState]
+
+def pathIn : FsPath -> Text -> Option FsPath := fun (home : FsPath) (name : Text) => bind (fsPath (textToBytes name)) (fsPathJoin home)
+
+def fileAt : Store -> Text -> Option (Option Bytes) := fun (files : Store) (key : Text) => bind (mapLookup files key) (fun (x : Slot) => option (some none) (fun (i : Item) => either (fun (b : Bytes) => some (some b)) (fun (_ : FsPath) => none) i) x)
+
+def asFile : Bytes -> Slot := fun (b : Bytes) => some (inl b)
+
+def asSlot : Option Bytes -> Slot := fun (file : Option Bytes) => map (fun (b : Bytes) => inl b) file
+
+def delta : FsPath -> Slot -> Slot -> Plan := fun (p : FsPath) (a b : Slot) => boolIf (sameSlot a b) nil (cons (inl (pair p (pair a b))) nil)
+
+def saveCompiler : FsPath -> FsPath -> Claim -> Slot -> Option Plan := fun (p q : FsPath) (old : Claim) (x : Slot) => option (some nil) (fun (_ : Bytes) => map (fun (b : Bytes) => cons (inr (pair p (pair q (sha256 b)))) nil) (regular x)) old
+
+def addLinks : FsPath -> FsPath -> FsPath -> FsPath -> FsPath -> Links -> Plan := fun (p q receipt compiler name : FsPath) (r : Links) => listAppend (boolIf (first r) (delta p none (some (inr compiler))) nil) (listAppend (boolIf (first (second r)) (delta q none (some (inr name))) nil) (delta receipt none (asFile (showLinks r))))
+
+def forwardCli : FsPath -> FsPath -> Slot -> Links -> Option Plan := fun (home compiler : FsPath) (save : Slot) (r : Links) => bind (pathIn home cliFile) (fun (p : FsPath) => bind (pathIn home backupFile) (fun (q : FsPath) => bind (pathIn home aliasFile) (fun (a : FsPath) => bind (pathIn home cliState) (fun (s : FsPath) => bind (fsPath b"langc") (fun (name : FsPath) => map (fun (moves : Plan) => listAppend moves (addLinks p a s compiler name r)) (saveCompiler p q (second (second r)) save))))))
+
+def freshCli : FsPath -> FsPath -> Operation -> Slot -> Slot -> Slot -> Option Plan := fun (h target : FsPath) (op : Operation) (old alias backup : Slot) => either (fun (_ : Unit) => yes Plan (vacant backup) nil) (fun (claim : Claim) => bind (newLinks target claim old alias backup) (fun (r : Links) => boolIf (boolOr (first r) (first (second r))) (forwardCli h target old r) (some nil))) op
+
+def sameApproval : Claim -> Claim -> Bool := fun (given saved : Claim) => option true (fun (d : Bytes) => option false (fun (s : Bytes) => bytesEq d s) saved) given
+
+def hasLinks : FsPath -> Slot -> Slot -> Bool := fun (target : FsPath) (old alias : Slot) => boolAnd (sameLink target old) (option false (fun (p : FsPath) => sameLink p alias) (fsPath b"langc"))
+
+def installedCli : FsPath -> FsPath -> Operation -> Slot -> Slot -> Slot -> Links -> Option Plan := fun (h target : FsPath) (op : Operation) (old alias backup : Slot) (r : Links) => boolIf (boolAnd (hasLinks target old alias) (storedFile (second (second r)) backup)) (either (fun (_ : Unit) => map undo (forwardCli h target backup r)) (fun (claim : Claim) => yes Plan (sameApproval claim (second (second r))) nil) op) none
+
+def cliPlan : FsPath -> FsPath -> Operation -> Store -> Option Plan := fun (h target : FsPath) (op : Operation) (files : Store) => bind (mapLookup files cliFile) (fun (old : Slot) => bind (mapLookup files aliasFile) (fun (alias : Slot) => bind (mapLookup files backupFile) (fun (backup : Slot) => bind (fileAt files cliState) (fun (s : Option Bytes) => option (freshCli h target op old alias backup) (fun (b : Bytes) => bind (parseLinks b) (installedCli h target op old alias backup)) s))))
+
+def geminiRule : Bytes := b"---\ntrigger: always_on\n---\n\nFor new scripts, use the errand-lang skill in ~/.gemini/config/plugins/migrated-settings/skills/errand-lang/SKILL.md.\n"
+
+def OwnedFiles : Type 0 := Prod Claim (Prod Claim (Prod Claim Claim))
+
+def geminiClaims : Bytes -> Bool -> Option Bytes -> Option Bytes -> Option (Prod Claim Claim) := fun (skill : Bytes) (prior : Bool) (file rule : Option Bytes) => boolIf prior (some (pair none none)) (bind (claimFile skill file) (fun (c : Claim) => map (fun (d : Claim) => pair c d) (claimFile geminiRule rule)))
+
+def ownAgents : Bytes -> Bool -> Option Bytes -> Option Bytes -> Option Bytes -> Option Bytes -> Option OwnedFiles := fun (skill : Bytes) (prior : Bool) (claude codex gemini rule : Option Bytes) => bind (claimFile skill claude) (fun (a : Claim) => bind (claimFile skill codex) (fun (b : Claim) => map (fun (rest : Prod Claim Claim) => pair a (pair b rest)) (geminiClaims skill prior gemini rule)))
+def noSlot : Slot := none
+
+def lawFreshCliPlan : Path (Option Plan) (bind (fsPath b"/h") (fun (h : FsPath) => bind (fsPath b"/r/build/langc") (fun (target : FsPath) => cliPlan h target (inr none) (mapInsert (mapInsert (mapInsert (mapInsert mapEmpty ".local/bin/langc" noSlot) ".local/bin/errand" noSlot) ".local/state/errand-lang/cli" noSlot) ".local/state/errand-lang/langc.previous" noSlot)))) (bind (fsPath b"/h/.local/bin/langc") (fun (p : FsPath) => bind (fsPath b"/h/.local/bin/errand") (fun (q : FsPath) => bind (fsPath b"/h/.local/state/errand-lang/cli") (fun (r : FsPath) => bind (fsPath b"/r/build/langc") (fun (x : FsPath) => map (fun (a : FsPath) => cons (inl (pair p (pair none (some (inr x))))) (cons (inl (pair q (pair none (some (inr a))))) (cons (inl (pair r (pair none (some (inl b"cli-v1 1 1 -\n"))))) nil))) (fsPath b"langc")))))) := refl
+
+def lawAccount : Path (List (Option (Prod Claim (Prod Claim (Prod Claim Claim))))) (map (fun (x : Option Bytes) => ownAgents b"skill" true x noFile noFile noFile) [noFile, some b"skill", some b"user"]) [some (pair (some (sha256ToBytes (sha256 b"skill"))) (pair (some (sha256ToBytes (sha256 b"skill"))) (pair none none))), some (pair none (pair (some (sha256ToBytes (sha256 b"skill"))) (pair none none))), none] := refl
+
+def lawGeminiRule : Path Bytes geminiRule b"---\ntrigger: always_on\n---\n\nFor new scripts, use the errand-lang skill in ~/.gemini/config/plugins/migrated-settings/skills/errand-lang/SKILL.md.\n" := refl
+def claudeSkill : Text := ".claude/skills/errand-lang/SKILL.md"
+
+def codexSkill : Text := ".codex/skills/errand-lang/SKILL.md"
+
+def codexNotes : Text := ".codex/AGENTS.md"
+
+def plugins : Text := ".gemini/config/plugins"
+
+def geminiHome : Text := "{plugins}/migrated-settings"
+
+def newSkill : Text := "{geminiHome}/skills/errand-lang/SKILL.md"
+
+def newRule : Text := "{geminiHome}/rules/errand-lang.md"
+
+def priorHome : Text := "{plugins}/errand-lang"
+
+def priorSkill : Text := "{priorHome}/skills/errand-lang/SKILL.md"
+
+def priorRule : Text := "{priorHome}/rules/errand-lang.md"
+
+def agentState : Text := ".local/state/errand-lang/agents"
+
+def agentFiles : Bool -> List Text := fun (prior : Bool) => listAppend [claudeSkill, codexSkill] (listAppend (boolIf prior nil [newSkill, newRule]) [codexNotes, agentState])
+
+def maybeNew : Bool -> Store -> Text -> Option (Option Bytes) := fun (prior : Bool) (files : Store) (key : Text) => boolIf prior (some none) (fileAt files key)
+
+def agentClaims : Bytes -> Bool -> Store -> Option OwnedFiles := fun (skill : Bytes) (prior : Bool) (f : Store) => bind (fileAt f claudeSkill) (fun (a : Option Bytes) => bind (fileAt f codexSkill) (fun (b : Option Bytes) => bind (maybeNew prior f newSkill) (fun (c : Option Bytes) => bind (maybeNew prior f newRule) (ownAgents skill prior a b c))))
+
+def joinPlans : Option Plan -> Option Plan -> Option Plan := fun (x y : Option Plan) => bind x (fun (a : Plan) => map (fun (b : Plan) => listAppend a b) y)
+
+def editAt : FsPath -> Text -> Slot -> Slot -> Option Plan := fun (h : FsPath) (name : Text) (a b : Slot) => map (fun (p : FsPath) => delta p a b) (pathIn h name)
+
+def addFile : FsPath -> Text -> Bytes -> Claim -> Option Plan := fun (h : FsPath) (name : Text) (b : Bytes) (claim : Claim) => option (some nil) (fun (_ : Bytes) => editAt h name none (asFile b)) claim
+
+def addSkills : FsPath -> Bytes -> OwnedFiles -> Option Plan := fun (h : FsPath) (skill : Bytes) (f : OwnedFiles) => joinPlans (joinPlans (addFile h claudeSkill skill (first f)) (addFile h codexSkill skill (first (second f)))) (joinPlans (addFile h newSkill skill (first (second (second f)))) (addFile h newRule geminiRule (second (second (second f)))))
+
+def sealAgents : FsPath -> Agents -> Plan -> Option Plan := fun (h : FsPath) (r : Agents) (changes : Plan) => boolIf (sizeIs (listLen changes) 0) (some nil) (joinPlans (some changes) (editAt h agentState none (asFile (showAgents r))))
+
+def addAgents : FsPath -> Bytes -> OwnedFiles -> Option Bytes -> Option Plan := fun (h : FsPath) (skill : Bytes) (claims : OwnedFiles) (old : Option Bytes) => bind (attach old) (fun (v : Prod Bullet Bytes) => bind (joinPlans (addSkills h skill claims) (editAt h codexNotes (asSlot old) (asFile (second v)))) (sealAgents h (pair (first v) claims)))
+
+def installAgents : FsPath -> Bytes -> Bool -> Store -> Option Plan := fun (h : FsPath) (skill : Bytes) (prior : Bool) (files : Store) => bind (agentClaims skill prior files) (fun (claims : OwnedFiles) => bind (fileAt files codexNotes) (addAgents h skill claims))
+
+-- Stop before any change if an owned file has a different digest.
+def releaseFile : FsPath -> Text -> Claim -> Slot -> Option Plan := fun (h : FsPath) (name : Text) (c : Claim) (x : Slot) => option (some nil) (fun (_ : Bytes) => boolIf (storedFile c x) (editAt h name x none) none) c
+
+def releaseAt : FsPath -> Store -> Text -> Claim -> Option Plan := fun (h : FsPath) (files : Store) (name : Text) (c : Claim) => option (some nil) (fun (_ : Bytes) => bind (mapLookup files name) (releaseFile h name c)) c
+
+def releaseSkills : FsPath -> Store -> OwnedFiles -> Option Plan := fun (h : FsPath) (files : Store) (f : OwnedFiles) => joinPlans (joinPlans (releaseAt h files newRule (second (second (second f)))) (releaseAt h files newSkill (first (second (second f))))) (joinPlans (releaseAt h files codexSkill (first (second f))) (releaseAt h files claudeSkill (first f)))
+
+def releaseBullet : FsPath -> Bullet -> Bytes -> Option Plan := fun (h : FsPath) (k : Bullet) (b : Bytes) => bind (detach k b) (fun (v : Option Bytes) => editAt h codexNotes (asFile b) (asSlot v))
+
+def releaseAgents : FsPath -> Store -> Agents -> Option Plan := fun (h : FsPath) (files : Store) (r : Agents) => bind (fileAt files codexNotes) (fun (x : Option Bytes) => joinPlans (bind x (releaseBullet h (first r))) (joinPlans (releaseSkills h files (second r)) (editAt h agentState (asFile (showAgents r)) none)))
+
+def unchanged : Plan -> Option Plan := fun (edits : Plan) => yes Plan (sizeIs (listLen edits) 0) nil
+
+def installedAgents : FsPath -> Bytes -> Operation -> Bool -> Store -> Agents -> Option Plan := fun (h : FsPath) (skill : Bytes) (op : Operation) (prior : Bool) (files : Store) (r : Agents) => bind (releaseAgents h files r) (fun (revert : Plan) => either (fun (_ : Unit) => some revert) (fun (_ : Claim) => bind (installAgents h skill prior files) unchanged) op)
+
+def agentPlan : FsPath -> Bytes -> Operation -> Bool -> Store -> Option Plan := fun (h : FsPath) (skill : Bytes) (op : Operation) (prior : Bool) (files : Store) => bind (fileAt files agentState) (fun (s : Option Bytes) => option (either (fun (_ : Unit) => some nil) (fun (_ : Claim) => installAgents h skill prior files) op) (fun (b : Bytes) => bind (parseAgents b) (installedAgents h skill op prior files)) s)
+def lawPluginPaths : Path (Prod (List Text) (List Text)) (pair (agentFiles false) (agentFiles true)) (pair [".claude/skills/errand-lang/SKILL.md", ".codex/skills/errand-lang/SKILL.md", ".gemini/config/plugins/migrated-settings/skills/errand-lang/SKILL.md", ".gemini/config/plugins/migrated-settings/rules/errand-lang.md", ".codex/AGENTS.md", ".local/state/errand-lang/agents"] [".claude/skills/errand-lang/SKILL.md", ".codex/skills/errand-lang/SKILL.md", ".codex/AGENTS.md", ".local/state/errand-lang/agents"]) := refl
+
+def lawUserFiles : Path (List (Option Plan)) (map (fun (x : Slot) => bind (fsPath b"/home") (fun (p : FsPath) => releaseFile p "a" none x)) [absentItem, compilerItem, some (inl b"edited")]) [some nil, some nil, some nil] := refl
+
+def lawEditedFiles : Path (List (Option Plan)) (map (fun (x : Slot) => bind (fsPath b"/home") (fun (p : FsPath) => releaseFile p "a" (some (digestOf b"owned")) x)) [absentItem, compilerItem, some (inl b"edited"), some (inl b"owned")]) [none, none, none, map (fun (p : FsPath) => cons (inl (pair p (pair (some (inl b"owned")) none))) nil) (fsPath b"/home/a")] := refl
+
+def lawDropRule : Path (Option Plan) (bind (fsPath b"/h") (fun (p : FsPath) => releaseBullet p (inr true) (textToBytes "abc\n{pointer}"))) (map (fun (p : FsPath) => cons (inl (pair p (pair (some (inl (textToBytes "abc\n{pointer}"))) (some (inl b"abc"))))) nil) (fsPath b"/h/.codex/AGENTS.md")) := refl
+
+def lawMissingUninstall : Path (Option Plan) (bind (fsPath b"/h") (fun (p : FsPath) => agentPlan p b"src" (inl unit) false (mapInsert mapEmpty ".local/state/errand-lang/agents" noSlot))) (some nil) := refl
+
+def lawCheckPlugin : Path (List (Option Plan)) (map (fun (x : Option Bytes) => bind (fsPath b"/h") (fun (p : FsPath) => installAgents p b"doc" true (mapInsert (mapInsert (mapInsert mapEmpty ".claude/skills/errand-lang/SKILL.md" (asSlot x)) ".codex/skills/errand-lang/SKILL.md" (asFile b"doc")) ".codex/AGENTS.md" (asFile (textToBytes pointer))))) [some b"doc", some b"other"]) [some nil, none] := refl
+def isDir : FsKind -> Bool := fun (k : FsKind) => fold false true false false k
+
+def isFile : FsKind -> Bool := fun (k : FsKind) => fold true false false false k
+
+def isLink : FsKind -> Bool := fun (k : FsKind) => fold false false true false k
+
+def missingDir : Option FsKind -> Option Bool := fun (kind : Option FsKind) => option (some true) (fun (k : FsKind) => yes Bool (isDir k) false) kind
+
+def resultBytes : ProcResult -> Option Bytes := fun (r : ProcResult) => fold (fun (n : Nat) (out err : Bytes) => yes Bytes (boolAnd (sizeIs n 0) (bytesEq err b"")) out) (fun (_ : Nat) (_ _ : Bytes) => none) (fun (_ : FsErr) => none) (fun (_ _ : Bytes) => none) none r
+
+def linkArgs : FsPath -> FsPath -> List Bytes := fun (target p : FsPath) => cons b"/bin/ln" [b"-s", fsPathBytes target, fsPathBytes p]
+
+def transferReady : Sha256Digest -> Slot -> Slot -> Bool := fun (h : Sha256Digest) (x y : Slot) => boolAnd (vacant y) (storedFile (some (sha256ToBytes h)) x)
+
+def showPath : FsPath -> Text := fun (p : FsPath) => option "?" (fun (s : Text) => jsonPrint (jsonText s)) (bytesToText (fsPathBytes p))
+
+def writeName : FsPath -> Item -> Text := fun (p : FsPath) (i : Item) => either (fun (_ : Bytes) => "Write {showPath p}") (fun (q : FsPath) => "Link {showPath p} to {showPath q}") i
+
+def showEdit : Edit -> Text := fun (e : Edit) => either (fun (c : Change) => option "Remove {showPath (first c)}" (writeName (first c)) (second (second c))) (fun (t : Transfer) => "Move {showPath (first t)} to {showPath (first (second t))}") e
+
+def dryReport : Plan -> Prod ExitCode Bytes := fun (p : Plan) => pair (exitCodeOf 0) (boolIf (sizeIs (listLen p) 0) b"No changes in this dry run.\n" (textToBytes "Dry run\n{textJoin "\n" (map showEdit p)}\n"))
+def noneKind : Option FsKind := none
+
+def emptyPlan : Plan := nil
+
+def lawKinds : Path (List (Prod Bool (Prod Bool Bool))) (map (fun (k : FsKind) => pair (isDir k) (pair (isFile k) (isLink k))) [fsKindFile, fsKindDir, fsKindLink, fsKindOther]) [pair false (pair true false), pair true (pair false false), pair false (pair false true), pair false (pair false false)] := refl
+
+def lawDirPolicy : Path (List (Option Bool)) (map missingDir [noneKind, some fsKindDir, some fsKindFile, some fsKindLink, some fsKindOther]) [some true, some false, none, none, none] := refl
+
+def lawExactCommand : Path (List (Option Bytes)) (map resultBytes [procExited 0 b"path\n" b"", procExited 1 b"path\n" b"", procExited 0 b"path\n" b"problem", procSignaled 2 b"" b"", procSpawnFailed fsIo, procTimedOut b"" b"", procOver]) [some b"path\n", none, none, none, none, none, none] := refl
+
+def lawDry : Path (List (Prod ExitCode Bytes)) (map (fun (p : Plan) => dryReport p) [emptyPlan]) [pair (exitCodeOf 0) b"No changes in this dry run.\n"] := refl
+
+def lawNoShell : Path (Option (List Bytes)) (bind (fsPath b"/tmp/a b") (fun (p : FsPath) => map (fun (q : FsPath) => linkArgs p q) (fsPath b"/bin/a $x"))) (some [b"/bin/ln", b"-s", b"/tmp/a b", b"/bin/a $x"]) := refl
+
+def lawActualBackup : Path (List Bool) (map (fun (x : Slot) => transferReady (sha256 b"old") x absentItem) [absentItem, aliasItem, some (inl b"bad"), some (inl b"old")]) [false, false, false, true] := refl
+
+def lawOccupied : Path (List Bool) (map (fun (x : Slot) => transferReady (sha256 b"old") (asFile b"old") x) [absentItem, aliasItem, asFile b"old"]) [true, false, false] := refl
+def Outcome : Type 0 := Prod Bool Bool
+
+def resultReport : Outcome -> Prod ExitCode Bytes := fun (r : Outcome) => boolIf (first r) (boolIf (second r) (pair (exitCodeOf 0) b"Changes applied.\n") (pair (exitCodeOf 3) b"Changes applied. Check the installer lock.\n")) (boolIf (second r) (pair (exitCodeOf 1) b"Installation failed. Changes reversed.\n") (pair (exitCodeOf 3) b"Installation failed. Check the backup and installer lock.\n"))
+
+def geminiDirs : List Text := [".gemini", ".gemini/config", plugins]
+
+def priorDirs : List Text := [priorHome, "{priorHome}/skills", "{priorHome}/skills/errand-lang", "{priorHome}/rules"]
+
+def migratedDirs : List Text := listAppend geminiDirs [geminiHome, "{geminiHome}/skills", "{geminiHome}/skills/errand-lang", "{geminiHome}/rules"]
+
+def dirsFor : Bool -> Bool -> List Text := fun (cli prior : Bool) => listAppend [".local", ".local/state", ".local/state/errand-lang"] (boolIf cli [".local/bin"] (listAppend [".claude", ".claude/skills", ".claude/skills/errand-lang", ".codex", ".codex/skills", ".codex/skills/errand-lang"] (boolIf prior nil migratedDirs)))
+
+def changeReady : Change -> Slot -> Bool := fun (c : Change) (old : Slot) => sameSlot (first (second c)) old
+
+def emptyResult : Option Bytes -> Bool := fun (r : Option Bytes) => option false (fun (b : Bytes) => bytesEq b b"") r
+
+def isReadyFile : Slot -> Bool := fun (s : Slot) => option false (fun (b : Bytes) => boolNot (sizeIs (bytesLen b) 0)) (regular s)
+
+def sameLinkArg : Slot -> Bool := fun (s : Slot) => option false (fun (p : FsPath) => sameLink p s) (fsPath b"langc")
+
+-- External programs take argument vectors. Use no shell or PATH lookup.
+def command : Option FsPath -> List Bytes -> Script (Option Bytes) := fun (dir : Option FsPath) (args : List Bytes) => option (scriptPure (Option Bytes) none) (fun (s : CmdSpec) => scriptBind ProcResult (Option Bytes) (procRun s b"") (fun (r : ProcResult) => scriptPure (Option Bytes) (resultBytes r))) (bind (cmdSpec args (durationOfNanos 15000000000) 16384 4096) (fun (s : CmdSpec) => option (some (cmdClearEnv s)) (fun (p : FsPath) => cmdWithCwd p (cmdClearEnv s)) dir))
+
+def commandOk : List Bytes -> Script Bool := fun (args : List Bytes) => scriptBind (Option Bytes) Bool (command none args) (fun (r : Option Bytes) => scriptPure Bool (emptyResult r))
+
+def fsOk : Script (Result FsErr Unit) -> Script Bool := fun (s : Script (Result FsErr Unit)) => scriptBind (Result FsErr Unit) Bool s (fun (r : Result FsErr Unit) => scriptPure Bool (resultCase FsErr Unit Bool (fun (_ : FsErr) => false) (fun (_ : Unit) => true) r))
+
+def Kind : Type 0 := Option (Option FsKind)
+
+def statKind : FsPath -> Script Kind := fun (p : FsPath) => scriptBind (Result FsErr FsStat) Kind (fsStat p false) (fun (r : Result FsErr FsStat) => scriptPure Kind (resultCase FsErr FsStat Kind (fun (e : FsErr) => yes (Option FsKind) (missing e) none) (fun (st : FsStat) => some (some (fsStatKind st))) r))
+
+def readLink : FsPath -> Script (Option Slot) := fun (p : FsPath) => scriptBind (Option Bytes) (Option Slot) (command none [b"/usr/bin/readlink", fsPathBytes p]) (fun (b : Option Bytes) => scriptPure (Option Slot) (map (fun (q : FsPath) => some (inr q)) (bind b linkOutput)))
+
+-- Reserve only the observed size. Reject a shorter read. fsRead
+-- reports overflow if the file grew between the check and the read.
+def boundedSize : Nat -> Option Nat := fun (n : Nat) => yes Nat (intLt (natToInt n) 16777217) n
+
+def sizeChecked : Nat -> Bytes -> Option Slot := fun (n : Nat) (b : Bytes) => yes Slot (sizeIs (bytesLen b) n) (asFile b)
+
+def unreadableSlot : Script (Option Slot) := scriptPure (Option Slot) none
+
+def readFile : FsPath -> Nat -> Script (Option Slot) := fun (p : FsPath) (n : Nat) => scriptBind (Capped FsErr Bytes) (Option Slot) (fsRead p n) (fun (r : Capped FsErr Bytes) => scriptPure (Option Slot) (fold (sizeChecked n) none (fun (_ : FsErr) => none) r))
+
+def slotOf : FsPath -> FsStat -> Script (Option Slot) := fun (p : FsPath) (st : FsStat) => boolIf (isFile (fsStatKind st)) (option unreadableSlot (readFile p) (boundedSize (fsStatSize st))) (boolIf (isLink (fsStatKind st)) (readLink p) unreadableSlot)
+
+def inspect : FsPath -> Script (Option Slot) := fun (p : FsPath) => scriptBind (Result FsErr FsStat) (Option Slot) (fsStat p false) (fun (r : Result FsErr FsStat) => resultCase FsErr FsStat (Script (Option Slot)) (fun (e : FsErr) => scriptPure (Option Slot) (yes Slot (missing e) none)) (slotOf p) r)
+
+def equalAt : FsPath -> Slot -> Script Bool := fun (p : FsPath) (x : Slot) => scriptBind (Option Slot) Bool (inspect p) (fun (r : Option Slot) => scriptPure Bool (option false (sameSlot x) r))
+def lawInputBudget : Path (List (Option Nat)) (map boundedSize [0, 8, 16777215, 16777216, 16777217]) [some 0, some 8, some 16777215, some 16777216, none] := refl
+
+def lawStableRead : Path (List (Option Slot)) (map (fun (n : Nat) => sizeChecked n b"abc") [2, 3, 4]) [none, some (asFile b"abc"), none] := refl
+
+def lawEmptyRead : Path (Option Slot) (sizeChecked 0 b"") (some (asFile b"")) := refl
+def lawConflictModes : Path (List (Prod ExitCode Bytes)) (map resultReport [pair true true, pair true false, pair false true, pair false false]) [pair (exitCodeOf 0) b"Changes applied.\n", pair (exitCodeOf 3) b"Changes applied. Check the installer lock.\n", pair (exitCodeOf 1) b"Installation failed. Changes reversed.\n", pair (exitCodeOf 3) b"Installation failed. Check the backup and installer lock.\n"] := refl
+
+def lawAgentsDoNotUseCli : Path (Prod (List Text) (List Text)) (pair (dirsFor true false) (dirsFor false true)) (pair [".local", ".local/state", ".local/state/errand-lang", ".local/bin"] [".local", ".local/state", ".local/state/errand-lang", ".claude", ".claude/skills", ".claude/skills/errand-lang", ".codex", ".codex/skills", ".codex/skills/errand-lang"]) := refl
+
+def lawAtomicCheck : Path (FsPath -> Slot -> Slot -> Prod Bool Bool) (fun (p : FsPath) (a b : Slot) => pair (changeReady (pair p (pair a b)) a) (changeReady (pair p (pair a b)) b)) (fun (_ : FsPath) (a b : Slot) => pair (sameSlot a a) (sameSlot a b)) := refl
+
+def lawNoOutput : Path (List Bool) (map emptyResult [some b"", some b"x", noFile]) [true, false, false] := refl
+
+def lawQuietControls : Path (List (Prod Bool Bool)) (map (fun (x : Slot) => pair (isReadyFile x) (sameLinkArg x)) [absentItem, compilerItem, aliasItem, asFile b"", asFile b"file"]) [pair false false, pair false false, pair false true, pair false false, pair true false] := refl
+def afterUndo : Outcome -> Bool -> Outcome := fun (r : Outcome) (ok : Bool) => pair (first r) (boolAnd (second r) ok)
+
+def fileDigestIs : Sha256Digest -> Slot -> Bool := fun (h : Sha256Digest) (x : Slot) => storedFile (some (sha256ToBytes h)) x
+
+def checkedMove : Sha256Digest -> Option Slot -> Option Slot -> Bool := fun (h : Sha256Digest) (a b : Option Slot) => option false (fun (x : Slot) => option false (transferReady h x) b) a
+
+def canonicalRoot : Option Bytes -> Option FsPath := fun (b : Option Bytes) => bind (bind b linkOutput) (fun (p : FsPath) => homePath (fsPathBytes p))
+
+def compilerPath : FsPath -> Option FsPath := fun (p : FsPath) => pathIn p "build/langc"
+
+def runtimePath : FsPath -> Option FsPath := fun (p : FsPath) => pathIn p "build/rt/librt.a"
+
+def refusal : Prod ExitCode Bytes := pair (exitCodeOf 1) b"Cannot install or remove files. Check the paths, existing files, lock and receipt.\n"
+
+def usage : Prod ExitCode Bytes := pair (exitCodeOf 2) b"Use --dry-run, --uninstall or (CLI only) --replace SHA256.\n"
+
+def tell : Prod ExitCode Bytes -> Script ExitCode := fun (r : Prod ExitCode Bytes) => scriptBind (Result StdioErr Unit) ExitCode (boolIf (sizeIs (exitCodeNat (first r)) 0) (writeStdout (second r)) (writeStderr (second r))) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (first r))
+
+def reject : Script ExitCode := tell refusal
+
+def no : Script Bool := scriptPure Bool false
+
+def putItem : FsPath -> Item -> Script Bool := fun (p : FsPath) (item : Item) => either (fun (b : Bytes) => fsOk (fsReplace p b)) (fun (target : FsPath) => commandOk (linkArgs target p)) item
+
+def applyChange : Change -> Script Bool := fun (c : Change) => scriptBind (Option Slot) Bool (inspect (first c)) (fun (v : Option Slot) => boolIf (option false (changeReady c) v) (option (fsOk (fsRemove (first c))) (putItem (first c)) (second (second c))) no)
+
+def moveOk : FsPath -> FsPath -> Sha256Digest -> Script Bool := fun (a b : FsPath) (h : Sha256Digest) => scriptBind (Option Slot) Bool (inspect a) (fun (x : Option Slot) => scriptBind (Option Slot) Bool (inspect b) (fun (y : Option Slot) => scriptPure Bool (checkedMove h x y)))
+
+def applyTransfer : Transfer -> Script Bool := fun (t : Transfer) => scriptBind Bool Bool (moveOk (first t) (first (second t)) (second (second t))) (fun (ok : Bool) => boolIf ok (fsOk (fsMove (first t) (first (second t)))) no)
+
+def applyEdit : Edit -> Script Bool := fun (e : Edit) => either applyChange applyTransfer e
+
+def visibleMove : Transfer -> Script Bool := fun (t : Transfer) => scriptBind (Option Slot) Bool (inspect (first (second t))) (fun (x : Option Slot) => boolIf (option false (fileDigestIs (second (second t))) x) (equalAt (first t) none) no)
+
+def visible : Edit -> Script Bool := fun (e : Edit) => either (fun (c : Change) => equalAt (first c) (second (second c))) visibleMove e
+
+-- Recheck both sides of a move. Roll back only if the target still
+-- has our bytes. A failed rollback has a separate exit code.
+def rollback : Edit -> Script Bool := fun (back : Edit) => scriptBind Bool Bool (applyEdit back) (fun (ok : Bool) => boolIf ok (visible back) no)
+
+def onFailure : Script Bool -> Outcome -> Script Outcome := fun (undoStep : Script Bool) (r : Outcome) => boolIf (first r) (scriptPure Outcome r) (scriptBind Bool Outcome undoStep (fun (ok : Bool) => scriptPure Outcome (afterUndo r ok)))
+
+def failStep : Script Outcome := scriptPure Outcome (pair false true)
+
+def verifyEdit : Edit -> Script Outcome -> Script Outcome := fun (e : Edit) (next : Script Outcome) => scriptBind Bool Outcome (visible e) (fun (ok : Bool) => scriptBind Outcome Outcome (boolIf ok next failStep) (onFailure (rollback (inverse e))))
+
+def runStep : Edit -> Script Outcome -> Script Outcome := fun (e : Edit) (next : Script Outcome) => scriptBind Bool Outcome (applyEdit e) (fun (ok : Bool) => boolIf ok (verifyEdit e next) failStep)
+
+def withLock : FsPath -> Plan -> Script Outcome := fun (lock : FsPath) (p : Plan) => scriptBind Bool Outcome (fsOk (fsMkdir lock false)) (fun (ok : Bool) => boolIf ok (scriptBind Outcome Outcome (fold runStep (scriptPure Outcome (pair true true)) p) (fun (r : Outcome) => scriptBind Bool Outcome (fsOk (fsRemove lock)) (fun (gone : Bool) => scriptPure Outcome (afterUndo r gone)))) failStep)
+
+def directoryStep : FsPath -> Script Outcome -> Script Outcome := fun (p : FsPath) (next : Script Outcome) => scriptBind Bool Outcome (fsOk (fsMkdir p false)) (fun (ok : Bool) => boolIf ok (scriptBind Outcome Outcome next (onFailure (fsOk (fsRemove p)))) failStep)
+
+def applyPlan : List FsPath -> FsPath -> Plan -> Script ExitCode := fun (dirs : List FsPath) (lock : FsPath) (p : Plan) => scriptBind Outcome ExitCode (fold directoryStep (withLock lock p) dirs) (fun (r : Outcome) => tell (resultReport r))
+def noneSlot : Option Slot := none
+
+def noStat : Kind := none
+
+def lawRollbackStatus : Path (List Outcome) (map (fun (r : Outcome) => afterUndo r true) [pair false true, pair false false, pair true true, pair true false]) [pair false true, pair false false, pair true true, pair true false] := refl
+
+def lawLostBackup : Path (List Outcome) (map (fun (r : Outcome) => afterUndo r false) [pair false true, pair false false]) [pair false false, pair false false] := refl
+
+def lawTransferDigest : Path (List Bool) (map (fun (x : Slot) => fileDigestIs (sha256 b"saved") x) [absentItem, aliasItem, asFile b"saved", asFile b"other"]) [false, false, true, false] := refl
+
+def lawRejectBlindMove : Path (List Bool) (map (fun (x : Option Slot) => checkedMove (sha256 b"a") (some (asFile b"a")) x) [noneSlot, some absentItem, some compilerItem, some (asFile b"b")]) [false, true, false, false] := refl
+
+def lawRepeat : Path (List (Option Bool)) (map (fun (x : Kind) => bind x missingDir) [noStat, some noneKind, some (some fsKindLink), some (some fsKindDir)]) [none, some true, none, some false] := refl
+
+def lawRootHandling : Path (List (Option FsPath)) (map canonicalRoot [some b"/abs path\n", some b"dir\n", some b"/\n", some b"/abs path", some b"/head/../tail\n", noFile]) [fsPath b"/abs path", none, none, none, none, none] := refl
+
+def lawLiveLayout : Path (Prod (Option FsPath) (Option FsPath)) (pair (bind (fsPath b"/repo") compilerPath) (bind (fsPath b"/repo") runtimePath)) (pair (fsPath b"/repo/build/langc") (fsPath b"/repo/build/rt/librt.a")) := refl
+
+def lawAbnormalExit : Path (Prod ExitCode ExitCode) (pair (first refusal) (first usage)) (pair (exitCodeOf 1) (exitCodeOf 2)) := refl
+-- Check all ancestors before reading an install target. Only make a
+-- missing directory after the full plan passed its checks.
+def Paths : Type 0 := List FsPath
+
+def DirectoryCheck : Type 0 := Paths -> Script ExitCode
+
+def Next : Type 0 := Store -> Script ExitCode
+
+def rememberDir : FsPath -> Paths -> Kind -> Option Paths := fun (p : FsPath) (ds : Paths) (k : Kind) => map (fun (need : Bool) => boolIf need (listAppend ds [p]) ds) (bind k missingDir)
+
+def seeDir : FsPath -> Text -> DirectoryCheck -> DirectoryCheck := fun (home : FsPath) (s : Text) (next : DirectoryCheck) (ds : Paths) => option reject (fun (p : FsPath) => scriptBind Kind ExitCode (statKind p) (fun (k : Kind) => option reject next (rememberDir p ds k))) (pathIn home s)
+
+def directories : FsPath -> List Text -> DirectoryCheck -> Script ExitCode := fun (home : FsPath) (names : List Text) (k : DirectoryCheck) => fold (seeDir home) k names nil
+
+def seeFile : FsPath -> Text -> Next -> Next := fun (home : FsPath) (s : Text) (next : Next) (files : Store) => option reject (fun (p : FsPath) => scriptBind (Option Slot) ExitCode (inspect p) (fun (x : Option Slot) => option reject (fun (v : Slot) => next (mapInsert files s v)) x)) (pathIn home s)
+
+def collect : FsPath -> List Text -> Next -> Script ExitCode := fun (home : FsPath) (names : List Text) (k : Next) => fold (seeFile home) k names mapEmpty
+
+def unlocked : Kind -> Bool := fun (k : Kind) => option false (fun (v : Option FsKind) => option true (fun (_ : FsKind) => false) v) k
+
+def pluginPresent : Kind -> Option Bool := fun (k : Kind) => map (fun (need : Bool) => boolNot need) (bind k missingDir)
+
+def handlePlan : Bool -> Paths -> Plan -> FsPath -> Script ExitCode := fun (dry : Bool) (ds : Paths) (p : Plan) (lock : FsPath) => scriptBind Kind ExitCode (statKind lock) (fun (k : Kind) => boolIf (unlocked k) (boolIf dry (tell (dryReport p)) (boolIf (sizeIs (listLen p) 0) (tell (pair (exitCodeOf 0) b"No changes.\n")) (applyPlan ds lock p))) reject)
+
+def perform : FsPath -> Bool -> Paths -> Option Plan -> Script ExitCode := fun (home : FsPath) (dry : Bool) (ds : Paths) (p : Option Plan) => option reject (fun (steps : Plan) => option reject (handlePlan dry ds steps) (pathIn home ".local/state/errand-lang/lock")) p
+
+def ready : FsPath -> Script ExitCode -> Script ExitCode := fun (p : FsPath) (next : Script ExitCode) => scriptBind (Option Slot) ExitCode (inspect p) (fun (x : Option Slot) => boolIf (option false isReadyFile x) next reject)
+
+def cliCheck : FsPath -> FsPath -> Request -> Paths -> Store -> Script ExitCode := fun (h target : FsPath) (req : Request) (ds : Paths) (f : Store) => perform h (first req) ds (cliPlan h target (second req) f)
+
+def cliRun : FsPath -> FsPath -> Request -> Script ExitCode := fun (h target : FsPath) (req : Request) => directories h (dirsFor true false) (fun (ds : Paths) => collect h cliNames (cliCheck h target req ds))
+
+def linkedTools : FsPath -> Request -> FsPath -> FsPath -> Script ExitCode := fun (h : FsPath) (req : Request) (compiler rt : FsPath) => ready rt (ready compiler (scriptBind Bool ExitCode (commandOk [b"/bin/test", b"-x", fsPathBytes compiler]) (fun (ok : Bool) => boolIf ok (cliRun h compiler req) reject)))
+
+def startCli : FsPath -> Request -> FsPath -> Script ExitCode := fun (h : FsPath) (req : Request) (root : FsPath) => option reject (fun (compiler : FsPath) => option reject (linkedTools h req compiler) (runtimePath root)) (compilerPath root)
+
+def agentCheck : FsPath -> Request -> Bytes -> Bool -> Paths -> Store -> Script ExitCode := fun (h : FsPath) (req : Request) (doc : Bytes) (prior : Bool) (ds : Paths) (f : Store) => perform h (first req) ds (agentPlan h doc (second req) prior f)
+
+def agentRun : FsPath -> Request -> Bytes -> Bool -> Script ExitCode := fun (h : FsPath) (req : Request) (doc : Bytes) (prior : Bool) => directories h (dirsFor false prior) (fun (ds : Paths) => collect h (agentFiles prior) (agentCheck h req doc prior ds))
+
+def validPlugin : Store -> Bool := fun (files : Store) => option false (fun (ok : Bool) => ok) (bind (fileAt files priorSkill) (fun (s : Option Bytes) => bind (fileAt files priorRule) (priorGemini s)))
+
+def usePlugin : FsPath -> (Bool -> Script ExitCode) -> Paths -> Script ExitCode := fun (h : FsPath) (k : Bool -> Script ExitCode) (missingDirs : Paths) => boolIf (sizeIs (listLen missingDirs) 0) (collect h [priorSkill, priorRule] (fun (files : Store) => boolIf (validPlugin files) (k true) reject)) reject
+
+def choosePlugin : FsPath -> (Bool -> Script ExitCode) -> Kind -> Script ExitCode := fun (h : FsPath) (k : Bool -> Script ExitCode) (kind : Kind) => option reject (fun (prior : Bool) => boolIf prior (directories h priorDirs (usePlugin h k)) (k false)) (pluginPresent kind)
+
+def readPlugin : FsPath -> (Bool -> Script ExitCode) -> Paths -> Script ExitCode := fun (h : FsPath) (k : Bool -> Script ExitCode) (ds : Paths) => boolIf (sizeIs (listLen ds) 0) (option reject (fun (p : FsPath) => scriptBind Kind ExitCode (statKind p) (choosePlugin h k)) (pathIn h priorHome)) (k false)
+
+def withSkill : FsPath -> Request -> Slot -> Script ExitCode := fun (h : FsPath) (req : Request) (src : Slot) => option reject (fun (b : Bytes) => boolIf (isReadyFile src) (directories h geminiDirs (readPlugin h (agentRun h req b))) reject) (regular src)
+
+def startAgents : FsPath -> Request -> FsPath -> Script ExitCode := fun (h : FsPath) (req : Request) (root : FsPath) => option reject (fun (p : FsPath) => scriptBind (Option Slot) ExitCode (inspect p) (fun (s : Option Slot) => option reject (withSkill h req) s)) (pathIn root "SKILL.md")
+
+def start : Bool -> Request -> FsPath -> FsPath -> Script ExitCode := fun (cli : Bool) (req : Request) (repo h : FsPath) => scriptBind Kind ExitCode (statKind h) (fun (k : Kind) => boolIf (option false (fun (b : Bool) => b) (pluginPresent k)) (scriptBind (Option Bytes) ExitCode (command (some repo) [b"/bin/pwd", b"-P"]) (fun (p : Option Bytes) => option reject (boolIf cli startCli startAgents h req) (canonicalRoot p))) reject)
+
+def runRequest : Bool -> List Bytes -> Script ExitCode := fun (cli : Bool) (args : List Bytes) => option (tell usage) (fun (req : Request) => option (tell usage) (fun (repo : FsPath) => scriptBind (Option Bytes) ExitCode (env b"HOME") (fun (v : Option Bytes) => option reject (start cli req repo) (bind v homePath))) (bind (listGet args 0) (fun (b : Bytes) => fsPath b))) (options cli args)
+
+def interrupted : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def cli : Entry := entryOf 134217728 0 (scriptBind (List Bytes) ExitCode argv (runRequest true)) interrupted
+
+def agents : Entry := entryOf 134217728 0 (scriptBind (List Bytes) ExitCode argv (runRequest false)) interrupted
+def lawManagedDir : Path (List (Option (List FsPath))) (map (fun (k : Kind) => bind (fsPath b"/h/path") (fun (d : FsPath) => rememberDir d nil k)) [noStat, some noneKind, some (some fsKindFile), some (some fsKindLink), some (some fsKindDir)]) [none, map (fun (p : FsPath) => cons p nil) (fsPath b"/h/path"), none, none, some nil] := refl
+
+def lawLockState : Path (List Bool) (map unlocked [noStat, some noneKind, some (some fsKindFile), some (some fsKindLink), some (some fsKindDir)]) [false, true, false, false, false] := refl
+
+def lawPriorIncomplete : Path (List (Option Bool)) (map pluginPresent [noStat, some noneKind, some (some fsKindFile), some (some fsKindLink), some (some fsKindDir)]) [none, some false, none, none, some true] := refl
+
+def lawMessage : Path (Option (Prod ExitCode Bytes)) (bind (fsPath b"/h/a b") (fun (p : FsPath) => map (fun (target : FsPath) => dryReport [inl (pair p (pair none (some (inr target))))]) (fsPath b"langc"))) (some (pair (exitCodeOf 0) b"Dry run\nLink \"/h/a b\" to \"langc\"\n")) := refl
+
+def lawPreflight : Path (List (Option Request)) (map (options true) [[b"/src/..", b"--dry-run"], [b"/src/..", b"--uninstall", b"--unknown"], [b"/src/..", b"--replace", b"not approved"], [b"/src/..", b"--uninstall"]]) [some (pair true (inr none)), none, none, some (pair false (inl unit))] := refl

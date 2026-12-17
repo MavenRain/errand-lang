@@ -1,8 +1,8 @@
 # errand-lang status
 
-Slices S0 to S8 are complete (S8 staged on S7 commit `0d606a9`). Slices S9
-(corpus script ports and agent rules), S10 (discovery, funding, OpenAPI and
-x402), and S11 (adoption metrics) are not started yet.
+Slices S0 to S8 are complete. S9 is in progress. See
+[PORTS](PORTS.md) for the current hook status and [PLAN](PLAN.md)
+for each unit. S10 and S11 remain open.
 
 ## Implemented
 
@@ -23,8 +23,8 @@ x402), and S11 (adoption metrics) are not started yet.
   `build/rt/librt.a` (`RT_ABI_VERSION 5u`), and `--c99` output.
 - Streaming `Serve` cocell and MCP server (S7): `Frame`, `StdinFrame`,
   `StdinEnd`, and `Serve` with per-step arena and world reclaim plus state
-  deep copy; `langc [--db PATH] mcp` JSON-RPC 2.0 server with 9 tools
-  (`docs/MCP.md`).
+  deep copy. The JSON-RPC 2.0 server `langc [--db PATH] mcp` started
+  with 9 tools. It has 11 in S9 (`docs/MCP.md`).
 - Canonical formatter (S8): `langc fmt` and `langc fmt --check` (`src/fmt.c`)
   with a lexer comment side table, structural AST equality, Core hash parity,
   and `FMT_DIFF` exit 1.
@@ -39,11 +39,22 @@ x402), and S11 (adoption metrics) are not started yet.
   files (`test/tokens/g1..g5.{lang,py,rs}`), deterministic 7-rule
   pre-tokenizer `build/toktool` (`test/toktool.c`), and the on-demand
   `make tokens-twins` parity target.
+- S9 reclaims arena space in eligible `Entry` and `Serve` folds.
+  The MCP server adds `check_json` and `fmt` for inline source text.
+- Four Errand ports have saved results in the gate. A separate
+  `make ports-diff` target runs the frozen references. The port
+  table is in [TOKENS](TOKENS.md). Use `ports/measure.lang` for
+  weekly counts of new files.
+- The [installation guide](../README.md#install-the-cli-and-skills)
+  covers the CLI, agent skills, rules and optional Write reminder.
+  The installer tests use temporary homes.
 
 ## Remaining work
 
-1. Slice S9 (adoption): port top corpus scripts from `docs/CORPUS.md`, add
-   agent rules, and add MCP `check_json` and `fmt` tools (Q-S8-8 (a)).
+1. Finish the S9 live checks. The Bash hook now runs in Errand.
+   The agent hook still runs in Python. Keep its command until
+   its own shadow passes and the user approves the change.
+   See [PORTS](PORTS.md) for recovery steps.
 2. Slice S10 (discovery and funding): add `FUNDING.yml`, `funding.json`,
    `llms.txt`, OpenAPI description, `langc serve` with x402, and registry
    entry (listing waits on the USER).
@@ -52,15 +63,15 @@ x402), and S11 (adoption metrics) are not started yet.
 
 ## Known limits
 
-- Entry arena bound: `Entry` runs do not reclaim arena memory between `fold`
-  steps. Large single-run folds hit `RUN_OOM` near 25000 steps. A closed
-  numeral literal fold bound of `24000` hits `OOM` at run time, while a
-  run-time computed bound of `24000` passes.
+- The runner checks arena growth after each `Nat` or `List` fold step
+  and each `mapFold` step. It can compact live values at the growth
+  threshold. A large live graph can still exceed the memory budget.
+  See the fold reclamation rules in `SPEC.md`.
 - Pre-tokenizer counts: `docs/TOKENS.md` and the `README.md` table report
   offline 7-rule pre-tokenizer piece counts, not BPE model tokens.
-- MCP `check` output: the MCP `check` tool keeps its plain-text output bytes
-  in S8 (`docs/MCP.md`); MCP `check_json` and `fmt` tools wait for S9
-  (Q-S8-8 (a)).
+- MCP `check` keeps its plain text output. Use `check_json` for
+  structured diagnostics and compare the output of `fmt` with the
+  input on the client.
 - Carried open items awaiting USER ruling: `test/ubtool.c` named function
   pointer declarators, `REP_CS` multi-entry check, Q-S4-21 to Q-S4-23,
   R-U8-15 (`/redirect`), and S7 U9 SPEC finding 6 (exit 126 vs 125).

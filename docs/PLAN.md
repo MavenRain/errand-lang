@@ -93,10 +93,9 @@ The S1 rulings (USER 2026-12-06; the labels are verbatim in
   cloned third-party code out". (a): the S1 corpus survey counts only
   agent-authored Python and Bash scripts under those roots, with vendored
   and cloned third-party code removed (`docs/CORPUS.md`).
-- Q-S1-11. (b), go-ahead given: Claude installs the adoption pieces in S9
-  (the skill, the claude, codex and antigravity rules, and the suggestion
-  hook) with no USER step, after `langc run` works (S6) and the top corpus
-  scripts are ported.
+- Q-S1-11. Option (b) put installation of the skills, rules and reminder
+  in S9 after the runner and script ports. The later S9 approvals below
+  apply to live changes.
 - Q-S1-12. "(Recommended) (a) The account-wide MavenRain/.github/FUNDING.yml
   and placeholder values until the USER gives them; the registry listing
   waits on a USER go-ahead". (a): S10 uses the account-wide `FUNDING.yml`
@@ -609,6 +608,16 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
   environment for the frozen reference child only. On this host the
   reference accepted 130,775 open containers and refused 130,776. Both
   counts include the root. The classifier matched both results.
+- For the full hook, count all bytes and open containers as above.
+  Exit 0 without output above 8,388,608 bytes or 130,775 open containers.
+  With excess whitespace, the reference can still return a rewrite
+  or exit 1. At 130,776 containers it gave different results for
+  identical inputs. See `docs/PORTS.md` for the differences.
+- The installation interfaces use two POSIX launchers. They locate
+  the checkout and start the Errand installer. Use an existing complete
+  Gemini skill and rule. Use `migrated-settings` on a clean home.
+  Get approval before any live change. Each hook switch requires its
+  own approval after a clean shadow period.
 
 ## 2. The reading of R1 for a scripting language
 
@@ -1001,9 +1010,8 @@ S7 units (Q-S7-0 to Q-S7-12 ruled (a)):
 Slice S8 status (2026-12-11): DONE and committed (`6c12097`, tree `f9dd192d`, parent `0d606a9`).
 U1 survey DONE (`errand-lang-work/s8/u1-survey.md`). All 14 design questions
 Q-S8-0 to Q-S8-13 are RULED (a) (2026-12-10 and 2026-12-11, USER; verbatim
-labels in `errand-lang-work/USER-ASK.md`). New OPEN item from Q-S8-8 (a)
-(scheduled in S9 U8 after Q-S9-6 and Q-S9-7): MCP `check_json` and `fmt`
-tools.
+labels in `errand-lang-work/USER-ASK.md`). S9 U8 supplies the MCP
+`check_json` and `fmt` tools requested in Q-S8-8 (a).
 
 S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
 
@@ -1019,7 +1027,9 @@ S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
 | U8 | Cross-unit mutation pass, hygiene, red controls | DONE: 5 audit fixes (dead export `fmt_term_text` removed, `check-rt-nm` `fmt_*` guards, doc fixes), 18/18 mutants killed, R1 red control killed, Q-S8-13 raised |
 | U9 | Q-S8-13 (a) gate rows, docs close (`docs/STATUS.md`, `SPEC.md:3`, `docs/PLAN.md`, `README.md`, `AGENTS.md`), full gate, stage, commit message | DONE (2026-12-11, committed `6c12097`): 4/4 Q-S8-13 probes + 18/18 mutants killed, 176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens` |
 
-Slice S9 remains IN PROGRESS on base `d022416` (`bytesDotI16`, parent `6c12097`) as of 2026-12-14.
+Slice S9 is in progress (2026-12-17). U2 started on `d022416`.
+The current work follows `4c93b48`. Earlier results describe the
+state at each unit. See [PORTS](PORTS.md) for the current live state.
 Q-S9-0, Q-S9-0b, and Q-S9-1 to Q-S9-12 are RULED (2026-12-11, USER; Q-S9-4 (b), Q-S9-8 (b), Q-S9-12 (b), all others (a); verbatim labels in `errand-lang-work/USER-ASK.md`), and Q-S9-13 and Q-S9-14 are RULED (2026-12-12, USER; section 1).
 
 S9 units (revised unit table in `errand-lang-work/s9/u2-plan.md`):
@@ -1027,17 +1037,17 @@ S9 units (revised unit table in `errand-lang-work/s9/u2-plan.md`):
 | Unit | Work | Status |
 |---|---|---|
 | U1 | Survey, S9 baseline gate on `6c12097`, design questions Q-S9-0 to Q-S9-12 | DONE (2026-12-11) |
-| U2 | Rulings in `docs/PLAN.md`; probes P1 to P4; `ports/` layout, `ports/diff.lang`, port `u2-counts`, `test/gate.sh` `ports` block, `make ports-diff`, red control | DONE (2026-12-11): Q-S9-0b and Q-S9-1 to Q-S9-12 ruled; P1 to P4 measured; `ports/diff.lang`, `ports/runner.lang`, `ports/u2-counts` (30/30 `ports` gate checks, 9/9 `make ports-diff`, red control killed) |
+| U2 | Decisions, four probes, `ports/diff.lang`, `ports/runner.lang`, `u2-counts` and `make ports-diff` | Done on 2026-12-11. The original gate passed 27/27 port checks and the separate comparison passed 9/9. The test detected the changed result. Review added output isolation checks and raised the port target to 30. |
 | U3 | `Entry` fold arena reclamation between fold steps (Q-S9-12 (b)) | DONE (2026-12-11): `ArenaHole` (`base.{h,c}`), `FoldGc` / `PatLog` (`core.h`), `ev_fold_begin` / `ev_fold_step` (`eval.c`, `ops.c`), `pat_log` (`pattern.c`), `run_fold_compact` (`state_copy.c`), native `rt_fold_begin` / `rt_fold_step` (`RT_ABI_VERSION 5u`, `rt_abi.h`, `gen_lower.c`, `native.c`), 9 `test/run/foldgc.lang` vectors (162 total, 160 built/UB/UBSan, 7 built peak), 4/4 mutants killed, P3 flat RSS across N=250,000 and N=500,000 |
-| U4 | Hook protocol pattern; port `agent-type-guard` (33 suite checks on 23 invocations + 88 parity cases); shadow wrapper and live shadow install (Q-S9-4 (b)) | DONE (2026-12-11): `ports/agent-type-guard/port.lang` (hook-proto block, 49 `Path` laws, including nine review regressions, 111/111 `checkExpect` and `diffLive` across eval, native, and built exe), `ports/shadow.lang` (13 `Path` laws) + `ports/shadow-tests.lang` (7/7), `ports/diff.lang` cap bump, 64/64 `ports` gate checks, 15/15 `make ports-diff`, red control killed (3/3 forms), live shadow mode installed and verified under `~/.claude/` |
+| U4 | Hook protocol, `agent-type-guard` and the shadow runner | The 33 checks on 23 invocations and the 88 parity cases passed in all three modes. The original port had 49 `Path` proofs. The runner had 13 proofs and passed 7 tests. The gate passed 64/64 port checks and the comparison passed 15/15. All three modes detected the changed result. The installation on 2026-12-11 is historical. The agent command still runs Python. The user deferred a new shadow. |
 | U5 | Port `kit-gate-head` (`lend-lang/test/gate.sh`) with two isolated test kits | DONE (2026-12-11). The port has 92 `Path` laws. The stub and the case runner use errand-lang. Eval, native and the built executable each passed 21/21 cases with `checkExpect` and `diffLive`. Each form detected the wrong kit list. The gate has 107 port checks. `make ports-diff` has 23 checks. For parity with `old/gate.sh`, the port keeps two source weaknesses and does not harden them. `evalOk` uses a prefix match on a pipe-joined key (so stdout with a pipe or any stderr first line on non-trap rows passes), and expectation files skip a last row with no final newline. |
 | U6 | Port `prefer-rg-sd` part 1 (shell command parser and classifier) | DONE (2026-12-13; review fixes 2026-12-14). The port has 369 `Path` laws. Eval, native and the built executable each passed 104 cases (31 source and 73 synthetic) against saved results and the frozen hook. Each form detected all 51 wrong replies in the mutation test. The gate has 129 port checks (including permanent negative stdout, deny-exit, and non-object root-exit checks). `make ports-diff` has 36 live checks. Q-S9-13 and Q-S9-14 apply to the classifier. |
-| U7 | Port `prefer-rg-sd` part 2 (rewriter); 45,240-row W replay; shadow wrapper and live shadow install (Q-S9-4 (b)) | PLANNED |
-| U8 | MCP `check_json` and `fmt` tools (`src/mcp.c:98-105` range fix, `serverInfo` `0.9.0`) | PLANNED |
-| U9 | `docs/TOKENS.md` port rows; `test/toktool.c` task table; `docs/PORTS.md`; `ports/measure.lang` | PLANNED |
-| U10 | `scripts/install.sh` (symlink per Q-S9-8 (b)), `scripts/install-agents.sh` (temp `HOME` gate), `hooks/suggest.lang`; ask USER and install live | PLANNED |
-| U11 | Cross-unit mutation pass, red controls, shadow-log review for hook cutover, full timed gate | PLANNED |
-| U12 | Close: docs audit, stage, commit message | PLANNED |
+| U7 | Full `prefer-rg-sd` hook and shadow | All 371 cases passed in each mode. All 45,240 private replays agreed. All 26 live comparisons matched. The Bash group now runs the Errand hook. See [PORTS](PORTS.md) for limits and recovery. |
+| U8 | MCP `check_json`, `fmt` and `serverInfo` version `0.9.0` | 294 protocol checks and 42 session checks passed. |
+| U9 | Port comparisons and weekly counts | The gate checks 4 port pairs and 7 weekly cases. See [TOKENS](TOKENS.md) and [PORTS](PORTS.md). |
+| U10 | CLI and skill installers and Write reminder | Temporary home tests passed. The CLI link, Claude and Codex skills, Codex instruction and Claude Write reminder are installed. The `errand` link did not change. Gemini uses its existing skill and rule. |
+| U11 | Mutation tests, controls, full gate and hook changes | All 14 controls detected the changes. All restored cases passed. The Bash change passed verification. Use the full gate and `make ports-diff` on the final tree. The agent shadow and switch remain open. |
+| U12 | Documentation, stage review and proposed commit message | In progress. The user makes the commit. |
 
 ## 10. Open questions for S1
 

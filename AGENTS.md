@@ -13,7 +13,8 @@ standalone `build/langc build` (file and `--db PATH`, `--c99`) for `Entry`
 scripts. S7 ships `Serve` definitions (stdin frames, one bounded step for
 each frame) and the `build/langc [--db PATH] mcp` server. S8 ships
 `build/langc fmt [--check]`, `build/langc check --json`, `SKILL.md` and
-`docs/TOKENS.md`, before S9 global adoption.
+`docs/TOKENS.md`. S9 adds four ports, two MCP tools, installers and
+an optional Write reminder. See `docs/PORTS.md` for the live status.
 
 ## The loop
 
@@ -54,23 +55,26 @@ each frame) and the `build/langc [--db PATH] mcp` server. S8 ships
    (or standalone C99 with `--c99`). `run` and `build` also accept a
    checked `Serve` definition.
 8. `build/langc [--db PATH] mcp` serves the Model Context Protocol on stdio
-   with 9 tools: the 8 `query` forms and `check` (`docs/MCP.md`). Use the
-   tools when the client speaks MCP; the answers have the same bytes as the
-   CLI forms.
+   with 11 tools. It supports the 8 `query` forms, `check`, `check_json`
+   and `fmt` (`docs/MCP.md`). Send source text in the `source` field.
+   Compare the result of `fmt` with the input to check the format.
 
 ## Repo rules
 
 - `make check` is the gate (run outside the network-blocked sandbox for
   loopback TLS and `/usr/bin/time -l` peak checks). It must exit 0 with 0
-  failures and 0 warnings (252 check refusals, 290 B-group eval vectors
-  across 19 files, 449 native evals with 0 mismatches, 375 native UB/UBSan
+  failures and 0 warnings (252 check refusals, 293 B-group eval vectors
+  across 19 files, 452 native evals with 0 mismatches, 378 native UB/UBSan
   modules, 2114 differential cases with 0 mismatches, 37 DB rows, 55
   arm-table rows with 14 codes, 162 run vectors across 17 files with 161
   both-engine rows, 160 built exes with 7 peaks, 160/160 C99 UB scans and
   160/160 UBSan exes, 32/32 DB run/build checks, 27/27 serve checks,
-  256/256 `mcptool` checks, 42/42 `mcp` checks, 176/176 `fmt` checks,
-  83/83 `check --json` checks, 40/40 `skill` checks, 60/60 `tokens` checks,
-  4 probes `PROBE OK`, 3 regression suites passed).
+  294/294 `mcptool` checks, 42/42 `mcp` checks, 176/176 `fmt` checks,
+  83/83 `check --json` checks, 40/40 `skill` checks, 62/62 `tokens` checks,
+  176/176 S9 checks, 4 probes `PROBE OK`, 3 regression suites passed).
+- Run `make ports-diff` separately for the frozen references. Keep
+  private replay data outside this repository. Use temporary homes
+  for installer tests. Get approval before you change a live hook.
 - No em-dashes or en-dashes, except in `design/DESIGN.md` (verbatim).
 - Do not edit `design/DESIGN.md`.
 

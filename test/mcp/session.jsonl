@@ -32,4 +32,11 @@
 {"jsonrpc":"2.0","id":32,"method":"resources/list"}
 {"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"bogus","arguments":{}}}
 {"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"name","arguments":{"name":"swap","extra":"x"}}}
+{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"check_json","arguments":{"source":"def x : Nat := 1\n"}}}
+{"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"check_json","arguments":{"source":"def x : Nat := absent\n"}}}
+{"jsonrpc":"2.0","id":37,"method":"tools/call","params":{"name":"fmt","arguments":{"source":"def  x : Nat  := 1\n"}}}
+{"jsonrpc":"2.0","id":38,"method":"tools/call","params":{"name":"fmt","arguments":{"source":"def x : Nat :=\n"}}}
+{"jsonrpc":"2.0","id":39,"method":"tools/call","params":{"name":"fmt","arguments":{"source":"def x : Nat := 1\n","check":true}}}
+{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"check_json","arguments":{"path":"source.lang"}}}
+{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"fmt_check","arguments":{"source":""}}}
 {"jsonrpc":"2.0","id":"done","method":"ping"}

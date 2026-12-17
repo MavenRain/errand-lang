@@ -14,18 +14,24 @@ Each task stands for a base class from `docs/CORPUS.md` section 4:
 | `g4` | `B7 processes`, `B9 time` | Child process with 2 s time-out, 64-byte output caps, all 5 `ProcResult` arms |
 | `g5` | `B8 environment`, `B3 text` | `Serve` stdin line filter with 32-byte line cap and `StdinEnd` arms |
 
-Slice S9 adds a row to this document for each real corpus script port.
+The [port pairs](#port-pairs) have separate totals. See [PORTS.md](PORTS.md)
+for the scope and the limits of each comparison.
 
 ## Method
 
-`build/toktool` (`test/toktool.c`, compiled with TinyCC and strict clang) makes the counts offline and deterministically. The inputs must be pure ASCII (`0x01` to `0x7F`, no NUL bytes). The tool also rejects missing files, empty files, files over 1 MiB, and unexpected files in `test/tokens/`.
+`build/toktool` (`test/toktool.c`) counts pieces offline. The gate checks
+the results with TinyCC and Clang. The example files in `test/tokens/` must
+contain only ASCII bytes from `0x01` to `0x7F`. The port files can contain
+UTF-8. In both sets the tool rejects missing files, empty files, files over
+1 MiB, and NUL bytes. It also rejects extra files in `test/tokens/`.
 
 Each byte belongs to one of four disjoint classes (`NL` is a subset of `S`):
 
 - `L`: ASCII letters `[A-Za-z]`
 - `N`: ASCII digits `[0-9]`
 - `S`: ASCII whitespace (`0x20`, `\t`, `\n`, `\v`, `\f`, `\r`), with `NL` = `\n` or `\r`
-- `P`: every other ASCII byte
+- `P` includes all other ASCII bytes. In the port set it also includes
+  each byte of a non-ASCII character.
 
 At each input position, `toktool` consumes one piece with the first matching rule in this order:
 
@@ -37,9 +43,13 @@ At each input position, `toktool` consumes one piece with the first matching rul
 6. The `S` run of length `k`: all of it at end of file, or `k - 1` bytes when `k >= 2` and a non-`S` byte follows.
 7. The remaining single `S` byte before a non-`S` byte.
 
-Every ASCII byte belongs to `L`, `N`, `S`, or `P`, so one rule matches at every position and every piece has length at least 1.
+Every input byte belongs to `L`, `N`, `S`, or `P`. One rule matches at each
+position and each piece contains at least one byte.
 
-Important note on `pieces (pre-tokenizer estimate, not model tokens)`: this column counts pieces of the 7-rule pre-tokenizer above, not BPE model tokens. BPE merges within a piece and can split a rare piece into multiple subword tokens, so the piece count is a deterministic offline proxy and lower bound for a `cl100k_base` count. No equality with `tiktoken` is claimed.
+The column `pieces (pre-tokenizer estimate, not model tokens)` gives
+the result of these rules. Byte pair encoding can split a piece into
+several tokens. The rules here classify bytes, so a tokenizer that uses
+Unicode character classes can also choose different boundaries.
 
 The `Bytes` column is the exact file size in bytes. The `Lines` column counts non-blank lines (lines that hold at least one byte not in `S`).
 
@@ -90,7 +100,39 @@ Caption: Deterministic 7-rule pre-tokenizer counts (`pieces (pre-tokenizer estim
 | total | python | 1541 | 6466 | 223 |
 | total | rust | 3999 | 16721 | 529 |
 
-## Headline Totals and Ratios
+## Port pairs
+
+Each pair uses the complete `ports/TASK/port.lang` file and its frozen
+source in `ports/TASK/old/`. A row includes comments and any proofs in
+that file. It excludes separate test sources, fixtures and build outputs.
+The kit port covers only the first part of the gate. The totals cover
+four Errand files, three Python files and one shell file.
+
+These estimates use the seven rules above. A piece count cannot predict
+the number of tokens in a model or the cost of a script change. The
+`prefer-rg-sd` port includes its parsers and laws. It accounts for most
+of the Errand pieces in this set.
+
+```text
+build/toktool --ports ports
+build/toktool --verify-ports docs/TOKENS.md ports README.md
+```
+
+| Task | Language | pieces (pre-tokenizer estimate, not model tokens) | Bytes | Lines |
+|---|---|---:|---:|---:|
+| u2-counts | errand | 1732 | 6773 | 25 |
+| u2-counts | python | 515 | 1737 | 22 |
+| agent-type-guard | errand | 4449 | 19103 | 113 |
+| agent-type-guard | python | 2053 | 8404 | 162 |
+| kit-gate-head | errand | 6947 | 24066 | 176 |
+| kit-gate-head | sh | 1443 | 4573 | 120 |
+| prefer-rg-sd | errand | 113843 | 461309 | 2603 |
+| prefer-rg-sd | python | 10295 | 45256 | 1192 |
+| total | errand | 126971 | 511251 | 2917 |
+| total | python | 12863 | 55397 | 1376 |
+| total | sh | 1443 | 4573 | 120 |
+
+## Example totals and ratios
 
 - All 5 tasks (`g1` to `g5`): `errand` uses 1391 pieces (5226 bytes, 26 lines); `python` uses 1541 pieces (1.11x `errand`, 6466 bytes, 223 lines); `rust` stdlib uses 3999 pieces (2.87x `errand`, 16721 bytes, 529 lines).
 - Bounded subprocess task (`g4`): `errand` uses 317 pieces vs 705 in `python` (2.22x) and 1042 in `rust` (3.29x).

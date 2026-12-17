@@ -3081,12 +3081,12 @@ fi
 echo "serve (S7 U4/U5): $s7u4_ok/$s7u4_total checks passed"
 [ "$s7u4_total" -eq 27 ] && [ "$s7u4_ok" -eq 27 ] || { echo "FAIL serve: want 27/27, got $s7u4_ok/$s7u4_total"; fail=$((fail + 1)); }
 
-# S7 U6: MCP protocol layer (TinyCC build + clang UBSan).
+# S7 U6 and S9 U8. Check the protocol and inline tools with both compilers.
 s7u6_mcp_ok=1
 s7u6_tcc_rc=0
-build/mcptool >"$tmp/mcptool.tcc.out" 2>"$tmp/mcptool.tcc.err" || s7u6_tcc_rc=$?
+build/mcptool --inline "$tmp" >"$tmp/mcptool.tcc.out" 2>"$tmp/mcptool.tcc.err" || s7u6_tcc_rc=$?
 s7u6_tcc_line=$(cat "$tmp/mcptool.tcc.out")
-if [ "$s7u6_tcc_rc" -ne 0 ] || [ -s "$tmp/mcptool.tcc.err" ] || [ "$s7u6_tcc_line" != "mcptool: 256/256 checks passed" ]; then
+if [ "$s7u6_tcc_rc" -ne 0 ] || [ -s "$tmp/mcptool.tcc.err" ] || [ "$s7u6_tcc_line" != "mcptool: 294/294 checks passed" ]; then
   echo "FAIL mcptool (tcc): rc=$s7u6_tcc_rc out='$s7u6_tcc_line'"
   cat "$tmp/mcptool.tcc.err"
   fail=$((fail + 1))
@@ -3106,9 +3106,9 @@ else
     s7u6_mcp_ok=0
   fi
   s7u6_ub_rc=0
-  "$tmp/mcptool.ub" >"$tmp/mcptool.ub.out" 2>"$tmp/mcptool.ub.err" || s7u6_ub_rc=$?
+  "$tmp/mcptool.ub" --inline "$tmp" >"$tmp/mcptool.ub.out" 2>"$tmp/mcptool.ub.err" || s7u6_ub_rc=$?
   s7u6_ub_line=$(cat "$tmp/mcptool.ub.out")
-  if [ "$s7u6_ub_rc" -ne 0 ] || [ -s "$tmp/mcptool.ub.err" ] || [ "$s7u6_ub_line" != "mcptool: 256/256 checks passed" ]; then
+  if [ "$s7u6_ub_rc" -ne 0 ] || [ -s "$tmp/mcptool.ub.err" ] || [ "$s7u6_ub_line" != "mcptool: 294/294 checks passed" ]; then
     echo "FAIL mcptool (ubsan): rc=$s7u6_ub_rc out='$s7u6_ub_line'"
     cat "$tmp/mcptool.ub.err"
     fail=$((fail + 1))
@@ -3116,7 +3116,7 @@ else
   fi
 fi
 if [ "$s7u6_mcp_ok" -eq 1 ]; then
-  echo "mcptool: 256/256 checks passed"
+  echo "mcptool: 294/294 checks passed"
 fi
 
 # S7 U7: end-to-end stdio MCP sessions, CLI byte parity, usage, and isolation.
@@ -3772,7 +3772,7 @@ done
 
 s8u7_san="${ne_ub_flags:--std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all} -fsanitize=address -fno-omit-frame-pointer"
 s8u7_rc=0
-clang $s8u7_san -Isrc test/toktool.c -o "$tmp/toktool.san" >"$tmp/s8u7.out" 2>"$tmp/s8u7.err" || s8u7_rc=$?
+clang $s8u7_san -Isrc test/toktool.c src/front/base.c -o "$tmp/toktool.san" >"$tmp/s8u7.out" 2>"$tmp/s8u7.err" || s8u7_rc=$?
 if [ "$s8u7_rc" -eq 0 ] && [ ! -s "$tmp/s8u7.out" ] && [ ! -s "$tmp/s8u7.err" ]; then
   s8u7_pass
 else
@@ -3858,6 +3858,8 @@ s8u7_neg "empty file" 1 build/toktool "$tmp/s8u7-empty"
 cp docs/TOKENS.md "$tmp/s8u7-baddoc.md"
 printf '\000' >>"$tmp/s8u7-baddoc.md"
 s8u7_neg "malformed doc" 1 build/toktool --verify "$tmp/s8u7-baddoc.md" test/tokens
+s8u7_neg "missing port rows" 1 build/toktool --verify-ports README.md ports README.md
+s8u7_neg "missing port summary" 1 "$tmp/toktool.san" --verify-ports docs/TOKENS.md ports docs/TOKENS.md
 s8u7_neg "missing doc" 1 build/toktool --verify "$tmp/s8u7-nodoc.md" test/tokens
 s8u7_neg "usage no args" 2 build/toktool
 s8u7_neg "usage bad flag" 2 build/toktool --bogus
@@ -3874,7 +3876,7 @@ else
   s8u7_pass
 fi
 
-s8u7_want=60
+s8u7_want=62
 
 # Compare AGENTS.md S8 count text against the gate want values (Q-S8-13 (a)).
 s8u7_agents_count() {
@@ -3954,6 +3956,10 @@ s9u2_pin() {
   fi
 }
 s9u2_pin ports/u2-counts/old/u2-counts.py 437f5035bfff86ac5a8c36fb097b45fc0f11fa121f845286f119c54516db36fe
+s9u2_pin ports/u2-counts/port.lang 9fe8fcb6a99e21a79d1732e07a7bcca435f153c58021895eed99c22226080aed
+s9u2_pin ports/agent-type-guard/port.lang 766e58b612033074970aaf6a3deb92b7cfb6c9f8438d984f332a46f9668dc9d9
+s9u2_pin ports/kit-gate-head/port.lang 3485985f6e0fb7f0819a8a8a9b451f88e3334ce21ef37ce66891d69a0528e055
+s9u2_pin ports/prefer-rg-sd/port.lang 97fa7f3383c469a217ba11fb4d718bf737b3c3b7a24b0e9eecb9c1bc1e09eecc
 s9u2_pin ports/u2-counts/fixtures/s10/base-gate-expected.txt d32f37c9a2410a0c8a174606df35f71a12355701e5f94c0d8ac2279926fae1d3
 s9u2_pin ports/u2-counts/fixtures/s10b/u2-ref-counts.txt 0058cc8ec4da20097e44ed5253200afa0eac08b86fc54d42463a27a5ec7eda55
 s9u2_pin ports/u2-counts/fixtures/gate-u2.log c9c88145bbb57ff8345d8c61a9b671b9bcc419a3e8db49a51f5957f527564d31
@@ -4015,10 +4021,13 @@ s9u2_pin ports/prefer-rg-sd/cases-first.jsonl b887508c3ef7f12c01eee69f0b87f3618c
 s9u2_pin ports/prefer-rg-sd/cases-later.jsonl 24f52b1252b6cf2f2d2ad078137900eab7ee02ede129a565d262a031473ae1a0
 s9u2_pin ports/prefer-rg-sd/expect.jsonl 80da1f7d8e8563202983fe835a52f8ffa85d1c6b21a20af7d72403816fbc8761
 
-# 3. Check and canonical fmt --check on all ports/*.lang sources.
+# 3. Check S9 sources and their canonical format.
+cat scripts/install.lang scripts/rollback-tests.lang.inc >"$tmp/s9u10-rollback.lang"
 for s9u2_src in ports/diff.lang ports/runner.lang ports/u2-counts/port.lang ports/output-tests.lang ports/agent-type-guard/port.lang ports/shadow.lang ports/shadow-tests.lang \
   ports/kit-gate-head/port.lang ports/kit-gate-head/stub/langc.lang ports/kit-gate-head/kitrun.lang \
-  ports/prefer-rg-sd/port.lang; do
+  ports/prefer-rg-sd/port.lang ports/measure.lang ports/measure-tests.lang \
+  scripts/install.lang scripts/install-tests.lang "$tmp/s9u10-rollback.lang" \
+  hooks/suggest.lang hooks/suggest-tests.lang; do
   s9u2_rc=0
   build/langc check "$s9u2_src" >"$tmp/s9u2.out" 2>"$tmp/s9u2.err" || s9u2_rc=$?
   if [ "$s9u2_rc" -eq 0 ] && [ ! -s "$tmp/s9u2.err" ]; then
@@ -4051,6 +4060,8 @@ s9u2_build ports/diff.lang diffLive "$tmp/s9u2-difflive"
 s9u2_build ports/u2-counts/port.lang main "$tmp/s9u2-u2counts"
 s9u2_build ports/agent-type-guard/port.lang main "$tmp/s9u2-atg"
 s9u2_build ports/shadow.lang main "$tmp/s9u2-shadow"
+s9u2_build ports/shadow.lang observe "$tmp/s9u7-observe"
+s9u2_build ports/prefer-rg-sd/port.lang main "$tmp/s9u7-prefer"
 s9u2_build ports/kit-gate-head/port.lang main "$tmp/s9u5-port"
 s9u2_build ports/kit-gate-head/stub/langc.lang main "$tmp/s9u5-stub"
 s9u2_build ports/kit-gate-head/kitrun.lang main "$tmp/s9u5-kitrun"
@@ -4159,8 +4170,17 @@ s9u2_run_harness "kit-gate-head neg exit" 1 "FAIL pass: exit 0 != 1" "$tmp/s9u5-
 # 10. Check both prefer-rg-sd groups with one set of saved results (S9 U6).
 # Each report pin covers all 52 PASS lines in order and the summary with LF.
 s9u6_dir=ports/prefer-rg-sd
-s9u6_eval="[\"build/langc\",\"--engine\",\"eval\",\"run\",\"$s9u6_dir/port.lang\",\"classifyOnly\"]"
-s9u6_native="[\"build/langc\",\"--engine\",\"native\",\"run\",\"$s9u6_dir/port.lang\",\"classifyOnly\"]"
+# Check the full U6 prefix once and pin its executable definitions
+# for the repeated runs. Build the binary from the complete port above.
+s9u2_run_harness "prefer-rg-sd classifier source" 0 "def classifyOnly : Entry" /dev/null build/langc run ports/runner.lang classifierSource
+cp "$tmp/s9u2.out" "$tmp/s9u6-source.lang"
+s9u2_pin "$tmp/s9u6-source.lang" abdc88e6b750ab5c54549d9c5832ce61bae14a2dc40c8eadca5624ae95a95b41
+s9u2_run_harness "prefer-rg-sd classifier check" 0 '"parsed":717,"typed":717' /dev/null build/langc check --json "$tmp/s9u6-source.lang"
+s9u2_run_harness "prefer-rg-sd classifier definitions" 0 "def classifyOnly : Entry" /dev/null build/langc run ports/runner.lang classifierDefinitions
+cp "$tmp/s9u2.out" "$tmp/s9u6-run.lang"
+s9u2_pin "$tmp/s9u6-run.lang" 46b72a5e00fd1038fd664ade0f9a92444dfb6859ea944410a999f19ed0ed960e
+s9u6_eval="[\"build/langc\",\"--engine\",\"eval\",\"run\",\"$tmp/s9u6-run.lang\",\"classifyOnly\"]"
+s9u6_native="[\"build/langc\",\"--engine\",\"native\",\"run\",\"$tmp/s9u6-run.lang\",\"classifyOnly\"]"
 s9u6_exe="[\"$tmp/s9u6-classifier\"]"
 s9u6_cfg="{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$s9u6_dir/expect.jsonl\",\"port\":"
 s9u6_summary="expect: 52/52 passed (0 failed)"
@@ -4193,7 +4213,36 @@ awk 'NR==71 {sub(/"exit":1/, "\"exit\":0")} {print}' "$s9u6_dir/expect.jsonl" >"
 s9u2_run_harness "prefer-rg-sd neg root exit" 1 "FAIL protocol-root-null: exit 1 != 0" "$tmp/s9u6-one-root.jsonl" \
   "$tmp/s9u2-checkexpect" "{\"tmp\":\"$tmp/s9u2-work\",\"expect\":\"$tmp/s9u6-bad-root-exit.jsonl\",\"port\":$s9u6_exe}"
 
-s9u2_want=129
+# 11. Check all full hook cases with the saved results and no Python.
+s9u2_run_harness "prefer-rg-sd full" 0 "prefer-rg-sd full 371/371 passed on both engines and executable" /dev/null build/langc run ports/runner.lang savedFull
+
+s9u2_run_harness "shadow observer" 0 "observer tests 12/12 passed" /dev/null build/langc run ports/shadow-tests.lang observeTests "$tmp/s9u7-observe" "$tmp/s9u2-atg" "$tmp/s9u7-prefer"
+
+# 12. Verify the port table and README. Run the weekly fixture in each mode.
+s9u2_run_harness "port counts (tcc)" 0 "4 port pairs verified (0 drift)" /dev/null build/toktool --verify-ports docs/TOKENS.md ports README.md
+s9u2_run_harness "port counts (san)" 0 "4 port pairs verified (0 drift)" /dev/null "$tmp/toktool.san" --verify-ports docs/TOKENS.md ports README.md
+s9u2_build ports/measure.lang main "$tmp/s9u9-measure"
+s9u2_build ports/measure-tests.lang main "$tmp/s9u9-fixtures"
+s9u2_run_harness "weekly (eval)" 0 "measure tests 7/7 passed" /dev/null "$tmp/s9u9-fixtures" build/langc --engine eval run ports/measure.lang main
+s9u2_run_harness "weekly (native)" 0 "measure tests 7/7 passed" /dev/null "$tmp/s9u9-fixtures" build/langc --engine native run ports/measure.lang main
+s9u2_run_harness "weekly (exe)" 0 "measure tests 7/7 passed" /dev/null "$tmp/s9u9-fixtures" "$tmp/s9u9-measure"
+
+# 13. Use temporary homes for the installers and the Write hook.
+s9u2_build hooks/suggest.lang main "$tmp/s9u10-suggest"
+s9u2_build hooks/suggest-tests.lang main "$tmp/s9u10-nudges"
+s9u2_build scripts/install-tests.lang main "$tmp/s9u10-install"
+s9u2_build "$tmp/s9u10-rollback.lang" rollbackTest "$tmp/s9u10-undo"
+s9u2_run_harness "suggest (eval)" 0 "suggest tests 15/15 passed" /dev/null "$tmp/s9u10-nudges" build/langc --engine eval run hooks/suggest.lang main
+s9u2_run_harness "suggest (native)" 0 "suggest tests 15/15 passed" /dev/null "$tmp/s9u10-nudges" build/langc --engine native run hooks/suggest.lang main
+s9u2_run_harness "suggest (exe)" 0 "suggest tests 15/15 passed" /dev/null "$tmp/s9u10-nudges" "$tmp/s9u10-suggest"
+s9u2_run_harness "rollback (eval)" 0 "installer rollback passed" /dev/null build/langc --engine eval run "$tmp/s9u10-rollback.lang" rollbackTest
+s9u2_run_harness "rollback (native)" 0 "installer rollback passed" /dev/null build/langc --engine native run "$tmp/s9u10-rollback.lang" rollbackTest
+s9u2_run_harness "rollback (exe)" 0 "installer rollback passed" /dev/null "$tmp/s9u10-undo"
+s9u2_run_harness "install (eval)" 0 "installer tests 127/127 passed" /dev/null build/langc --engine eval run scripts/install-tests.lang main "$PWD"
+s9u2_run_harness "install (native)" 0 "installer tests 127/127 passed" /dev/null build/langc --engine native run scripts/install-tests.lang main "$PWD"
+s9u2_run_harness "install (exe)" 0 "installer tests 127/127 passed" /dev/null "$tmp/s9u10-install" "$PWD"
+
+s9u2_want=176
 echo "ports (S9 U2): $s9u2_ok/$s9u2_total checks passed"
 [ "$s9u2_total" -eq "$s9u2_want" ] && [ "$s9u2_ok" -eq "$s9u2_want" ] || { echo "FAIL ports: want ${s9u2_want}/${s9u2_want}, got $s9u2_ok/$s9u2_total"; fail=$((fail + 1)); }
 

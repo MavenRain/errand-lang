@@ -1,0 +1,371 @@
+{"id":"source-24","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 'grep|sed'\"}}"}
+{"id":"source-25","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg \\\"grep|sed\\\"\"}}"}
+{"id":"source-26","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg '(sed)'\"}}"}
+{"id":"source-27","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 'foo|find'\"}}"}
+{"id":"source-28","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg -i 'find|fd'\"}}"}
+{"id":"source-29","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 'grep '\"}}"}
+{"id":"source-30","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 'sed'\"}}"}
+{"id":"source-31","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 'find '\"}}"}
+{"id":"source-32","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg -n 'a|grep|b' src/\"}}"}
+{"id":"source-33","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 's/foo/bar/'\"}}"}
+{"id":"source-34","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat notes-about-sed.txt\"}}"}
+{"id":"source-35","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"fd -e rs | rg 'unwrap'\"}}"}
+{"id":"source-36","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg '\\\\bgrep\\\\b'\"}}"}
+{"id":"source-37","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg -g '!*.md' 'find'\"}}"}
+{"id":"source-39","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep pattern file\"}}"}
+{"id":"source-40","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cmd | grep x\"}}"}
+{"id":"source-41","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"foo && sed -i 's/a/b/' f\"}}"}
+{"id":"source-42","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat f | grep x | wc -l\"}}"}
+{"id":"source-43","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git grep foo\"}}"}
+{"id":"source-44","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sudo grep root /etc/shadow\"}}"}
+{"id":"source-45","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo hi; sed -n 1p f\"}}"}
+{"id":"source-46","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"out=$(grep x f)\"}}"}
+{"id":"source-47","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg \\\"$(sed -n 1p f)\\\"\"}}"}
+{"id":"source-49","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find .\"}}"}
+{"id":"source-50","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -type f\"}}"}
+{"id":"source-51","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find src -name '*.rs'\"}}"}
+{"id":"source-52","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -name '*.log' -delete\"}}"}
+{"id":"source-53","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -type f -exec rm {} \\\\;\"}}"}
+{"id":"source-54","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg 'foo' && find . -type d\"}}"}
+{"id":"source-56","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rg foo\"}}"}
+{"id":"source-57","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls -la\"}}"}
+{"id":"default-bytes","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"default-field","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"timeout\":5}}"}
+{"id":"default-bail","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x\"}}"}
+{"id":"switch-off","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}","switch":"0"}
+{"id":"switch-off-skip-bail","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i 's/x/y/' f\"}}","switch":"0"}
+{"id":"switch-off-find","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs src\"}}","switch":"0"}
+{"id":"switch-on","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}","switch":"1"}
+{"id":"switch-blank","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}","switch":""}
+{"id":"switch-zeroes","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}","switch":"00"}
+{"id":"switch-false","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}","switch":"false"}
+{"id":"switch-space","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}","switch":"0 "}
+{"id":"switch-allow","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo hi\"}}","switch":"0"}
+{"id":"empty","mode":"hook-silent","stdin":""}
+{"id":"bad","mode":"hook-silent","stdin":"["}
+{"id":"no-tool","mode":"hook-silent","stdin":"{\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"wrong-tool","mode":"hook-silent","stdin":"{\"tool_name\":\"bash\",\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"missing-input","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\"}"}
+{"id":"bad-input","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":[\"grep x f\"]}"}
+{"id":"missing-command","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"other\":\"grep x f\"}}"}
+{"id":"bad-command","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":5}}"}
+{"id":"root-array","mode":"hook-silent","stdin":"[]"}
+{"id":"root-null","mode":"hook-silent","stdin":"null"}
+{"id":"root-text","mode":"hook-silent","stdin":"\"Bash\""}
+{"id":"root-number","mode":"hook-silent","stdin":"5"}
+{"id":"root-bool","mode":"hook-silent","stdin":"true"}
+{"id":"all-fields","mode":"hook-json","stdin":" {\"session_id\":\"outside\",\"tool_name\":\"Bash\",\"tool_input\":{\"description\":\"Café ☂\",\"timeout\":60000,\"command\":\"grep 'β' file\",\"run_in_background\":false,\"config\":{\"absent\":null,\"command\":\"grep old f\",\"values\":[1,\"a\\nb\",true,{}]},\"other\":[]}} \n"}
+{"id":"last-wins","mode":"hook-json","stdin":"{\"tool_name\":\"skip\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"pass\"},\"tool_input\":{\"command\":\"echo\",\"\\u0063ommand\":\"grep x f\",\"extra\":0,\"extra\":{\"y\":1,\"y\":2}}}"}
+{"id":"last-wins-silent","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"command\":false}}"}
+{"id":"number-round","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":1.00000000000000001,\"z\":-0,\"big\":9007199254740993}}"}
+{"id":"extended-values","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"z\":[NaN,Infinity,-Infinity,1e500],\"k\":\"\\ud800\",\"word\":\"NaN\"}}"}
+{"id":"no-q-hit","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat <<Z\\necho 'a|grep x' $(q)\\nZ\"}}"}
+{"id":"hidden-hit-alone","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat <<Z\\ngrep x f\\nZ\"}}"}
+{"id":"hidden-hit-first","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat <<Z\\nfind src\\nZ\\ngrep x f\"}}"}
+{"id":"heredoc-before-body-before-keep","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat <<Z\\necho \\\"$(find src)\\\" -size\\nZ\\nsed -n 1p f\"}}"}
+{"id":"quoted-before-keep","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo \\\"$(find src)\\\" -size | grep x\"}}"}
+{"id":"keep-alone","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs . -type b\"}}"}
+{"id":"keep-on-q","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find .\\ncat <<Z\\n-size\\nZ\"}}"}
+{"id":"class-later-tool","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -regex 'a' | sed -n 1p\"}}"}
+{"id":"keep-before-token","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs . -empty | egrep '\"}}"}
+{"id":"prior-translation","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -Q x f | sed '\"}}"}
+{"id":"prior-parse","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f>out | sed -Q\"}}"}
+{"id":"prior-process","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep foo <(echo hi) | sed -Q\"}}"}
+{"id":"prior-success","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"fgrep x f | sed '\"}}"}
+{"id":"prior-success-bail","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f | sed -n 1p | find . -maxdepth 0\"}}"}
+{"id":"overlap","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x $(grep y f)\"}}"}
+{"id":"late-bail-before-overlap","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x $(grep y f) | sed -Q\"}}"}
+{"id":"still-blocked","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x git -n sed\"}}"}
+{"id":"joined-edits","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo π😀; git  grep -n foo 2>&1 \\t| sed -n 2,4p   ; bfs src -type f\\t\"}}"}
+{"id":"redir-order","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep 2>log -i a > 'two words' f 3>&1  \"}}"}
+{"id":"bare-redir","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x file >\"}}"}
+{"id":"redir-no-path","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x < f\"}}"}
+{"id":"pipe","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"from |\\tgrep x\"}}"}
+{"id":"double-pipe","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"from || grep x\"}}"}
+{"id":"xargs","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"from | xargs grep x\"}}"}
+{"id":"prefix-only-grep","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git egrep 'a+' f\"}}"}
+{"id":"keep-both-labels","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find a -empty | fgrep x f\"}}"}
+{"id":"prefix-space","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f | find .\\n\"}}"}
+{"id":"short-bundle","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -rInyhwR -A2 -B 4 -m3 -dskip foo\"}}"}
+{"id":"long-context","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep --ignore-case --recursive --max-count=4 --context 2 --colour=always --binary-files=without-match --directories=skip foo src\"}}"}
+{"id":"glob-values","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep --include=*.rs --exclude 'a?b' --exclude-dir=.cache -e x -e'y' src\"}}"}
+{"id":"glob-opaque","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep --include=$PAT x f\"}}"}
+{"id":"apostrophe","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep --include=\\\"it's\\\" x f\"}}"}
+{"id":"glob-empty-quoted","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep --include='' '' f\"}}"}
+{"id":"glob-empty-bare","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep --include= x f\"}}"}
+{"id":"recursive-pipe","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"from | grep -r foo\"}}"}
+{"id":"pos-versus-e","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep old path --regexp=new -e z\"}}"}
+{"id":"dashdash","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -- -i -n\"}}"}
+{"id":"missing-value","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -iA\"}}"}
+{"id":"long-missing","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f --include\"}}"}
+{"id":"missing-pattern","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -ri\"}}"}
+{"id":"unsupported-value","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -A -P x f\"}}"}
+{"id":"unsupported-map","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -s x f\"}}"}
+{"id":"unsupported-before-bre","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -f list '\\\\1' f\"}}"}
+{"id":"unknown-before-unsupported","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -P --bogus x f\"}}"}
+{"id":"bad-dir","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -d read x f\"}}"}
+{"id":"long-dir","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep --directories=recurse x f\"}}"}
+{"id":"git-before-flags","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git grep -Q x -- --cached\"}}"}
+{"id":"git-before-dashes","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git grep -x x path\"}}"}
+{"id":"git-glob","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git grep x -- *.c\"}}"}
+{"id":"git-quoted","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git grep x -- '*.c'\"}}"}
+{"id":"bre","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep '\\\\<\\\\(a\\\\|b\\\\)\\\\+\\\\>?' f\"}}"}
+{"id":"bre-raw","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep 'a(b){2}+?|c' f\"}}"}
+{"id":"bre-backref","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep '\\\\1' f\"}}"}
+{"id":"bre-digit","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep '\\\\²' f\"}}"}
+{"id":"bre-last","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep 'foo\\\\' f\"}}"}
+{"id":"bre-bad-class","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep '[^]a' f\"}}"}
+{"id":"bre-class-escape","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep '[a\\\\b]' f\"}}"}
+{"id":"bre-first-close","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep '[^]a]+' f\"}}"}
+{"id":"bre-caret","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep 'a^' f\"}}"}
+{"id":"bre-dollar","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep 'a$b' f\"}}"}
+{"id":"ere-unchanged","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"egrep 'a(b)+' f\"}}"}
+{"id":"ere-backref","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -E '\\\\1' f\"}}"}
+{"id":"fixed","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"fgrep '\\\\1' f\"}}"}
+{"id":"opaque","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep \\\"$pat\\\" f\"}}"}
+{"id":"mode-sticky","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"egrep -G --basic-regexp 'a+' f\"}}"}
+{"id":"single","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n 02p f\"}}"}
+{"id":"interval","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed --silent --expression=9,2p f g\"}}"}
+{"id":"to-end","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat f | sed -ne'3,$p'\"}}"}
+{"id":"unicode-decimal","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n '٢,٤p' f\"}}"}
+{"id":"non-decimal","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n '²p' f\"}}"}
+{"id":"final-lf","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n '4p\\n' f\"}}"}
+{"id":"range-not-quiet","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i '' 1p f\"}}"}
+{"id":"range-in-place","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n -i '' 1p f\"}}"}
+{"id":"range-no-file","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n 1p\"}}"}
+{"id":"no-script","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n\"}}"}
+{"id":"nonliteral","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed \\\"$code\\\" f\"}}"}
+{"id":"two-scripts","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -e 1p --expression 2p f\"}}"}
+{"id":"long-no-script","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 1p --expression\"}}"}
+{"id":"short-no-script","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -ne\"}}"}
+{"id":"long-in-place","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed --in-place 's/a/b/' f\"}}"}
+{"id":"backup","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i.bak 's/a/b/' f\"}}"}
+{"id":"global","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a/b/g' f\"}}"}
+{"id":"first","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a/b/' f\"}}"}
+{"id":"first-shift","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's|(a)(b)|\\\\2\\\\1|I' f\"}}"}
+{"id":"whole-shift","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a/&/' f\"}}"}
+{"id":"anchored-whole","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat f | sed 's/^a/&\\\\0$/'\"}}"}
+{"id":"replacement-escapes","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i'' 's#a#\\\\&\\\\#\\\\\\\\&#gig' a b\"}}"}
+{"id":"bsd-bre","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i \\\"\\\" 's/\\\\(a\\\\)\\\\+/\\\\1/g' f\"}}"}
+{"id":"bsd-boundary","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/\\\\<x/y/g' f\"}}"}
+{"id":"bsd-letter","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/\\\\t/y/g' f\"}}"}
+{"id":"bsd-ere","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -r 's/\\\\w/y/g' f\"}}"}
+{"id":"bad-delimiter","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 'sαxαyαg' f\"}}"}
+{"id":"short-subst","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n 's/x/y' f\"}}"}
+{"id":"bad-flags","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n 's/x/y/p' f\"}}"}
+{"id":"quiet-subst","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -n 's/x/y/' f\"}}"}
+{"id":"escaped-delim","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's#a\\\\#b#c#g' f\"}}"}
+{"id":"bad-replacement","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/x/\\\\t/g' f\"}}"}
+{"id":"decimal-replacement","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/x/\\\\٢/g' f\"}}"}
+{"id":"digit-exception","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/x/\\\\²/g' f\"}}"}
+{"id":"missing-inplace-file","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i '' 's/x/y/g'\"}}"}
+{"id":"missing-file","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/x/y/g'\"}}"}
+{"id":"many-files","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/x/y/g' f g\"}}"}
+{"id":"empty-global","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a*/b/g' f\"}}"}
+{"id":"empty-erase","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a*//g' f\"}}"}
+{"id":"shift-makes-nonempty","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a*//' f\"}}"}
+{"id":"empty-before-file","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i '' 's/^/x/'\"}}"}
+{"id":"whole-before-empty","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a*/&/' f\"}}"}
+{"id":"empty-pattern","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's//x/g' f\"}}"}
+{"id":"nullable-branch","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/(a|b*)/x/g' f\"}}"}
+{"id":"required-tail","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/(a|b*)c/x/g' f\"}}"}
+{"id":"zero-minimum","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/x{0,2}/y/g' f\"}}"}
+{"id":"positive-minimum","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/x{1,2}/y/g' f\"}}"}
+{"id":"compile-error","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/[/x/g' f\"}}"}
+{"id":"compile-skipped","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/[//g' f\"}}"}
+{"id":"compile-overflow","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/x{9999999999999999}/y/g' f\"}}"}
+{"id":"lookahead","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/(?=a)/x/g' f\"}}"}
+{"id":"negative-lookahead","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/(?!a)/x/g' f\"}}"}
+{"id":"bre-plus","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/a+/x/g' f\"}}"}
+{"id":"ere-plus","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -E 's/a+/x/g' f\"}}"}
+{"id":"no-root","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find\"}}"}
+{"id":"root","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find src -print0\"}}"}
+{"id":"all-options","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs -H -P 'two words' -type f -ipath '.cache/*' -print0 -mindepth 0 -maxdepth 03 -print\"}}"}
+{"id":"latest-wins","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find -P . -type d -type l -maxdepth 1 -maxdepth 4 -mindepth 2 -mindepth 3\"}}"}
+{"id":"no-root-name","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find -iname 'a?b' -print\"}}"}
+{"id":"whole-path","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find src -wholename 'src/*.c'\"}}"}
+{"id":"depth-00","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -maxdepth 00\"}}"}
+{"id":"depth-unicode","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs -maxdepth ²\"}}"}
+{"id":"depth-zero","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -maxdepth 0\"}}"}
+{"id":"depth-bad","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -maxdepth -1\"}}"}
+{"id":"minimum-bad","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs -mindepth x\"}}"}
+{"id":"missing-value-find","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -type\"}}"}
+{"id":"second-root","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find a b\"}}"}
+{"id":"type-no","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs . -type X\"}}"}
+{"id":"type-none","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -type $T\"}}"}
+{"id":"second-name-first","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -name foo -path\"}}"}
+{"id":"bare-glob","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -name *.rs\"}}"}
+{"id":"unknown-predicate","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bfs . -regex 'foo'\"}}"}
+{"id":"keep-device","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -type c\"}}"}
+{"id":"keep-prefix","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -emptySuffix\"}}"}
+{"id":"num-overflow","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":1.7976931348623159e308}}"}
+{"id":"num-negative-overflow","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":-1e500}}"}
+{"id":"trail","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\\t\"}}"}
+{"id":"redirs","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f 2>z > out\"}}"}
+{"id":"later-label","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -regex a | sed -n 1p\"}}"}
+{"id":"early-local","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep -Q x f | sed '\"}}"}
+{"id":"early-parse","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f>out | sed -Q\"}}"}
+{"id":"full-rollback","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f | sed -Q\"}}"}
+{"id":"overlap-waits","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x $(grep y f) | sed -Q\"}}"}
+{"id":"inner","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x $(grep y f)\"}}"}
+{"id":"still","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x git -n sed\"}}"}
+{"id":"exception","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's/x/\\\\²/g' f\"}}"}
+{"id":"arm","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"one-byte","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"duplicates","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f 2>log f > 'a b' 2>log\\t | sed -n 1p 3>t 3>t\\t\"}}"}
+{"id":"all-six","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo 😀; grep x f | egrep 'a+' | fgrep z | sed 's/b/c/g'; find .; bfs src -type f; echo π\"}}"}
+{"id":"git-and-xargs","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"π | git  grep z -- 'a b' | xargs grep foo\\t&& echo 🙂\"}}"}
+{"id":"escaped-slash","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f | sed 's/a\\\\/b/c/g' > end\\t; echo done\"}}"}
+{"id":"late-exception","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f | sed 's/x/\\\\²/g' | grep '\"}}"}
+{"id":"nonzero-start","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"é😀; grep x f   && echo 最後\"}}"}
+{"id":"empty-suffix","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"xargs fgrep -i a\"}}"}
+{"id":"nested-edit","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo $(git grep y) | sed -n 3p\"}}"}
+{"id":"keys-every-level","mode":"hook-json","stdin":"{\"tool_name\":\"skip\",\"tool_\\u006eame\":\"Bash\",\"tool_input\":{\"command\":\"echo\"},\"t\\u006fol_input\":{\"command\":false,\"\\u0063ommand\":\"grep x f\",\"extra\":0,\"extr\\u0061\":{\"y\":1,\"\\u0079\":2},\"arr\":[{\"a\":1,\"\\u0061\":2},{\"a\":2,\"a\":null},[]]},\"secret\":\"outside\"}"}
+{"id":"keys-index-order","mode":"hook-json","stdin":"  {\"x\":true,\"x\":false,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo\",\"a\":\"a long value just to change the digit count\",\"command\":\"grep x f\",\"a\":[]}}"}
+{"id":"keys-colons","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"\":1,\"\":2,\"1:x\":\"before\",\"\\u0031:x\":\"after\",\"x\":\"separate\",\":\":null,\"0:command\":false}}"}
+{"id":"keys-escaped-as-data","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo\",\"\\u0063ommand\":\"grep x f\",\"\\\\u0063ommand\":\"keep me\",\"message\":\"\\\"command\\\" : { [ ] }, \\\\u0063\", \"q\\\"uote\":1,\"q\\u0022uote\":2}}"}
+{"id":"keys-unicode","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"\\ud83d\\ude80\":1,\"🚀\":2,\"café\":1,\"caf\\u00e9\":2,\"cafe\\u0301\":3,\"\\u0000\":false,\"\\u0000\":true}}"}
+{"id":"keys-nested-command","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"nested\":{\"command\":\"before\",\"\\u0063ommand\":\"grep keep f\"},\"command\":\"echo\",\"command\":\"grep x f\",\"other\":[{\"command\":\"keep\"},1,null,false,{}]},\"command\":\"outside\"}"}
+{"id":"keys-number","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":0,\"n\":9007199254740993,\"i\":1234567890123456789012345678901234567890,\"z\":-0,\"t\":\"NaN, Infinity, -Infinity, 1e500\"}}"}
+{"id":"keys-discard-float","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"keep\":1.00000000000000001,\"keep\":true,\"list\":[1e500],\"list\":[-0]}}"}
+{"id":"keys-whitespace","mode":"hook-json","stdin":" \t{\n \"tool_name\" : \"Bash\", \"tool_input\" : {\"command\":null, \"co\\u006dmand\" \r \n \t: \"grep x f\", \"option\":1, \"opti\\u006fn\" \t: \"two\"} }\n"}
+{"id":"keys-switch","mode":"hook-json","stdin":"{\"tool_name\":0,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo hi\",\"command\":\"grep x f\"}}","switch":"0"}
+{"id":"keys-blank","mode":"hook-json","stdin":"{\"tool_name\":0,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo hi\",\"command\":\"grep x f\"}}","switch":""}
+{"id":"keys-last-name","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"\\u0074ool_name\":false,\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"keys-last-input","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"tool\\u005finput\":[]}"}
+{"id":"keys-last-command","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"\\u0063ommand\":false}}"}
+{"id":"keys-later-allow","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"command\":\"echo hello\"}}"}
+{"id":"keys-nonobject","mode":"hook-silent","stdin":"[{\"x\":1,\"x\":2}]"}
+{"id":"keys-invalid-discard","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"a\":1,\"a\":{\"q\":0,},\"a\":false,\"command\":\"grep x f\"}}"}
+{"id":"keys-invalid-suffix","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":false,\"command\":\"grep x f\"}}[]"}
+{"id":"keys-invalid-escape","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"x\":\"z\",\"x\":\"\\q\",\"command\":\"grep x f\"}}"}
+{"id":"keys-ordinary-prefix","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"5:command\":\"opaque\",\"00:tool_name\":\"kept\",\"with\\nline\":{},\"k\":\"{\\\"a\\\":1,\\\"a\\\":2}\"}}"}
+{"id":"num-round","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":1.00000000000000001,\"z\":-0,\"big\":9007199254740993}}"}
+{"id":"num-sign","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[0,-0,-0.0,0.00e+12,-0e-12,0E0]}}"}
+{"id":"num-width","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[9007199254740993,9007199254740993.0,9007199254740995e0,-9007199254740993.0,18446744073709551617]}}"}
+{"id":"num-ties","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[1.00000000000000011102230246251565404236316680908203125,1.00000000000000011102230246251565404236316680908203126,1.00000000000000033306690738754696212708950042724609375]}}"}
+{"id":"num-below-one","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[0.99999999999999999,0.9999999999999999,0.999999999999999944488848768742172978818416595458984375]}}"}
+{"id":"num-small","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[2.4703282292062327e-324,2.4703282292062328e-324,-1e-324,-5e-324,1.0E-323,1.5e-323]}}"}
+{"id":"num-normal","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[2.2250738585072011e-308,2.2250738585072014e-308,2.225073858507202e-308]}}"}
+{"id":"num-max","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[1.7976931348623157e308,-1.7976931348623158e308,1.0e308]}}"}
+{"id":"num-fixed","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[1e-4,0.00001,123e-6,123e-7,1.0e15,1E16,1.0000000000000001e16]}}"}
+{"id":"num-exponent","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[-123450.00E-000012,12.3e+002,1.00e+000000000000000000000000000023,10e-0]}}"}
+{"id":"num-huge-exp","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[0e500,-0E+9999999999999999999999999,-1.2e-99999999999999999999999999,9.9e-400]}}"}
+{"id":"num-shortest","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[0.1000000000000000055511151231257827021181583404541015625,0.30000000000000004,3.141592653589793238462643383279,1.23456789012345678]}}"}
+{"id":"num-power","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[1.000e23,1.0e-7,9999999999999999.0,9.9999999999999999,1e0,1.01e+2]}}"}
+{"id":"num-nested","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"ignored\":1.25,\"tool_input\":{\"command\":\"grep x f\",\"arr\":[0.25,{\"command\":\"keep\",\"x\":[1E2,-0.0,1.23e-6]}],\"t\":\"1.00000000000000001\"}}"}
+{"id":"num-winner","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":2.0,\"\\u0063ommand\":\"grep x f\",\"x\":1e500,\"\\u0078\":{\"n\":4.2,\"n\":-0.000}}}"}
+{"id":"num-owner","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo\",\"bad\":-1e700},\"tool_input\":{\"command\":\"grep x f\",\"n\":1.00000000000000001}}"}
+{"id":"num-whitespace","mode":"hook-json","stdin":"\n { \"tool_name\" : \"Bash\", \"tool_input\" : {\"command\":\"grep x f\", \"v\" : [ 0.5, -1.25, 4.2E+001 ] } }\t"}
+{"id":"num-deny","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":-0e0}}","switch":"0"}
+{"id":"num-blank","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":-1e-400}}","switch":""}
+{"id":"num-wrong","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"command\":9.25}}"}
+{"id":"num-root","mode":"hook-silent","stdin":"-0.1"}
+{"id":"num-malformed","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":1e+,\"n\":2.3}}"}
+{"id":"num-malformed-dot","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":1.}}"}
+{"id":"num-integer","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":[-0,123456789012345678901234567890123456789012345678901234567890,-98765432101234567890,1.25]}}"}
+{"id":"ext-nan","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":NaN}}"}
+{"id":"ext-infinity","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":Infinity}}"}
+{"id":"ext-negative","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"n\":-Infinity,\"command\":\"grep x f\"}}"}
+{"id":"ext-nested","mode":"hook-bytes","stdin":"{\"other\":NaN,\"tool_name\":\"Bash\",\"tool_input\":{\"z\":[NaN,Infinity,-Infinity,1e500,-1e500,{\"command\":NaN,\"NaN\":\"Infinity\",\"x\":-0e3}],\"command\":\"grep x f\",\"a\":9007199254740993}}","switch":""}
+{"id":"ext-repeated","mode":"hook-bytes","stdin":"{\"tool_name\":NaN,\"tool_input\":-Infinity,\"tool_name\":\"Bash\",\"tool_input\":{\"z\":0,\"command\":Infinity,\"a\":1,\"\\u007a\":-1e999,\"\\u0063ommand\":\"grep x f\",\"a\":NaN}}","switch":"00"}
+{"id":"ext-unicode","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep é f\",\"水😀\":[\"N\\u0061N\",\"-Infinity\",Infinity,\"\\u007f\",\"\\n\",\"\\\\u0061\"]}}"}
+{"id":"ext-quoted","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"NaN\":[\"NaN\",\"-Infinity\",\"Infinity\",\"0:Infinity\",\"1e500\"]}}"}
+{"id":"ext-discard","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":NaN,\"n\":1,\"nested\":{\"z\":-Infinity,\"z\":1.2}},\"unused\":[Infinity,-1e500]}"}
+{"id":"ext-off","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":NaN}}","switch":"0"}
+{"id":"ext-tool","mode":"hook-silent","stdin":"{\"tool_name\":Infinity,\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"ext-input","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":-Infinity}"}
+{"id":"ext-command","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"command\":NaN}}"}
+{"id":"ext-allow","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo ok\",\"n\":Infinity}}"}
+{"id":"ext-root-nan","mode":"hook-silent","stdin":"NaN"}
+{"id":"ext-root-pos","mode":"hook-silent","stdin":"Infinity"}
+{"id":"ext-root-neg","mode":"hook-silent","stdin":"-Infinity"}
+{"id":"ext-array","mode":"hook-silent","stdin":"[NaN,Infinity,-Infinity,1e500]"}
+{"id":"ext-lower","mode":"hook-silent","stdin":"nan"}
+{"id":"ext-part","mode":"hook-silent","stdin":"Inf"}
+{"id":"ext-plus","mode":"hook-silent","stdin":"+Infinity"}
+{"id":"ext-minus-nan","mode":"hook-silent","stdin":"-NaN"}
+{"id":"ext-joined","mode":"hook-silent","stdin":"[1Infinity]"}
+{"id":"ext-suffix","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"n\":NaNx}}"}
+{"id":"ext-bare-key","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",NaN :true}}"}
+{"id":"ext-invalid-loser","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"z\":{\"n\":-NaN},\"z\":Infinity}}"}
+{"id":"ext-missing-quote","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"bad\":\"Infinity}}"}
+{"id":"unit-high","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"\\uD800\"}}"}
+{"id":"unit-low","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"v\":\"\\udFff\",\"command\":\"grep x f\"}}","switch":"x"}
+{"id":"unit-adjacent","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":[\"\\ud800\\uD800\\udc00\\uDFFF\",\"\\udc00\\ud800\",\"\\uDBff\\udFfF\",\"\\ud83d\\ude00\",\"😀\"]}}","switch":""}
+{"id":"unit-keys","mode":"hook-bytes","stdin":"{\"tool_input\":{\"\\uD8Af\":0,\"command\":\"grep x f\",\"~d8af\":2,\"\\u007Ed8Af\":4,\"\\ud8af\":NaN,\"😀\":-1e500,\"\\uD83D\\uDE00\":9007199254740993},\"tool_name\":\"Bash\"}"}
+{"id":"unit-slashes","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":[\"\\\\ud800\",\"\\\\\\ud800\",\"\\u005cud800\",\"~d800\",\"\\u007ed800\",\"~\\uDC00\",\"\\ue000\"]}}"}
+{"id":"unit-command","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"other\":\"\\udc00\",\"tool_input\":{\"command\":\"echo no\",\"v\":{\"command\":\"\\udfff\"},\"co\\u006dmand\":\"grep x f\\uD800\"}}"}
+{"id":"unit-private","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\\ue000\\udfff\\uE001\\udfff~d800\\ud800\"}}"}
+{"id":"unit-nested","mode":"hook-bytes","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"x\":[{\"\\uDC01\":null,\"\\udc01\":[1e500,1.23456789012345678,-0.0,\"\\uD9AF\"]}],\"command\":\"grep x f\"}}"}
+{"id":"unit-delim","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed 's\\ud800foo\\ud800bar\\ud800g' f\"}}"}
+{"id":"unit-discard","mode":"hook-json","stdin":"{\"tool_name\":\"\\uD800\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"\\uDFFF\",\"command\":\"grep x f\",\"x\":\"\\uDA00\",\"\\u0078\":3},\"unused\":\"\\ud800\"}"}
+{"id":"unit-quoted","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"x\":\"\\\\uD800\",\"z\":\"\\uD83D\\uDE00\"}}"}
+{"id":"unit-disabled","mode":"hook-json","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\\ud800\",\"x\":\"\\ud800\"}}","switch":"0"}
+{"id":"unit-wrong-tool","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\\ud800\",\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"id":"unit-wrong-input","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":\"\\udfff\"}"}
+{"id":"unit-last-stops","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"\\u0063ommand\":\"\\udfff\"}}"}
+{"id":"unit-array","mode":"hook-silent","stdin":"[\"\\uDc00\",\"\\uD800\",NaN]"}
+{"id":"unit-string","mode":"hook-silent","stdin":"\"\\ud800\""}
+{"id":"unit-bad-low","mode":"hook-silent","stdin":"\"\\uDFC\""}
+{"id":"unit-bad-high","mode":"hook-silent","stdin":"\"\\uD8ZZ\""}
+{"id":"unit-bad-tilde","mode":"hook-silent","stdin":"\"\\~\""}
+{"id":"unit-bad-suffix","mode":"hook-silent","stdin":"\"\\ud800\\uDC\""}
+{"id":"unit-bad-bare","mode":"hook-silent","stdin":"\\uD900"}
+{"id":"unit-bad-quote","mode":"hook-silent","stdin":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"\\ud800}}"}
+{"id":"unit-bad-loser","mode":"hook-silent","stdin":"{\"x\":\"\\ud800\\uXX00\",\"x\":1,\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"hex":"ff","id":"utf-bare","mode":"hook-silent"}
+{"hex":"ff","id":"utf-string","left":"\"","mode":"hook-silent","right":"\""}
+{"hex":"ff","id":"utf-obj","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"","mode":"hook-bytes","n":0,"right":"\"}}"}
+{"hex":"61c2ffe6b0b4edb08080c241","id":"utf-neighbors","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"","mode":"hook-bytes","n":0,"right":"\"}}"}
+{"hex":"80","id":"utf-surrogate","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"\\ud800","mode":"hook-bytes","n":0,"right":"\"}}"}
+{"hex":"ff","id":"utf-bad-escape","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"\\","mode":"hook-silent","right":"\"}}"}
+{"hex":"00","id":"utf-nul","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"","mode":"hook-silent","right":"\"}}"}
+{"hex":"efbbbf","id":"utf-bom","mode":"hook-silent","right":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"}}"}
+{"hex":"80","id":"utf-command","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f","mode":"hook-bytes","right":"\"}}"}
+{"close":"]","core":"null","id":"depth-before","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-json","n":130773,"open":"[","right":"}"}
+{"close":"]","core":"null","id":"depth-at","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-json","n":130774,"open":"[","right":"}"}
+{"close":"]","core":"null","id":"depth-plus-two","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-silent","n":130776,"open":"[","right":"}"}
+{"close":"]","core":"null","id":"depth-at-zero","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-json","n":130774,"open":"[","right":"}","switch":"0"}
+{"close":"]","core":"null","id":"depth-after-zero","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-silent","n":130775,"open":"[","right":"}","switch":"0"}
+{"close":"]","core":"null","id":"depth-at-empty","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-json","n":130774,"open":"[","right":"}","switch":""}
+{"close":"]","core":"null","id":"depth-after-empty","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-silent","n":130775,"open":"[","right":"}","switch":""}
+{"close":"]","core":"0","id":"depth-root-before","mode":"hook-silent","n":130774,"open":"["}
+{"close":"]","core":"0","id":"depth-root-at","mode":"hook-silent","n":130775,"open":"["}
+{"close":"]","core":"0","id":"depth-root-plus-two","mode":"hook-silent","n":130777,"open":"["}
+{"close":"]","core":"0","id":"depth-large","mode":"hook-silent","n":262144,"open":"["}
+{"close":"]","core":"null","id":"depth-at-one","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-json","n":130774,"open":"[","right":"}","switch":"1"}
+{"close":"]","core":"null","id":"depth-after-one","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"drop\":","mode":"hook-silent","n":130775,"open":"[","right":"}","switch":"1"}
+{"close":"]","core":"null","id":"depth-cmd-wrong","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":","mode":"hook-silent","n":130774,"open":"[","right":"}}"}
+{"close":"]","core":"0","id":"nest509","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":509,"open":"[","right":"}}"}
+{"close":"]","core":"null","id":"nest510","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":510,"open":"[","right":"}}"}
+{"close":"]","core":"true","id":"nest511","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":511,"open":"[","right":"}}"}
+{"close":"]","core":"-0","id":"nest512","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":512,"open":"[","right":"}}"}
+{"close":"]","core":"1e500","id":"nest513","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":513,"open":"[","right":"}}"}
+{"close":"]","core":"\"\\uD800\"","id":"nest1022","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":1022,"open":"[","right":"}}"}
+{"close":"]","core":"1e-6","id":"nest1023","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":1023,"open":"[","right":"}}"}
+{"close":"  ]","core":"{\"v\":1,\"\\u0076\":[NaN,\"~X0\"]}","id":"nest1024","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":1024,"open":"[  ","right":"}}"}
+{"close":"}","core":"\"abc\"","id":"nest-objects","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":729,"open":"{\"[\":","right":"}}"}
+{"close":"}]","core":"{\"~X0\":null}","id":"nest-mixed","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":566,"open":"[{\"x\":","right":"}}"}
+{"close":",2]","core":"\"x\"","id":"nest-parent","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":516,"open":"[","right":"}}"}
+{"close":"]","core":"{\"command\":NaN}","id":"nest-discard","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"v\":","mode":"hook-json","n":900,"open":"[","right":",\"command\":\"grep x f\",\"v\":2}}"}
+{"close":"]","core":"42","id":"nest-trailing","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"x\":","mode":"hook-silent","n":911,"open":"[","right":"}x"}
+{"close":"]","core":"NaN,","id":"nest-invalid-child","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"x\":","mode":"hook-silent","n":699,"open":"[","right":"}"}
+{"close":"]","core":"0","id":"nest-bad-key","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"x\":{","mode":"hook-silent","n":780,"open":"[","right":":2}}"}
+{"close":"]","core":"null","id":"nest-missing-close","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-silent","n":1100,"open":"[","right":"}"}
+{"close":"]","core":"\"grep x f\"","id":"nest-wrong-cmd","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":","mode":"hook-silent","n":930,"open":"[","right":"}}"}
+{"close":"]","core":"1","id":"nest-root-513","mode":"hook-silent","n":513,"open":"["}
+{"close":"]","core":"0","id":"nest-output-large","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":16384,"open":"[","right":"}}"}
+{"id":"digits-before","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":4299,"open":"9","right":"}}"}
+{"id":"digits-at","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":-","mode":"hook-bytes","n":4300,"open":"1","right":"}}"}
+{"id":"digits-after","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-silent","n":4301,"open":"1","right":"}}"}
+{"id":"digits-loser","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-silent","n":4301,"open":"1","right":",\"v\":true}}"}
+{"id":"digits-fraction","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":1.","mode":"hook-bytes","n":4301,"open":"0","right":"}}"}
+{"id":"digits-exponent","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":-1e","mode":"hook-bytes","n":4301,"open":"1","right":"}}"}
+{"core":"e-4300","id":"digits-mantissa","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-bytes","n":4301,"open":"1","right":"}}"}
+{"id":"digits-root","mode":"hook-silent","n":4300,"open":"1"}
+{"id":"digits-after-root","mode":"hook-silent","n":4301,"open":"1"}
+{"id":"digits-string","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"","mode":"hook-bytes","n":4301,"open":"2","right":"\"}}"}
+{"id":"digits-invalid","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":","mode":"hook-silent","n":4300,"open":"0","right":"}}"}
+{"id":"reply-65535","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"","mode":"hook-bytes","n":65247,"open":"x","right":"\"}}"}
+{"id":"reply-65536","left":"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\",\"v\":\"","mode":"hook-bytes","n":65248,"open":"x","right":"\"}}"}

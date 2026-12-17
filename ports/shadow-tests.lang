@@ -40,3 +40,34 @@ def missingText : Option Text := none
 def argText : List Bytes -> Nat -> Option Text := fun (args : List Bytes) (i : Nat) => option missingText bytesToText (listGet args i)
 
 def main : Entry := entryOf 262144 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (die "need shadow exe") (fun (sh : Text) => option (die "need atg exe") (fun (atg : Text) => option (die "need scratch dir") (tests sh atg) (argText args 2)) (argText args 1)) (argText args 0))) onInt
+
+-- The observer compares the same request on two fixed commands.
+-- It cannot write to either output stream of the original hook.
+def auditShape : Text -> Text -> Text -> Bool := fun (kind t at : Text) => boolAnd (option false (fun (n : Int) => boolAnd (intLe 0 n) (textEq at (intToText n))) (textToInt at)) (textEq t "\{\"at\":\"{at}\",\"kind\":\"start\"}\n\{\"at\":\"{at}\",\"kind\":\"{kind}\"}\n")
+
+def auditPair : Text -> Text -> Bool := fun (kind t : Text) => option false (fun (line : Text) => resultCase JsonErr Json Bool (fun (_ : JsonErr) => false) (fun (j : Json) => option false (fun (a : Json) => option false (auditShape kind t) (jsonAsText a)) (jsonField j "at")) (jsonParse line)) (listGet (textLines t) 0)
+
+def auditLog : Bytes -> Text -> Script ExitCode -> Script ExitCode := fun (path : Bytes) (kind : Text) (next : Script ExitCode) => option (die "observer path") (fun (fp : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead fp 2048) (fun (r : Capped FsErr Bytes) => fold (fun (b : Bytes) => boolIf (option false (auditPair kind) (bytesToText b)) next (die "observer log for {kind}")) (die "observer log over cap") (fun (_ : FsErr) => die "missing record for {kind}") r)) (fsPath path)
+
+def auditQuiet : List Bytes -> Bytes -> Script ExitCode -> Script ExitCode := fun (cmd : List Bytes) (raw : Bytes) (next : Script ExitCode) => option (die "observer spec") (fun (sp : CmdSpec) => scriptBind ProcResult ExitCode (procRun sp raw) (fun (r : ProcResult) => fold (fun (rc : Nat) (out err : Bytes) => boolIf (boolAnd (natEqB rc 0) (boolAnd (bytesEq out b"") (bytesEq err b""))) next (die "observer affected reply")) (fun (_ : Nat) (_ _ : Bytes) => die "observer signal") (fun (_ : FsErr) => die "observer spawn") (fun (_ _ : Bytes) => die "observer timeout") (die "observer over cap") r)) (cmdSpec cmd tenSec 4096 4096)
+
+def auditCase : Bytes -> Text -> Text -> Text -> Bytes -> List Bytes -> Bytes -> Script ExitCode -> Script ExitCode := fun (obs : Bytes) (td name want : Text) (exe : Bytes) (old : List Bytes) (raw : Bytes) (next : Script ExitCode) => (fun (path : Bytes) => auditQuiet (listAppend [obs, path, exe] old) raw (auditLog path want next)) (textToBytes "{td}/{name}.jsonl")
+
+def auditBash : Bytes := b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"grep x f\"},\"session_id\":\"private\"}"
+
+def auditDone : Script ExitCode := scriptBind (Result StdioErr Unit) ExitCode (writeStdout b"observer tests 12/12 passed\n") (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r))
+
+def auditRestore : Text -> Script ExitCode -> Script ExitCode := fun (label : Text) => runShadowCase label [b"/bin/echo", oldMarkerArg] markerIn 0 oldMarkerJson
+
+def auditFaults : Bytes -> Text -> Bytes -> Script ExitCode := fun (obs : Bytes) (td : Text) (agent : Bytes) => auditCase obs td "new" "new-spawn" b"/no-such-observer-new" (cons agent nil) minimalIn (auditCase obs td "old" "old-spawn" agent [b"/no-such-observer-old"] minimalIn (auditCase obs td "exit" "old-exit" agent [b"/usr/bin/false"] minimalIn (auditCase obs td "invalid" "unverified-input" agent [b"/usr/bin/true"] b"private" (auditQuiet [obs, textToBytes "{td}/missing/bad.jsonl", agent, agent] minimalIn (auditRestore "after" auditDone)))))
+
+def auditCases : Bytes -> Bytes -> Bytes -> Text -> Script ExitCode := fun (obs agent hook : Bytes) (td : Text) => auditRestore "before" (auditCase obs td "agent" "match" agent [b"/usr/bin/true"] minimalIn (auditCase obs td "marker" "match" agent [b"/bin/echo", oldMarkerArg] markerIn (auditCase obs td "bash" "match" hook (cons hook nil) auditBash (auditCase obs td "bash-diff" "stdout-mismatch" hook [b"/usr/bin/true"] auditBash (auditCase obs td "agent-diff" "stdout-mismatch" agent [b"/bin/echo", oldMismatchArg] markerIn (auditFaults obs td agent))))))
+
+def auditTemp : Bytes -> Bytes -> Bytes -> Script ExitCode := fun (obs agent hook : Bytes) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "observer temporary directory") (fun (p : FsPath) => option (die "observer encoding") (auditCases obs agent hook) (bytesToText (fsPathBytes p))) r)
+
+def observeTests : Entry := entryOf 262144 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (die "need observer") (fun (obs : Bytes) => option (die "need agent hook") (fun (agent : Bytes) => option (die "need Bash hook") (auditTemp obs agent) (listGet args 2)) (listGet args 1)) (listGet args 0))) onInt
+
+-- Each fixture invocation must produce exactly two canonical lines.
+-- Reject a missing or duplicate line, a mismatched time, a changed
+-- result, an extra field or text after the second LF.
+def lawObservedLog : Path (List Bool) ((fun (a b : Text) => map (auditPair "match") ["{a}{b}", a, b, "{a}{b}{b}", "{b}{a}", "{a}{textReplace "12" "13" b}", "{a}{textReplace "match" "fault" b}", "{a}{textReplace "}" ",\"payload\":\"private\"}" b}", "{a}{b}\n", "{a}{textTrim b}"]) "\{\"at\":\"12\",\"kind\":\"start\"}\n" "\{\"at\":\"12\",\"kind\":\"match\"}\n") [true, false, false, false, false, false, false, false, false, false] := refl

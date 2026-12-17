@@ -44,7 +44,7 @@ All verbs are in `build/langc` (`src/main.c`):
 - `langc [--db PATH] rename OLD NEW` and `langc [--db PATH] export DIR`: repoint one name, or write text views of the database.
 - `langc run PROG NAME [ARGS...]` and `langc --db PATH run NAME [ARGS...]`: run a checked `Entry` or `Serve`. The exit code of the process is the `ExitCode` of the script.
 - `langc build PROG NAME -o OUT [--c99]` and `langc --db PATH build NAME -o OUT [--c99]`: compile a checked `Entry` or `Serve` to a standalone native executable, or to standalone C99 with `--c99`.
-- `langc [--db PATH] mcp`: serves the Model Context Protocol on stdio with 9 tools, which are the 8 `query` forms and `check` (`docs/MCP.md`).
+- `langc [--db PATH] mcp` serves 11 tools on stdio. Use the 8 `query` forms, `check`, `check_json` and `fmt` (`docs/MCP.md`). Send one `source` string of at most 1 MiB to each source tool. `check_json` returns the CLI `errand-check-v1` line. Compare the canonical text from `fmt` with your input. These tools do not write files.
 
 ## Diagnostics
 

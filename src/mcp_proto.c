@@ -83,7 +83,7 @@ static const char *const MCP_PROTO_VERSIONS[] = {
 
 #define MCP_PROTO_VERSION_COUNT (sizeof(MCP_PROTO_VERSIONS) / sizeof(MCP_PROTO_VERSIONS[0]))
 
-/* Fixed order of the 9 tools (docs/MCP.md section 5). */
+/* Keep this table in the same order as the tool IDs in mcp_proto.h. */
 static const McpToolSpec MCP_TOOLS[MCP_TOOL_COUNT] = {
   {
     "name", 4u, "name", 4u,
@@ -120,8 +120,20 @@ static const McpToolSpec MCP_TOOLS[MCP_TOOL_COUNT] = {
   {
     "check", 5u, "source", 6u,
     "Parse and type-check an errand-lang program and report entry and serve bounds."
+  },
+  {
+    "check_json", 10u, "source", 6u,
+    "Check an errand-lang program and return one errand-check-v1 JSON line."
+  },
+  {
+    "fmt", 3u, "source", 6u,
+    "Return the canonical text of an errand-lang program."
   }
 };
+
+int mcp_tool_is_query(int tool) {
+  return tool >= MCP_TOOL_NAME && tool <= MCP_TOOL_FIND_BY_SIGNATURE;
+}
 
 /* Static JSON-RPC error lines used when no id applies or on host OOM. */
 static const char MCP_ERR_PARSE[] =

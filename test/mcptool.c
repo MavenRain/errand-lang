@@ -1,10 +1,15 @@
-/* Slice S7 U6: unit and framing harness for src/mcp_proto.c. */
+/* MCP protocol, framing and CLI parity checks. */
+#define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
 #include "mcp_proto.h"
 #include "front/json.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static int g_total = 0;
 static int g_passed = 0;
@@ -474,7 +479,9 @@ static void test_methods_and_tools(McpServer *s, FakeCtx *fc) {
       "{\"name\":\"callers\",\"description\":\"List direct 1-hop named callers of a definition (name or 64-character hex hash).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"],\"additionalProperties\":false}},"
       "{\"name\":\"type\",\"description\":\"Print the type and type hash of a definition (name or 64-character hex hash).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"],\"additionalProperties\":false}},"
       "{\"name\":\"find_by_signature\",\"description\":\"Find named term definitions whose normalized type hash matches an errand-lang type expression.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"signature\":{\"type\":\"string\"}},\"required\":[\"signature\"],\"additionalProperties\":false}},"
-      "{\"name\":\"check\",\"description\":\"Parse and type-check an errand-lang program and report entry and serve bounds.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"],\"additionalProperties\":false}}"
+      "{\"name\":\"check\",\"description\":\"Parse and type-check an errand-lang program and report entry and serve bounds.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"],\"additionalProperties\":false}},"
+      "{\"name\":\"check_json\",\"description\":\"Check an errand-lang program and return one errand-check-v1 JSON line.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"],\"additionalProperties\":false}},"
+      "{\"name\":\"fmt\",\"description\":\"Return the canonical text of an errand-lang program.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"],\"additionalProperties\":false}}"
       "]}}";
     chk_handle(s, "tools_list_exact",
                "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/list\"}",
@@ -489,7 +496,15 @@ static void test_methods_and_tools(McpServer *s, FakeCtx *fc) {
                "{\"jsonrpc\":\"2.0\",\"id\":31,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
   }
 
-  /* Every one of the 9 tools with valid single argument. */
+  /* Only the first eight tools may index the table of query forms. */
+  chk_true("query_dispatch_bounds",
+           !mcp_tool_is_query(-1) && mcp_tool_is_query(MCP_TOOL_NAME) &&
+           mcp_tool_is_query(MCP_TOOL_FIND_BY_SIGNATURE) &&
+           !mcp_tool_is_query(MCP_TOOL_CHECK) &&
+           !mcp_tool_is_query(MCP_TOOL_CHECK_JSON) &&
+           !mcp_tool_is_query(MCP_TOOL_FMT) &&
+           !mcp_tool_is_query(MCP_TOOL_COUNT));
+  /* Every tool with one valid argument. */
   {
     static const struct {
       int idx;
@@ -505,7 +520,9 @@ static void test_methods_and_tools(McpServer *s, FakeCtx *fc) {
       {MCP_TOOL_CALLERS, "callers", "target", "baz"},
       {MCP_TOOL_TYPE, "type", "target", "qux"},
       {MCP_TOOL_FIND_BY_SIGNATURE, "find_by_signature", "signature", "Nat -> Nat"},
-      {MCP_TOOL_CHECK, "check", "source", "def x : Nat := 1"}
+      {MCP_TOOL_CHECK, "check", "source", "def x : Nat := 1"},
+      {MCP_TOOL_CHECK_JSON, "check_json", "source", "def y : Nat := 2"},
+      {MCP_TOOL_FMT, "fmt", "source", "def z : Nat := 3"}
     };
     int i;
     for (i = 0; i < MCP_TOOL_COUNT; i++) {
@@ -555,6 +572,21 @@ static void test_methods_and_tools(McpServer *s, FakeCtx *fc) {
   chk_handle(s, "call_empty_args",
              "{\"jsonrpc\":\"2.0\",\"id\":69,\"method\":\"tools/call\",\"params\":{\"name\":\"name\",\"arguments\":{}}}",
              "{\"jsonrpc\":\"2.0\",\"id\":69,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+  chk_handle(s, "call_check_json_path",
+             "{\"jsonrpc\":\"2.0\",\"id\":110,\"method\":\"tools/call\",\"params\":{\"name\":\"check_json\",\"arguments\":{\"path\":\"a.lang\"}}}",
+             "{\"jsonrpc\":\"2.0\",\"id\":110,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+  chk_handle(s, "call_check_json_type",
+             "{\"jsonrpc\":\"2.0\",\"id\":111,\"method\":\"tools/call\",\"params\":{\"name\":\"check_json\",\"arguments\":{\"source\":123}}}",
+             "{\"jsonrpc\":\"2.0\",\"id\":111,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+  chk_handle(s, "call_fmt_extra",
+             "{\"jsonrpc\":\"2.0\",\"id\":112,\"method\":\"tools/call\",\"params\":{\"name\":\"fmt\",\"arguments\":{\"source\":\"\",\"check\":true}}}",
+             "{\"jsonrpc\":\"2.0\",\"id\":112,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+  chk_handle(s, "call_fmt_type",
+             "{\"jsonrpc\":\"2.0\",\"id\":113,\"method\":\"tools/call\",\"params\":{\"name\":\"fmt\",\"arguments\":{\"source\":null}}}",
+             "{\"jsonrpc\":\"2.0\",\"id\":113,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
+  chk_handle(s, "call_fmt_check",
+             "{\"jsonrpc\":\"2.0\",\"id\":114,\"method\":\"tools/call\",\"params\":{\"name\":\"fmt_check\",\"arguments\":{\"source\":\"\"}}}",
+             "{\"jsonrpc\":\"2.0\",\"id\":114,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
   chk_handle(s, "call_wrong_arg_key",
              "{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"tools/call\",\"params\":{\"name\":\"refs\",\"arguments\":{\"name\":\"abcd\"}}}",
              "{\"jsonrpc\":\"2.0\",\"id\":70,\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}");
@@ -875,10 +907,156 @@ static void test_long_sequence(void) {
   mcp_server_free(&srv);
 }
 
-int main(void) {
+/* Run the real CLI in a fresh directory. Give both commands the same
+   name for the source. The MCP server must not open a database. */
+static int source_run(const char *langc, const char *dir, const char *tool,
+                      FILE *in, FILE *out, FILE *err) {
+  pid_t child, done;
+  int status = 0;
+  if (fflush(in) != 0 || fseek(in, 0L, SEEK_SET) != 0) return -1;
+  child = fork();
+  if (child == 0) {
+    if (chdir(dir) != 0 ||
+        dup2(fileno(in), STDIN_FILENO) < 0 ||
+        dup2(fileno(out), STDOUT_FILENO) < 0 ||
+        dup2(fileno(err), STDERR_FILENO) < 0) _exit(127);
+    if (tool == NULL)
+      execl(langc, "langc", "--db", "missing.db", "mcp", (char *)NULL);
+    else if (strcmp(tool, "check_json") == 0)
+      execl(langc, "langc", "check", "--json", "source.lang", (char *)NULL);
+    else
+      execl(langc, "langc", "fmt", "source.lang", (char *)NULL);
+    _exit(127);
+  }
+  if (child < 0) return -1;
+  do {
+    done = waitpid(child, &status, 0);
+  } while (done < 0 && errno == EINTR);
+  return done == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static int source_quote(FILE *f, const char *text, size_t len) {
+  size_t n = json_quoted_len(text, len);
+  char *quoted = (char *)malloc(n);
+  int ok;
+  if (quoted == NULL) return 0;
+  json_quote(text, len, quoted);
+  ok = fwrite(quoted, 1u, n, f) == n;
+  free(quoted);
+  return ok;
+}
+
+/* Compare a complete response, including LF and the absence of extra
+   fields. For fmt errors the CLI writes the diagnostic to stderr. */
+static int source_case(const char *langc, const char *dir, const char *file,
+                       const char *tool, const char *src, size_t len, int expected) {
+  FILE *input = tmpfile(), *out = tmpfile(), *err = tmpfile();
+  FILE *want = tmpfile(), *reply = tmpfile(), *noise = tmpfile();
+  FILE *f = NULL;
+  char *data = NULL, *actual = NULL, *text = NULL, *source = NULL;
+  size_t n = 0u, size = 0u, bytes = 0u, after = 0u;
+  int rc, ok = 0;
+  if (!input || !out || !err || !want || !reply || !noise) goto done;
+  f = fopen(file, "wb");
+  if (!f || fwrite(src, 1u, len, f) != len) goto done;
+  rc = fclose(f);
+  f = NULL;
+  if (rc != 0) goto done;
+  rc = source_run(langc, dir, tool, input, out, err);
+  if (rc != expected) goto done;
+  text = read_stream_all(rc && strcmp(tool, "fmt") == 0 ? err : out, &n);
+  if (!text || (rc && n == 0u)) goto done;
+  if (fprintf(input, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
+              "\"params\":{\"name\":\"%s\",\"arguments\":{\"source\":", tool) < 0 ||
+      !source_quote(input, src, len) || fputs("}}}\n", input) < 0) goto done;
+  if (fputs("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":["
+            "{\"type\":\"text\",\"text\":", want) < 0 ||
+      !source_quote(want, text, n) ||
+      fputs(rc ? "}],\"isError\":true}}\n" : "}]}}\n", want) < 0) goto done;
+  if (source_run(langc, dir, NULL, input, reply, noise) != 0 ||
+      fseek(noise, 0L, SEEK_END) != 0 || ftell(noise) != 0L) goto done;
+  data = read_stream_all(want, &size);
+  actual = read_stream_all(reply, &bytes);
+  f = fopen(file, "rb");
+  if (!f) goto done;
+  source = read_stream_all(f, &after);
+  ok = source && after == len && memcmp(source, src, len) == 0 &&
+       data && actual && size == bytes && memcmp(data, actual, size) == 0;
+done:
+  free(data);
+  free(actual);
+  free(text);
+  free(source);
+  if (f) fclose(f);
+  if (input) fclose(input);
+  if (out) fclose(out);
+  if (err) fclose(err);
+  if (want) fclose(want);
+  if (reply) fclose(reply);
+  if (noise) fclose(noise);
+  return ok;
+}
+
+static void test_inline(const char *temp) {
+  static const char *const tools[] = {"check_json", "fmt"};
+  static const struct {
+    const char *label;
+    const char *src;
+    size_t len;
+    int rc[2];
+  } cases[] = {
+    {"empty", "", 0u, {0, 0}},
+    {"spacing", "def  x : Nat  := 1\n", 0u, {0, 0}},
+    {"name", "def x : Nat := absent\n", 0u, {1, 0}},
+    {"type", "def x : Nat := true\n", 0u, {1, 0}},
+    {"parse", "def x : Nat :=\n", 0u, {1, 1}},
+    {"nul", "\0abc", 4u, {1, 1}},
+    {"quote", "def q : Text := \"\\\"\\n\"\n", 0u, {0, 0}}
+  };
+  static const char start[] = "def x : Text := \"\xc3\xa9\"\n";
+  size_t cap = 1048576u, i, j;
+  char cwd[4096], langc[4128], dir[4096], file[4128], label[80];
+  char *big;
+  int n = snprintf(dir, sizeof(dir), "%s/mcp-src.XXXXXX", temp);
+  int ready = n > 0 && (size_t)n < sizeof(dir) &&
+              getcwd(cwd, sizeof(cwd)) != NULL && mkdtemp(dir) != NULL;
+  chk_true("source_dir", ready);
+  if (!ready) return;
+  snprintf(langc, sizeof(langc), "%s/build/langc", cwd);
+  snprintf(file, sizeof(file), "%s/source.lang", dir);
+  big = (char *)malloc(cap + 1u);
+  chk_true("source_alloc", big != NULL);
+  if (big) {
+    memset(big, ' ', cap + 1u);
+    memcpy(big, start, sizeof(start) - 1u);
+  }
+  for (i = 0u; i < sizeof(tools) / sizeof(tools[0]); i++) {
+    for (j = 0u; j < sizeof(cases) / sizeof(cases[0]); j++) {
+      size_t len = cases[j].len ? cases[j].len : strlen(cases[j].src);
+      snprintf(label, sizeof(label), "%s_cli_%s", tools[i], cases[j].label);
+      chk_true(label, source_case(langc, dir, file, tools[i], cases[j].src,
+                                  len, cases[j].rc[i]));
+    }
+    snprintf(label, sizeof(label), "%s_cli_exact", tools[i]);
+    chk_true(label, big && source_case(langc, dir, file, tools[i], big, cap, 0));
+    snprintf(label, sizeof(label), "%s_cli_over", tools[i]);
+    chk_true(label, big && source_case(langc, dir, file, tools[i], big, cap + 1u, 2));
+  }
+  free(big);
+  /* Any database or other file prevents removal of this directory. */
+  chk_true("source_no_db", unlink(file) == 0 && rmdir(dir) == 0);
+}
+
+int main(int argc, char **argv) {
   FakeCtx fc;
   McpConfig cfg;
   McpServer srv;
+  int inline_run = argc == 3 && strcmp(argv[1], "--inline") == 0;
+
+  if (argc != 1 && !inline_run) {
+    fprintf(stderr, "usage: mcptool [--inline FILE]\n");
+    return 2;
+  }
 
   memset(&fc, 0, sizeof(fc));
   cfg.tool = fake_tool;
@@ -894,6 +1072,8 @@ int main(void) {
   mcp_server_free(&srv);
 
   test_long_sequence();
+  if (inline_run)
+    test_inline(argv[2]);
 
   printf("mcptool: %d/%d checks passed\n", g_passed, g_total);
   return g_passed == g_total ? 0 : 1;

@@ -1,0 +1,51 @@
+-- Claude Code PreToolUse for Write. A decision contains only the
+-- candidate path and a session digest. Never store the request.
+def Target : Type 0 := Prod FsPath Sha256Digest
+
+def field : Json -> Text -> Option Text := fun (obj : Json) (key : Text) => bind (jsonField obj key) (fun (v : Json) => jsonAsText v)
+
+def absolute : Bytes -> Option FsPath := fun (b : Bytes) => boolIf (bytesEq (bytesSlice b 0 1) b"/") (fsPath b) none
+
+def resolve : Json -> Text -> Option FsPath := fun (obj : Json) (s : Text) => boolIf (textStartsWith "/" s) (fsPath (textToBytes s)) (bind (field obj "cwd") (fun (dir : Text) => bind (absolute (textToBytes dir)) (fun (d : FsPath) => bind (fsPath (textToBytes s)) (fsPathJoin d))))
+
+def writeTarget : Json -> Text -> Text -> Option Target := fun (obj : Json) (sid path : Text) => boolIf (boolAnd (boolNot (textEq (textTrim sid) "")) (boolOr (textEndsWith ".py" path) (textEndsWith ".sh" path))) (map (fun (p : FsPath) => pair p (sha256 (textToBytes sid))) (resolve obj path)) none
+
+def request : Json -> Option Target := fun (obj : Json) => bind (field obj "tool_name") (fun (tool : Text) => boolIf (textEq tool "Write") (bind (field obj "session_id") (fun (sid : Text) => bind (jsonField obj "tool_input") (fun (input : Json) => bind (field input "file_path") (writeTarget obj sid)))) none)
+
+def target : Bytes -> Option Target := fun (raw : Bytes) => bind (bytesToText raw) (fun (s : Text) => resultCase JsonErr Json (Option Target) (fun (_ : JsonErr) => none) request (jsonParse s))
+
+def disabled : Option Bytes -> Bool := fun (value : Option Bytes) => option false (fun (s : Bytes) => bytesEq s b"1") value
+
+def absent : FsErr -> Bool := fun (e : FsErr) => fold true false false false false false false false false false false (fun (_ : Nat) => false) e
+
+def message : Text := "For a new script, consider errand-lang. See the errand-lang skill and run langc check --json on the source."
+
+def nudge : Bytes := textToBytes "{jsonPrint (jsonObject (mapInsert mapEmpty "hookSpecificOutput" (jsonObject (mapInsert (mapInsert mapEmpty "hookEventName" (jsonText "PreToolUse")) "additionalContext" (jsonText message)))))}\n"
+
+def lawNewTarget : Path (List (Option (Prod FsPath Sha256Digest))) (map target [b"{\"tool_name\":\"Write\",\"session_id\":\"s\",\"tool_input\":{\"file_path\":\"/w/new.sh\"}}", b"{\"tool_name\":\"Write\",\"cwd\":\"/w\",\"session_id\":\"s\",\"tool_input\":{\"file_path\":\"new.py\"}}", b"{\"tool_name\":\"Write\",\"session_id\":\"s\",\"tool_input\":{\"file_path\":\"/w/new.sh.bak\"}}", b"{\"tool_name\":\"Edit\",\"session_id\":\"s\",\"tool_input\":{\"file_path\":\"/w/new.sh\"}}", b"{\"tool_name\":\"Write\",\"session_id\":\"\",\"tool_input\":{\"file_path\":\"/w/new.sh\"}}", b"{\"tool_name\":\"Write\",\"session_id\":\"s\",\"tool_input\":{\"file_path\":\"new.py\"}}", b"null", b"\xff"]) [map (fun (p : FsPath) => pair p (sha256 b"s")) (fsPath b"/w/new.sh"), map (fun (p : FsPath) => pair p (sha256 b"s")) (fsPath b"/w/new.py"), none, none, none, none, none, none] := refl
+
+def lawDisable : Path (List Bool) (map disabled [none, some b"0", some b"1", some b" 1", some b"yes"]) [false, false, true, false, false] := refl
+
+def lawMissing : Path (List Bool) (map absent [fsNotFound, fsPermission, fsNotDir, fsIsDir, fsExists, fsNotEmpty, fsNoSpace, fsCrossDevice, fsNameTooLong, fsIo, fsLimit, fsOther 2]) [true, false, false, false, false, false, false, false, false, false, false, false] := refl
+
+def lawNudge : Path Bytes nudge b"{\"hookSpecificOutput\":{\"additionalContext\":\"For a new script, consider errand-lang. See the errand-lang skill and run langc check --json on the source.\",\"hookEventName\":\"PreToolUse\"}}\n" := refl
+def quiet : Script ExitCode := scriptPure ExitCode (exitCodeOf 0)
+
+def leaf : FsPath -> Bytes -> Option FsPath := fun (d : FsPath) (b : Bytes) => bind (fsPath b) (fsPathJoin d)
+
+-- Only one mkdir can create this session marker. A concurrent writer,
+-- a repeated request or a storage error gets no message.
+def claim : FsPath -> Sha256Digest -> Script ExitCode := fun (d : FsPath) (sid : Sha256Digest) => option quiet (fun (p : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsMkdir p false) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script ExitCode) (fun (_ : FsErr) => quiet) (fun (_ : Unit) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout nudge) (fun (_ : Result StdioErr Unit) => quiet)) r)) (leaf d (textToBytes (hexEncode (sha256ToBytes sid))))
+
+def checkDirectory : FsPath -> (FsPath -> Script ExitCode) -> Script ExitCode := fun (d : FsPath) (k : FsPath -> Script ExitCode) => scriptBind (Result FsErr FsStat) ExitCode (fsStat d false) (fun (r : Result FsErr FsStat) => resultCase FsErr FsStat (Script ExitCode) (fun (_ : FsErr) => quiet) (fun (st : FsStat) => boolIf (fold false true false false (fsStatKind st)) k (fun (_ : FsPath) => quiet) d) r)
+
+def sessions : Sha256Digest -> FsPath -> Script ExitCode := fun (sid : Sha256Digest) (d : FsPath) => option quiet (fun (cache : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsMkdir cache false) (fun (_ : Result FsErr Unit) => checkDirectory cache (fun (dir : FsPath) => claim dir sid))) (leaf d b"errand-nudges")
+
+def once : Sha256Digest -> Script ExitCode := fun (sid : Sha256Digest) => scriptBind (Option Bytes) ExitCode (env b"HOME") (fun (home : Option Bytes) => option quiet (fun (d : FsPath) => checkDirectory d (sessions sid)) (bind (bind home absolute) (fun (root : FsPath) => leaf root b".claude")))
+
+-- Do not follow a final symlink, including a dangling one.
+def inspect : Target -> Script ExitCode := fun (item : Target) => scriptBind (Result FsErr FsStat) ExitCode (fsStat (first item) false) (fun (r : Result FsErr FsStat) => resultCase FsErr FsStat (Script ExitCode) (fun (e : FsErr) => boolIf (absent e) once (fun (_ : Sha256Digest) => quiet) (second item)) (fun (_ : FsStat) => quiet) r)
+
+def handle : Capped StdioErr Bytes -> Script ExitCode := fun (input : Capped StdioErr Bytes) => fold (fun (raw : Bytes) => option quiet inspect (target raw)) quiet (fun (_ : StdioErr) => quiet) input
+
+def main : Entry := entryOf 16777216 0 (scriptBind (Option Bytes) ExitCode (env b"CLAUDE_ERRAND_LANG_NUDGE_DISABLE") (fun (flag : Option Bytes) => boolIf (disabled flag) quiet (scriptBind (Capped StdioErr Bytes) ExitCode (readStdin 8388608) handle))) (fun (_ : Interrupt) => quiet)

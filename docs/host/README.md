@@ -266,10 +266,10 @@ how to replace the sample domain.
 | `kit-only refusals: 14 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
 | `time hint: 1 checked` | a `REFUSE_TIME` refusal names the op-count form (`len r`, an `OpPos`) |
 | `evals: 110 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
-| `b-group evals: 19 files, 290 vectors, 12 abi checked` | all S4 B-group vectors and ABI checks pass in `langc eval` |
-| `native eval: 449 checked, 403 parity, 46 kan, 0 defer, 0 mismatches` | Value-model C99 matches `langc eval` across eval (110), u5 (23), b-group (290), abi (12), spine (10) and u8 red-guards (4), with 46 Kan refusals pinned in `test/native/refuse.txt` |
-| `native ub: 375 modules, 0 violations` | `build/ubtool` accepts all 375 native eval C99 modules |
-| `native ubsan: 375 modules, 0 reports` | strict UBSan passes on all 375 native eval modules |
+| `b-group evals: 19 files, 293 vectors, 12 abi checked` | All B-group vectors and ABI checks pass in `langc eval` |
+| `native eval: 452 checked, 406 parity, 46 kan, 0 defer, 0 mismatches` | Value-model C99 matches `langc eval` across eval (110), u5 (23), b-group (293), abi (12), spine (10) and u8 red-guards (4), with 46 Kan refusals in `test/native/refuse.txt` |
+| `native ub: 378 modules, 0 violations` | `build/ubtool` accepts all 378 native eval C99 modules |
+| `native ubsan: 378 modules, 0 reports` | Strict UBSan passes on all 378 native eval modules |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a working native executable |
 | `ir: 34 lowered` | `langc ir` lowers each `examples/*.lang` file and matches `abi` entries |
 | `ir refusals: 48 checked` | `langc --kit ir` refuses each `test/ir/` refusal file with its expected code |
@@ -294,12 +294,20 @@ how to replace the sample domain.
 | `rt archive: librt.a + librt-fault.a ok` | ELF runtime archives verified (`check-rt-nm` + `langc build` smoke) |
 | `db run/build: 32/32 checks passed` | `--db PATH run` and `--db PATH build` (`Entry` and `Serve`, names, >= 4 hex prefixes, unnamed closures, refusals, UB scans) |
 | `serve (S7 U4/U5): 27/27 checks passed` | `Serve` streaming frames, per-step reclaim, flat RSS and refusals |
-| `mcptool: 256/256 checks passed` | TinyCC-built MCP JSON-RPC 2.0 protocol and framing unit checks |
+| `mcptool: 294/294 checks passed` | MCP JSON-RPC 2.0 protocol, source tools and framing checks |
 | `mcp (S7 U7): 42/42 checks passed` | end-to-end `langc mcp` stdio session, tool parity and fault checks |
+| `fmt (S8 U4): 176/176 checks passed` | Canonical text, syntax and Core hashes |
+| `check --json (S8 U5): 83/83 checks passed` | Structured diagnostics |
+| `skill (S8 U6): 40/40 checks passed` | Agent skill and examples |
+| `tokens (S8 U7): 62/62 checks passed` | Piece counts and table checks |
+| `ports (S9 U2): 176/176 checks passed` | Saved port results, shadow observer, weekly counts, installers and Write reminder |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
 | `domain regressions: passed` | `build/fronttool` passes |
 | `path regressions: passed` | `build/pathtool` passes |
+
+Run `make ports-diff` separately to compare the ports with the frozen
+scripts. See [PORTS](../PORTS.md) for the input groups and limits.
 
 The gate also checks the usage and IO exit codes, `eval` refusals and the
 absence of em-dashes and en-dashes outside `design/DESIGN.md`. `langc eval`

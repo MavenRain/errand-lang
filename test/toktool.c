@@ -1,13 +1,13 @@
-/* toktool: deterministic ASCII pre-tokenizer counter and table verifier for
-   docs/TOKENS.md and test/tokens/ (errand-lang S8 U7). Pure C99, TinyCC clean. */
+/* Count pre-tokenizer pieces in the examples and the four port pairs.
+   Verify the two tables in docs/TOKENS.md independently. */
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include "front/base.h"
 
-#define TASK_COUNT 5u
-#define LANG_COUNT 3u
+enum { LANG_ERRAND, LANG_PYTHON, LANG_RUST, LANG_SH, LANG_COUNT };
 #define MAX_FILE_BYTES 1048576u
 #define TABLE_BUF_BYTES 8192u
 
@@ -20,17 +20,31 @@ typedef struct {
 static unsigned char g_in_buf[MAX_FILE_BYTES + 2u];
 static char g_doc_buf[MAX_FILE_BYTES + 2u];
 static char g_table_buf[TABLE_BUF_BYTES];
+static char g_port_summary[192];
 
-static const char *const TASKS[TASK_COUNT] = {
-    "g1",
-    "g2",
-    "g3",
-    "g4",
-    "g5",
+/* Each task declares its own language set. A null path omits the
+   language from both this task and its contribution to the total. */
+typedef struct {
+  const char *name;
+  const char *path[LANG_COUNT];
+} Task;
+
+static const char *const LANGS[LANG_COUNT] = {"errand", "python", "rust", "sh"};
+static const Task EXAMPLES[] = {
+    {"g1", {"g1.lang", "g1.py", "g1.rs", NULL}},
+    {"g2", {"g2.lang", "g2.py", "g2.rs", NULL}},
+    {"g3", {"g3.lang", "g3.py", "g3.rs", NULL}},
+    {"g4", {"g4.lang", "g4.py", "g4.rs", NULL}},
+    {"g5", {"g5.lang", "g5.py", "g5.rs", NULL}},
+};
+static const Task PORTS[] = {
+    {"u2-counts", {"u2-counts/port.lang", "u2-counts/old/u2-counts.py", NULL, NULL}},
+    {"agent-type-guard", {"agent-type-guard/port.lang", "agent-type-guard/old/agent-type-guard.py", NULL, NULL}},
+    {"kit-gate-head", {"kit-gate-head/port.lang", NULL, NULL, "kit-gate-head/old/gate.sh"}},
+    {"prefer-rg-sd", {"prefer-rg-sd/port.lang", "prefer-rg-sd/old/prefer-rg-sd.py", NULL, NULL}},
 };
 
-static const char *const EXTS[LANG_COUNT] = {"lang", "py", "rs"};
-static const char *const LANGS[LANG_COUNT] = {"errand", "python", "rust"};
+typedef enum { EXAMPLE_TABLE, PORT_TABLE } Table;
 
 static int is_L(unsigned char c) {
   return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
@@ -159,7 +173,7 @@ static size_t next_piece_len(const unsigned char *buf, size_t len, size_t pos) {
   }
 }
 
-static int count_buf(const unsigned char *buf, size_t n, TokStats *out) {
+static int count_buf(Table table, const unsigned char *buf, size_t n, TokStats *out) {
   size_t i;
   size_t pos;
   int has_non_s = 0;
@@ -168,9 +182,12 @@ static int count_buf(const unsigned char *buf, size_t n, TokStats *out) {
   out->bytes = 0ul;
   out->lines = 0ul;
 
+  /* Keep the example alphabet fixed. For ports the ASCII classes
+     are the same. Each byte of a non-ASCII character is in P. */
+  if (table == PORT_TABLE && !utf8_valid(buf, n)) return 1;
   for (i = 0u; i < n; i++) {
     unsigned char b = buf[i];
-    if (b == 0u || b >= 0x80u) {
+    if (b == 0u || (table == EXAMPLE_TABLE && b >= 0x80u)) {
       return 1;
     }
     if (b == '\n') {
@@ -196,7 +213,7 @@ static int count_buf(const unsigned char *buf, size_t n, TokStats *out) {
   return 0;
 }
 
-static int count_file(const char *path, TokStats *out) {
+static int count_file(Table table, const char *path, TokStats *out) {
   FILE *f = fopen(path, "rb");
   size_t n;
   int err;
@@ -223,8 +240,9 @@ static int count_file(const char *path, TokStats *out) {
     fprintf(stderr, "FAIL toktool: file exceeds 1 MiB: %s\n", path);
     return 1;
   }
-  if (count_buf(g_in_buf, n, out) != 0) {
-    fprintf(stderr, "FAIL toktool: not ASCII: %s\n", path);
+  if (count_buf(table, g_in_buf, n, out) != 0) {
+    fprintf(stderr, "FAIL toktool: invalid %s input: %s\n",
+            table == PORT_TABLE ? "UTF-8" : "ASCII", path);
     return 1;
   }
   return 0;
@@ -233,11 +251,10 @@ static int count_file(const char *path, TokStats *out) {
 static int is_expected_name(const char *name) {
   unsigned t;
   unsigned l;
-  char expected[64];
-  for (t = 0u; t < TASK_COUNT; t++) {
+  for (t = 0u; t < sizeof EXAMPLES / sizeof EXAMPLES[0]; t++) {
     for (l = 0u; l < LANG_COUNT; l++) {
-      int n = snprintf(expected, sizeof expected, "%s.%s", TASKS[t], EXTS[l]);
-      if (n > 0 && (size_t)n < sizeof expected && strcmp(name, expected) == 0) {
+      const char *expected = EXAMPLES[t].path[l];
+      if (expected && strcmp(name, expected) == 0) {
         return 1;
       }
     }
@@ -281,13 +298,16 @@ static int append_line(char *buf, size_t cap, size_t *used, const char *line) {
   return 0;
 }
 
-static int build_table(const char *dir, char *out_buf, size_t cap) {
+static int build_table(Table table, const char *dir, char *out_buf, size_t cap) {
+  const Task *tasks = table == PORT_TABLE ? PORTS : EXAMPLES;
+  size_t count = table == PORT_TABLE ? sizeof PORTS / sizeof PORTS[0]
+                                     : sizeof EXAMPLES / sizeof EXAMPLES[0];
   TokStats totals[LANG_COUNT];
   size_t used = 0u;
   unsigned t;
   unsigned l;
 
-  if (check_dir_entries(dir) != 0) {
+  if (table == EXAMPLE_TABLE && check_dir_entries(dir) != 0) {
     return 1;
   }
 
@@ -305,25 +325,26 @@ static int build_table(const char *dir, char *out_buf, size_t cap) {
     return 1;
   }
 
-  for (t = 0u; t < TASK_COUNT; t++) {
+  for (t = 0u; t < count; t++) {
     for (l = 0u; l < LANG_COUNT; l++) {
       char path[320];
       char row[160];
       TokStats st;
-      int pn = snprintf(path, sizeof path, "%s/%s.%s", dir, TASKS[t], EXTS[l]);
-      int rn;
+      int pn, rn;
+      if (tasks[t].path[l] == NULL) continue;
+      pn = snprintf(path, sizeof path, "%s/%s", dir, tasks[t].path[l]);
       if (pn < 0 || (size_t)pn >= sizeof path) {
         fprintf(stderr, "FAIL toktool: path too long: %s\n", dir);
         return 1;
       }
-      if (count_file(path, &st) != 0) {
+      if (count_file(table, path, &st) != 0) {
         return 1;
       }
       totals[l].pieces += st.pieces;
       totals[l].bytes += st.bytes;
       totals[l].lines += st.lines;
       rn = snprintf(row, sizeof row, "| %s | %s | %lu | %lu | %lu |\n",
-                    TASKS[t], LANGS[l], st.pieces, st.bytes, st.lines);
+                    tasks[t].name, LANGS[l], st.pieces, st.bytes, st.lines);
       if (rn < 0 || (size_t)rn >= sizeof row ||
           append_line(out_buf, cap, &used, row) != 0) {
         fprintf(stderr, "FAIL toktool: table buffer overflow\n");
@@ -334,12 +355,24 @@ static int build_table(const char *dir, char *out_buf, size_t cap) {
 
   for (l = 0u; l < LANG_COUNT; l++) {
     char row[160];
-    int rn = snprintf(row, sizeof row, "| total | %s | %lu | %lu | %lu |\n",
+    int rn;
+    if (totals[l].bytes == 0ul) continue;
+    rn = snprintf(row, sizeof row, "| total | %s | %lu | %lu | %lu |\n",
                       LANGS[l], totals[l].pieces, totals[l].bytes,
                       totals[l].lines);
     if (rn < 0 || (size_t)rn >= sizeof row ||
         append_line(out_buf, cap, &used, row) != 0) {
       fprintf(stderr, "FAIL toktool: table buffer overflow\n");
+      return 1;
+    }
+  }
+  if (table == PORT_TABLE) {
+    int n = snprintf(g_port_summary, sizeof g_port_summary,
+                     "The four ports use %lu pieces in Errand. The frozen files use %lu in Python and %lu in sh.\n",
+                     totals[LANG_ERRAND].pieces, totals[LANG_PYTHON].pieces,
+                     totals[LANG_SH].pieces);
+    if (n < 0 || (size_t)n >= sizeof g_port_summary) {
+      fprintf(stderr, "FAIL toktool: summary buffer overflow\n");
       return 1;
     }
   }
@@ -391,17 +424,26 @@ static int run_unit(void) {
       "a1234++\n's't'm'd're've'll'S'RE abc \n  ++\n   9  ";
   const unsigned char bad_hi[] = {'a', 0x80u};
   const unsigned char bad_nul[] = {'a', 0x00u};
+  const unsigned char utf8[] = {0xc3u, 0xa9u};
   TokStats st;
 
-  if (count_buf(rules, sizeof rules - 1u, &st) != 0 || st.pieces != 21ul ||
+  if (count_buf(EXAMPLE_TABLE, rules, sizeof rules - 1u, &st) != 0 || st.pieces != 21ul ||
       st.bytes != 47ul || st.lines != 4ul) {
     fprintf(stderr, "FAIL toktool unit: rules got %lu/%lu/%lu\n", st.pieces,
             st.bytes, st.lines);
     return 1;
   }
-  if (count_buf(bad_hi, sizeof bad_hi, &st) == 0 ||
-      count_buf(bad_nul, sizeof bad_nul, &st) == 0) {
+  if (count_buf(EXAMPLE_TABLE, bad_hi, sizeof bad_hi, &st) == 0 ||
+      count_buf(EXAMPLE_TABLE, utf8, sizeof utf8, &st) == 0 ||
+      count_buf(EXAMPLE_TABLE, bad_nul, sizeof bad_nul, &st) == 0) {
     fprintf(stderr, "FAIL toktool unit: accepted non-ASCII or NUL\n");
+    return 1;
+  }
+  if (count_buf(PORT_TABLE, bad_hi, sizeof bad_hi, &st) == 0 ||
+      count_buf(PORT_TABLE, bad_nul, sizeof bad_nul, &st) == 0 ||
+      count_buf(PORT_TABLE, utf8, sizeof utf8, &st) != 0 ||
+      st.pieces != 1ul || st.bytes != 2ul || st.lines != 1ul) {
+    fprintf(stderr, "FAIL toktool unit: port UTF-8 rules\n");
     return 1;
   }
   if (count_sub("ab ab", "ab") != 2u || count_sub("ab", "cd") != 0u ||
@@ -417,24 +459,35 @@ int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--unit") == 0) {
     return run_unit();
   }
-  if (argc == 2 && argv[1][0] != '-') {
-    if (build_table(argv[1], g_table_buf, sizeof g_table_buf) != 0) {
+  if ((argc == 2 && argv[1][0] != '-') ||
+      (argc == 3 && strcmp(argv[1], "--ports") == 0)) {
+    Table table = argc == 3 ? PORT_TABLE : EXAMPLE_TABLE;
+    if (build_table(table, argv[argc - 1], g_table_buf, sizeof g_table_buf) != 0) {
       return 1;
     }
     fputs(g_table_buf, stdout);
     return 0;
   }
-  if (argc == 4 && strcmp(argv[1], "--verify") == 0) {
-    if (build_table(argv[3], g_table_buf, sizeof g_table_buf) != 0) {
+  if ((argc == 4 && strcmp(argv[1], "--verify") == 0) ||
+      ((argc == 4 || argc == 5) && strcmp(argv[1], "--verify-ports") == 0)) {
+    Table table = strcmp(argv[1], "--verify-ports") == 0 ? PORT_TABLE : EXAMPLE_TABLE;
+    if (build_table(table, argv[3], g_table_buf, sizeof g_table_buf) != 0) {
       return 1;
     }
     if (verify_doc(argv[2], g_table_buf) != 0) {
       return 1;
     }
-    printf("tokens: 5 tasks x 3 langs verified (0 drift)\n");
+    if (argc == 5 && verify_doc(argv[4], g_port_summary) != 0) {
+      return 1;
+    }
+    if (table == PORT_TABLE)
+      printf("tokens: 4 port pairs verified (0 drift)\n");
+    else
+      printf("tokens: 5 tasks x 3 langs verified (0 drift)\n");
     return 0;
   }
   fprintf(stderr,
-          "usage: toktool --unit | toktool DIR | toktool --verify DOC DIR\n");
+          "usage: toktool --unit | toktool [--ports] DIR | "
+          "toktool --verify DOC DIR | toktool --verify-ports DOC DIR [README]\n");
   return 2;
 }

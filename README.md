@@ -10,8 +10,9 @@ the host. The language started from lang-template (`tcc-wasm`); slice S6
 replaced the seeded Wasm writer with UB-free C99 and libtcc native
 execution.
 
-Status: S8 complete (2026-12-11, staged). `docs/PLAN.md` holds the plan,
-the rulings, the slices and the open questions.
+S9 is in progress. See [STATUS](docs/STATUS.md) for the implemented
+features and [PORTS](docs/PORTS.md) for the live hook status.
+[PLAN](docs/PLAN.md) gives the plan and the rulings.
 
 ## Building the compiler
 
@@ -77,9 +78,10 @@ build/langc [--db PATH] mcp
   of at least 4 hex digits matching one `term` row in `defs`. DB load
   errors exit 126 on `run`, and exit 2 (open) or 1 (resolve/export) on
   `build`.
-- `mcp`: serves the Model Context Protocol on stdio with 9 tools (the 8
-  `query` forms and `check`). `docs/MCP.md` gives the protocol revisions,
-  the limits and the tools.
+- `mcp` serves the Model Context Protocol on stdio with 11 tools.
+  Use the 8 `query` forms, `check`, `check_json` and `fmt`. The source
+  tools accept one inline `source` string. Compare the result of
+  `fmt` with the input to check the format. See [MCP](docs/MCP.md).
 
 ## Codebase verbs
 
@@ -121,20 +123,86 @@ build/langc [--kit] [--db PATH] query FORM ARG
 | A library port, numeric work, or a long-lived service with its own dependencies | Rust or the language of that project | errand-lang has a small base by design | `g1` numeric loop: `errand` 168 (`python` 110, `rust` 144) |
 | A one-off interactive command | the shell | No script is kept | n/a |
 
-Piece counts in the table are offline 7-rule pre-tokenizer pieces (not BPE
-model tokens) from `docs/TOKENS.md`; S9 adds real corpus ports.
+The counts use the seven rules in [TOKENS.md](docs/TOKENS.md). They
+estimate source size. A model can use a different number of tokens.
+
+The four ports use 126971 pieces in Errand. The frozen files use 12863 in Python and 1443 in sh.
+The totals include the laws in each port file. See the
+[port pairs](docs/TOKENS.md#port-pairs) for results by file.
 
 `SKILL.md` has the agent loop (`check --json`, `fmt`, `add`, `query`, `run`,
 `build`, `mcp`) and 5 graded examples (`examples/skill/g1..g5.lang`).
+
+## Install the CLI and skills
+
+Build the compiler and runtime in the same checkout. Use a physical,
+absolute home directory. You can call the two scripts from another
+directory. Each launcher locates the repository compiler and starts
+an entry in `scripts/install.lang`.
+
+```sh
+make build/langc build/rt/librt.a
+scripts/install.sh --dry-run
+scripts/install.sh
+scripts/install-agents.sh --dry-run
+scripts/install-agents.sh
+```
+
+- The CLI installer links `~/.local/bin/langc` to this checkout's
+  `build/langc`. It links `~/.local/bin/errand` to `langc`. Put
+  `~/.local/bin` on PATH. A rebuild changes the active compiler.
+  Keep the checkout and its runtime in place.
+- A regular file at the compiler path stops the install. To retain
+  and replace it, check its SHA-256. Use `--dry-run --replace SHA256`
+  and then `--replace SHA256` with that lowercase digest. The backup
+  is `~/.local/state/errand-lang/langc.previous`. An occupied backup,
+  a different link or an unrelated alias stops the change.
+- The agent installer copies `SKILL.md` into the `skills/errand-lang`
+  directories under `~/.claude` and `~/.codex`. It adds one marked
+  line to `~/.codex/AGENTS.md`. It keeps a complete Gemini
+  `errand-lang` plugin. On a clean home it puts the skill and an
+  `always_on` rule under `~/.gemini/config/plugins/migrated-settings`.
+  A partial plugin stops installation. It does not register hooks.
+- Run the same script with `--dry-run --uninstall` to inspect removal.
+  Then use `--uninstall`. The receipts in `~/.local/state/errand-lang`
+  distinguish new files from matching files already on disk. Uninstall
+  restores the saved compiler, keeps unrelated Codex text and leaves
+  directories in place. If a managed file changed, inspect the file
+  and receipt before retrying. The installer will not discard edits.
+- The installer checks the plan before it writes. It checks each
+  target again and attempts to reverse completed steps on a write
+  failure. Exit 1 reports a conflict or a reversed failure. Exit 2
+  reports bad arguments. For exit 3 or an interruption, inspect the
+  affected paths, backup and `lock` directory before another run.
+  Never remove a lock while an installer is active. Input files have
+  a 16 MiB limit. Do not run concurrent installers.
+
+### Optional Write reminder
+
+`hooks/suggest.lang` has a `main` entry for Claude Code. Build it as
+`~/.claude/hooks/prefer-errand-lang` only after you check that the
+path is free. Back up and validate `~/.claude/settings.json`. Register
+the absolute command once in the `Write` group of `PreToolUse`.
+Keep all existing commands. To undo the change, remove only that command
+and the verified binary. Check the settings again.
+
+For a new `.py` or `.sh` path, this hook can supply one context
+message per session. It does not deny the write. It keeps an empty
+directory named with the session digest under `~/.claude/errand-nudges`.
+Set `CLAUDE_ERRAND_LANG_NUDGE_DISABLE=1` to disable the reminder.
+On missing data, a file system error or input over 8 MiB it stays
+silent. Leave the Codex and Gemini hook configurations unchanged.
 
 ## Files
 
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
 - `design/DESIGN.md`: the USER request, verbatim. It is the only source of
   the rulings.
-- `SPEC.md`: the specification (updated through S8).
+- `SPEC.md` gives the language and runtime contracts.
 - `docs/MCP.md`: the `langc mcp` server (protocol revisions, limits and
-  the 9 tools).
+  the 11 tools).
+- `docs/PORTS.md` describes the four ports, the offline gate,
+  `make ports-diff`, shadow checks, rollback and weekly counts.
 - `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and
   text functions (Q-S4-8).
 - `formers/FORMERS.md`, `formers/tcc-wasm.md`: the type formers.
@@ -143,7 +211,8 @@ model tokens) from `docs/TOKENS.md`; S9 adds real corpus ports.
   serve and MCP measurements.
 - `docs/CHECK-JSON.md`: the `langc check --json` output (`errand-check-v1`).
 - `docs/TOKENS.md`: offline pre-tokenizer piece counts for `test/tokens/g1..g5`
-  across errand-lang, Python, and Rust.
+  across errand-lang, Python, and Rust. It also gives the four port
+  comparisons.
 - `SKILL.md`: the agent skill (frontmatter, the loop, the commands, the
   diagnostics and 5 graded examples in `examples/skill/`).
 - `AGENTS.md`: guidance for coding agents.

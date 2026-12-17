@@ -7,9 +7,9 @@
 #include "front/check.h"
 
 /* The version string in serverInfo.version of the initialize result. */
-#define MCP_SERVER_VERSION "0.7.0"
+#define MCP_SERVER_VERSION "0.9.0"
 
-/* The source name of the check tool in a parse diagnostic. */
+/* The name of the inline source in a diagnostic. */
 #define MCP_CHECK_SOURCE "source.lang"
 
 /* Prints one `entry ...` line and one `serve ...` line for each program

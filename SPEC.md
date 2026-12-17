@@ -1,7 +1,7 @@
 # errand-lang specification
 
-Status: S8 complete (2026-12-11, staged, before milestone S9). `errand-lang` is a
-working name.
+S9 is in progress (2026-12-17). See `docs/STATUS.md` and `docs/PORTS.md`.
+`errand-lang` is a working name.
 
 ## 1. Purpose
 
@@ -229,9 +229,10 @@ value.
   (section 7). Outside the driver markers it refuses an unmasked shift, a
   signed type, a narrow unsigned type (Q-S6-8 (a)), a `/` or `%` outside
   the guard form `d == 0u ? 0u : x / d`, an integer literal without a `u`
-  suffix, a pointer cast, `union`, `goto`, `malloc` and `setjmp` (gate
-  rows `ub bad rows`: 22; `ub modules`: 41; `native ub`: 375 modules, 0
-  violations; `build c99 ub`: 151/151). The UBSan rows (`native ubsan`,
+  suffix, a pointer cast, `union`, `goto`, `malloc` and `setjmp`.
+  The gate tests 22 bad rows. It checks 41 IR modules and 378 native
+  modules for violations. The C99 build scan covers 160 executables.
+  The UBSan rows (`native ubsan`,
   `ubsan`, `run ubsan`) give 0 reports.
 - `EVAL_FUEL` (20000000 steps) and `EVAL_DEPTH` (2000) are host tool limits
   of `langc eval` (RULED Q-S2-2). PLAN R1 applies to the checked program
@@ -688,7 +689,7 @@ C99 lowering (E-2; writer `src/c99.c`, Value-model writer
 | Native executable (`langc build`) | Same C99 lowering, linked with the runtime archive `build/rt/librt.a` (or `build/rt/librt-fault.a`, with the fault shims) into one executable; `src/run/rt_main.c` checks `RT_ABI_VERSION 5u` (`3u` in S6, `4u` in S7, `5u` since S9 U3) | S6 |
 | Evaluator (`src/front/eval.c`) | Reference oracle for the differential gate (0 mismatches against native) | S0 to S11 |
 
-The CLI forms of the S6, S7 and S8 targets (`src/main.c` usage text):
+The CLI accepts the following forms. See the usage text in `src/main.c`.
 
 | Form | Effect | Exit on a fault |
 |---|---|---|
@@ -700,7 +701,7 @@ The CLI forms of the S6, S7 and S8 targets (`src/main.c` usage text):
 | `langc [--kit] build PROG -o OUT [--c99]` | 2-arg IR form, kept (Q-S6-13 (a)) | 1 or 2 |
 | `langc [--kit] build PROG NAME -o OUT [--c99]` | Single-entry standalone executable; NAME must be a program `Entry` or `Serve` definition (Q-S7-11 (a)) | 1 (`RUN_ENTRY`) |
 | `langc [--kit] --db PATH build NAME -o OUT [--c99]` | Single-entry build of `Entry` or `Serve` definition NAME from the database | 2 (database open) or 1 (name resolve, export, `RUN_ENTRY`) |
-| `langc [--db PATH] mcp` | Runs the stdio JSON-RPC 2.0 MCP server (`src/mcp_proto.c`, `src/mcp.c`; default DB `errand.db` in cwd; full contract in `docs/MCP.md`, Q-S7-7 to Q-S7-10 (a)) | 0 on stdin EOF; 2 on usage error or fatal stdout write error (protocol and tool faults answer inside JSON-RPC) |
+| `langc [--db PATH] mcp` | Runs the stdio JSON-RPC 2.0 MCP server. The default database is `errand.db` in the current directory. See `docs/MCP.md`, Q-S7-7 to Q-S7-10 and Q-S9-6 to Q-S9-7. | 0 on stdin EOF, 2 on a usage error or fatal stdout write error. The server reports protocol and tool faults in JSON-RPC. |
 
 `--c99` emits the standalone C99 source in place of the executable. In
 `--db PATH` mode, NAME is the exact definition name first; otherwise it is
@@ -821,9 +822,10 @@ are ruled in S5 (Q-S5-1 (a), Q-S5-2 (a)). All items O1 to O21 are closed
 - O10. Corpus scope (Q-S1-10). RULED 2026-12-06 (USER): (a) scripts that
   agents wrote (`*-work`, runners, hooks, skills, `~/.codex`, `~/.gemini`),
   vendored and cloned third-party code out. Completed in S1 (`docs/CORPUS.md`).
-- O11. Global agent adoption install (Q-S1-11). RULED 2026-12-06 (USER):
-  (b) Claude installs the adoption pieces in S9 with no USER step
-  (go-ahead given 2026-12-06). Slice S9.
+- O11. Global agent installation (Q-S1-11, option b, 2026-12-06).
+  The later S9 rules require approval before a live installation,
+  a settings change or each hook switch. See Q-S9-4 and Q-S9-8 to
+  Q-S9-10 in `docs/PLAN.md`.
 - O12. Discovery, funding and x402 configuration (Q-S1-12). RULED
   2026-12-06 (USER): (a) account-wide `MavenRain/.github/FUNDING.yml` and
   placeholder values until the USER gives them; the public MCP registry
@@ -912,9 +914,17 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm writer removed; E-2 (DONE, committed at `b648347`) |
 | S7 | Dual cocells (`Frame`, `StdinFrame`, `StdinEnd`, `Serve`), stdin streams, `langc mcp` (DONE, staged 2026-12-10) |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, README table, `docs/TOKENS.md` |
-| S9 | Adoption: top corpus script ports and global agent rules/skill/hook install |
+| S9 | Fold reclamation, four ports, MCP source tools, measurements, installers and agent hooks |
 | S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
 | S11 | Measure agent traffic, payments and adoption |
+
+S9 adds `check_json` and `fmt` as tools 10 and 11 in the MCP server.
+Each takes one inline `source` string of at most 1 MiB. The first
+returns the CLI `errand-check-v1` line as text. The second returns
+canonical source text on success. The client compares the text with
+its input. Neither tool accepts a path or writes a file. See
+`docs/MCP.md` for errors and limits. See `docs/PORTS.md` for the
+four ports, the two hook contracts and the live verification steps.
 
 Status 2026-12-10 (S7): S7 is complete (staged, pending commit). The USER
 ruled Q-S7-0 to Q-S7-12 (all (a); `docs/PLAN.md` section 1). S7 adds the

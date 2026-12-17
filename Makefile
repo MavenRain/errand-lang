@@ -17,7 +17,7 @@ UB_TOOL = test/ubtool.c
 MCP_TOOL = test/mcptool.c src/mcp_proto.c src/front/json.c
 FMT_TOOL = test/fmttool.c src/fmt.c src/front/base.c src/front/lexer.c src/front/parser.c
 CHECK_JSON_TOOL = test/checkjsontool.c src/check_json.c $(filter-out src/front/lower.c src/front/gen_lower.c,$(FRONT))
-TOK_TOOL = test/toktool.c
+TOK_TOOL = test/toktool.c src/front/base.c
 # The codebase database of slice S3.
 DB = src/db/fr.c src/db/poseidon2.c src/db/tree.c src/db/db.c src/db/store.c src/db/export.c src/db/query.c
 DB_TOOL = test/dbtool.c $(DB) $(filter-out src/front/lower.c src/front/gen_lower.c,$(FRONT))
@@ -116,7 +116,7 @@ build/check_json.tcc.o: src/check_json.c $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/bearssl/inc -c -o build/check_json.tcc.o src/check_json.c
 
-build/toktool: $(TOK_TOOL)
+build/toktool: $(TOK_TOOL) src/front/base.h
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/toktool $(TOK_TOOL)
 

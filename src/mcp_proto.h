@@ -8,9 +8,9 @@
 
 #define MCP_LINE_MAX 4194304u
 #define MCP_RESPONSE_MAX 8388608u
-#define MCP_TOOL_COUNT 9
+#define MCP_TOOL_COUNT 11
 
-/* Fixed order of the 9 tools exposed by tools/list and tools/call. */
+/* Use this tool order for tools/list and tools/call. */
 enum {
   MCP_TOOL_NAME = 0,
   MCP_TOOL_HASH,
@@ -20,8 +20,13 @@ enum {
   MCP_TOOL_CALLERS,
   MCP_TOOL_TYPE,
   MCP_TOOL_FIND_BY_SIGNATURE,
-  MCP_TOOL_CHECK
+  MCP_TOOL_CHECK,
+  MCP_TOOL_CHECK_JSON,
+  MCP_TOOL_FMT
 };
+
+/* Only these tools have a query form and need a database. */
+int mcp_tool_is_query(int tool);
 
 /* Growable tool output buffer capped at MCP_RESPONSE_MAX bytes.
    On overflow, data is freed and over is set to 1; later puts are ignored.

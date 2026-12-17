@@ -1,0 +1,147 @@
+-- Run both interfaces from a new home, with no installed compiler on PATH.
+def Case : Type 0 := Script ExitCode -> Script ExitCode
+
+def Fixture : Type 0 := Prod Text Text
+
+def childIs : Nat -> Bytes -> Bytes -> ProcResult -> Bool := fun (code : Nat) (want diag : Bytes) (r : ProcResult) => fold (fun (n : Nat) (out err : Bytes) => boolAnd (intEq (natToInt n) (natToInt code)) (boolAnd (bytesEq out want) (bytesEq err diag))) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+def approveOld : Bytes -> List Bytes := fun (b : Bytes) => cons b"--replace" [textToBytes (hexEncode (sha256ToBytes (sha256 b)))]
+
+def launch : Text -> Bool -> List Bytes -> List Bytes := fun (root : Text) (cli : Bool) (args : List Bytes) => cons (textToBytes (boolIf cli "{root}/scripts/install.sh" "{root}/scripts/install-agents.sh")) args
+
+def noteLine : Bytes := b"- For new scripts, use the errand-lang skill in ~/.codex/skills/errand-lang/SKILL.md. <!-- errand-lang:skill -->\n"
+
+def notesCase : Bytes -> Prod Bytes Bytes := fun (b : Bytes) => pair (bytesConcat b (boolIf (option false (fun (s : Text) => textEndsWith "\n" s) (bytesToText b)) noteLine (bytesConcat b"\n" noteLine))) b
+
+def hasDryHeading : Bytes -> Bool := fun (b : Bytes) => option false (fun (s : Text) => boolOr (textEq s "No changes in this dry run.\n") (boolAnd (textStartsWith "Dry run\n" s) (intLt 8 (natToInt (textLen s))))) (bytesToText b)
+
+def sawDryRun : ProcResult -> Bool := fun (r : ProcResult) => fold (fun (n : Nat) (out err : Bytes) => boolAnd (hasDryHeading out) (boolAnd (intEq (natToInt n) 0) (bytesEq err b""))) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+def die : Text -> Script ExitCode := fun (label : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr (textToBytes "FAIL installer {label}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 1))
+
+def at : Fixture -> Text -> Bytes := fun (t : Fixture) (path : Text) => textToBytes "{second t}/{path}"
+
+def environment : FsPath -> CmdSpec -> Option CmdSpec := fun (d : FsPath) (s : CmdSpec) => bind (bind (cmdWithCwd d s) (fun (v : CmdSpec) => cmdWithEnv b"HOME" (fsPathBytes d) v)) (fun (v : CmdSpec) => cmdWithEnv b"PATH" b"/usr/bin:/bin" v)
+
+def spec : Fixture -> List Bytes -> Option CmdSpec := fun (t : Fixture) (args : List Bytes) => bind (fsPath (textToBytes (second t))) (fun (d : FsPath) => bind (cmdSpec args (durationOfNanos 60000000000) 262144 4096) (environment d))
+
+def childDetails : ProcResult -> Text := fun (r : ProcResult) => fold (fun (n : Nat) (_ err : Bytes) => "rc={intToText (natToInt n)} {option "?" (fun (s : Text) => s) (bytesToText (bytesSlice err 0 260))}") (fun (_ : Nat) (_ _ : Bytes) => "signal") (fun (_ : FsErr) => "spawn") (fun (_ _ : Bytes) => "timeout") "overflow" r
+
+def assertProc : Fixture -> Text -> List Bytes -> (ProcResult -> Bool) -> Case := fun (t : Fixture) (label : Text) (cmd : List Bytes) (test : ProcResult -> Bool) (next : Script ExitCode) => option (die "spec") (fun (s : CmdSpec) => scriptBind ProcResult ExitCode (procRun s b"") (fun (r : ProcResult) => boolIf (test r) next (die "{label} {childDetails r}"))) (spec t cmd)
+
+def tool : Fixture -> Text -> List Bytes -> Case := fun (t : Fixture) (label : Text) (cmd : List Bytes) => assertProc t label cmd (childIs 0 b"" b"")
+
+def didChange : ProcResult -> Bool := childIs 0 b"Changes applied.\n" b""
+
+def repeated : ProcResult -> Bool := childIs 0 b"No changes.\n" b""
+
+def refused : ProcResult -> Bool := childIs 1 b"" b"Cannot install or remove files. Check the paths, existing files, lock and receipt.\n"
+
+def invalid : ProcResult -> Bool := childIs 2 b"" b"Use --dry-run, --uninstall or (CLI only) --replace SHA256.\n"
+
+def invoke : Fixture -> Bool -> Text -> List Bytes -> (ProcResult -> Bool) -> Case := fun (t : Fixture) (cli : Bool) (label : Text) (args : List Bytes) => assertProc t label (launch (first t) cli args)
+
+def absent : Fixture -> Text -> Case := fun (t : Fixture) (name : Text) (next : Script ExitCode) => option (die name) (fun (p : FsPath) => scriptBind (Result FsErr FsStat) ExitCode (fsStat p false) (fun (r : Result FsErr FsStat) => resultCase FsErr FsStat (Script ExitCode) (fun (e : FsErr) => boolIf (fold true false false false false false false false false false false (fun (_ : Nat) => false) e) next (die name)) (fun (_ : FsStat) => die name) r)) (fsPath (at t name))
+
+def readIs : Fixture -> Text -> Bytes -> Case := fun (t : Fixture) (name : Text) (b : Bytes) => assertProc t name [b"/bin/cat", at t name] (childIs 0 b b"")
+
+def wrote : Fixture -> Text -> Bytes -> Case := fun (t : Fixture) (name : Text) (b : Bytes) (next : Script ExitCode) => option (die name) (fun (p : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsWrite p b) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script ExitCode) (fun (_ : FsErr) => die name) (fun (_ : Unit) => next) r)) (fsPath (at t name))
+
+def remove : Fixture -> Text -> Case := fun (t : Fixture) (name : Text) (next : Script ExitCode) => option (die name) (fun (p : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsRemove p) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script ExitCode) (fun (_ : FsErr) => die name) (fun (_ : Unit) => next) r)) (fsPath (at t name))
+
+def mkdirs : Fixture -> List Text -> Case := fun (t : Fixture) (ds : List Text) => tool t "mkdir" (listAppend [b"/bin/mkdir", b"-p"] (map (at t) ds))
+
+def checkLink : Fixture -> Text -> Text -> Case := fun (t : Fixture) (name target : Text) => assertProc t name [b"/usr/bin/readlink", at t name] (childIs 0 (textToBytes "{target}\n") b"")
+def lawDetails : Path (List Text) (map childDetails [procExited 1 b"" b"err", procSignaled 9 b"" b"", procTimedOut b"" b"", procOver, procSpawnFailed fsNotFound]) ["rc=1 err", "signal", "timeout", "overflow", "spawn"] := refl
+def lawChildModes : Path (List Bool) (map (childIs 1 b"" b"conflict\n") [procExited 1 b"" b"conflict\n", procExited 1 b"" b"", procExited 0 b"" b"conflict\n", procExited 1 b"noise" b"conflict\n", procSpawnFailed fsNotFound, procOver, procTimedOut b"" b"", procSignaled 1 b"" b""]) [true, false, false, false, false, false, false, false] := refl
+
+def lawRestoreFlags : Path (List Bytes) (approveOld b"") [b"--replace", b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"] := refl
+
+def lawIsolatedPaths : Path (Prod (List Bytes) (List Bytes)) (pair (launch "/repo dir" true [b"--dry-run"]) (launch "/repo dir" false [b"--uninstall"])) (pair [b"/repo dir/scripts/install.sh", b"--dry-run"] [b"/repo dir/scripts/install-agents.sh", b"--uninstall"]) := refl
+
+def lawFixtureLine : Path (List (Prod Bytes Bytes)) (map notesCase [b"local\n", b"no LF"]) [pair b"local\n- For new scripts, use the errand-lang skill in ~/.codex/skills/errand-lang/SKILL.md. <!-- errand-lang:skill -->\n" b"local\n", pair b"no LF\n- For new scripts, use the errand-lang skill in ~/.codex/skills/errand-lang/SKILL.md. <!-- errand-lang:skill -->\n" b"no LF"] := refl
+
+def lawDryNoop : Path (List Bool) (map hasDryHeading [b"Dry run\nWrite file\n", b"Dry run\n", b"Changes applied.\n", b"", b"No changes in this dry run.\n"]) [true, false, false, false, true] := refl
+def cliName : Text := ".local/bin/langc"
+
+def aliasName : Text := ".local/bin/errand"
+
+def cliReceipt : Text := ".local/state/errand-lang/cli"
+
+def backupName : Text := ".local/state/errand-lang/langc.previous"
+
+def drop : List Bytes := [b"--uninstall"]
+
+def pretend : List Bytes := [b"--dry-run"]
+
+def linked : Fixture -> Case := fun (t : Fixture) => checkLink t cliName "{first t}/build/langc"
+
+-- The symlink must build a program that runs against its matching runtime.
+def buildArguments : Fixture -> Text -> List Bytes := fun (t : Fixture) (name : Text) => cons (at t aliasName) [b"build", textToBytes "{first t}/scripts/install.lang", b"cli", b"-o", at t name]
+
+def smoke : Fixture -> Case := fun (t : Fixture) => tool t "build via alias" (buildArguments t "built")
+
+def buildCheck : Fixture -> List Case := fun (t : Fixture) => cons (smoke t) [assertProc t "runtime" [at t "built"] invalid, tool t "build spaced file" (buildArguments t "new tool"), assertProc t "spaced runtime" [at t "new tool"] invalid]
+
+def firstCli : Fixture -> List Case := fun (t : Fixture) => listAppend [invoke t true "CLI dry" pretend sawDryRun, absent t ".local", invoke t true "CLI install" nil didChange, linked t, checkLink t aliasName "langc", invoke t true "CLI repeat" nil repeated] (listAppend (buildCheck t) [invoke t true "CLI dry undo" [b"--dry-run", b"--uninstall"] sawDryRun, linked t, invoke t true "CLI uninstall" drop didChange, absent t cliName, absent t aliasName, absent t cliReceipt, invoke t true "CLI uninstall twice" drop repeated])
+
+def aliasSetup : Fixture -> Case := fun (t : Fixture) => tool t "existing alias" [b"/bin/ln", b"-s", b"langc", at t aliasName]
+
+def oldBytes : Bytes := b"keep this file\n"
+
+def chmod : Fixture -> Text -> Bytes -> Case := fun (t : Fixture) (name : Text) (mode : Bytes) => tool t name [b"/bin/chmod", mode, at t name]
+
+def oldMode : Fixture -> Text -> Case := fun (t : Fixture) (name : Text) (next : Script ExitCode) => option (die name) (fun (p : FsPath) => scriptBind (Result FsErr FsStat) ExitCode (fsStat p false) (fun (r : Result FsErr FsStat) => resultCase FsErr FsStat (Script ExitCode) (fun (_ : FsErr) => die name) (fun (st : FsStat) => boolIf (intEq (natToInt (fsStatMode st)) 448) next (die "file mode")) r)) (fsPath (at t name))
+
+def preserveCli : Fixture -> List Case := fun (t : Fixture) => cons (aliasSetup t) [wrote t cliName oldBytes, chmod t cliName b"0700", invoke t true "no replacement" nil refused, invoke t true "wrong digest" (approveOld b"other") refused, readIs t cliName oldBytes, absent t backupName, invoke t true "approved" (approveOld oldBytes) didChange, invoke t true "approved repeat" (approveOld oldBytes) repeated, linked t, readIs t backupName oldBytes, oldMode t backupName, wrote t backupName b"edited", invoke t true "edited backup" drop refused, linked t, wrote t backupName oldBytes, invoke t true "restore" drop didChange, readIs t cliName oldBytes, oldMode t cliName, checkLink t aliasName "langc", absent t backupName, absent t cliReceipt, remove t cliName, remove t aliasName]
+
+def cliConflicts : Fixture -> List Case := fun (t : Fixture) => cons (wrote t aliasName b"private") [invoke t true "alias conflict" nil refused, absent t cliName, readIs t aliasName b"private", remove t aliasName, tool t "other link" [b"/bin/ln", b"-s", b"other", at t cliName], invoke t true "dangling link" nil refused, checkLink t cliName "other", remove t cliName, invoke t true "bad flag" [b"--force"] invalid]
+
+def claudeDoc : Text := ".claude/skills/errand-lang/SKILL.md"
+
+def codexDoc : Text := ".codex/skills/errand-lang/SKILL.md"
+
+def notes : Text := ".codex/AGENTS.md"
+
+def geminiRoot : Text := ".gemini/config/plugins"
+
+def migrated : Text := "{geminiRoot}/migrated-settings"
+
+def gemDoc : Text := "{migrated}/skills/errand-lang/SKILL.md"
+
+def gemRule : Text := "{migrated}/rules/errand-lang.md"
+
+def oldRoot : Text := "{geminiRoot}/errand-lang"
+
+def priorDoc : Text := "{oldRoot}/skills/errand-lang/SKILL.md"
+
+def priorRule : Text := "{oldRoot}/rules/errand-lang.md"
+
+def agentReceipt : Text := ".local/state/errand-lang/agents"
+
+def oldRule : Bytes := b"---\ntrigger: always_on\n---\nLocal policy for the errand-lang skill.\n"
+
+def newRule : Bytes := b"---\ntrigger: always_on\n---\n\nFor new scripts, use the errand-lang skill in ~/.gemini/config/plugins/migrated-settings/skills/errand-lang/SKILL.md.\n"
+
+def skillIs : Fixture -> Text -> Case := fun (t : Fixture) (name : Text) => tool t name [b"/usr/bin/cmp", textToBytes "{first t}/SKILL.md", at t name]
+
+def firstAgents : Fixture -> List Case := fun (t : Fixture) => cons (invoke t false "agents dry" pretend sawDryRun) [absent t ".claude", absent t ".codex", absent t ".gemini", invoke t false "agents install" nil didChange, skillIs t claudeDoc, skillIs t codexDoc, skillIs t gemDoc, readIs t notes noteLine, readIs t gemRule newRule, invoke t false "agents repeat" nil repeated, readIs t notes noteLine, invoke t false "agents dry undo" [b"--uninstall", b"--dry-run"] sawDryRun, skillIs t gemDoc, invoke t false "agents uninstall" drop didChange, absent t claudeDoc, absent t codexDoc, absent t gemDoc, absent t gemRule, absent t notes, absent t agentReceipt, invoke t false "agents uninstall twice" drop repeated]
+
+def priorLayout : Fixture -> List Case := fun (t : Fixture) => cons (mkdirs t ["{oldRoot}/skills/errand-lang", "{oldRoot}/rules", "{oldRoot}/hooks"]) [wrote t "{oldRoot}/hooks/guard" b"preserve", wrote t priorDoc b"existing", invoke t false "incomplete Gemini" nil refused, absent t codexDoc, absent t claudeDoc, wrote t priorRule oldRule, wrote t notes b"user text", chmod t notes b"0700", invoke t false "plugin coexistence" nil didChange, readIs t priorDoc b"existing", readIs t priorRule oldRule, readIs t "{oldRoot}/hooks/guard" b"preserve", absent t gemDoc, absent t gemRule, readIs t notes (first (notesCase b"user text")), oldMode t notes, invoke t false "plugin repeat" nil repeated, invoke t false "plugin uninstall" drop didChange, readIs t notes b"user text", oldMode t notes, readIs t priorDoc b"existing", readIs t priorRule oldRule, readIs t "{oldRoot}/hooks/guard" b"preserve"]
+
+def keepUserEdits : Fixture -> List Case := fun (t : Fixture) => cons (wrote t notes b"before\n") [tool t "pre-existing copy" [b"/bin/cp", textToBytes "{first t}/SKILL.md", at t claudeDoc], invoke t false "with copy" nil didChange, wrote t notes (bytesConcat (first (notesCase b"before\n")) b"after\n"), wrote t codexDoc b"edited", invoke t false "preserve edited skill" drop refused, readIs t codexDoc b"edited", readIs t notes (bytesConcat (first (notesCase b"before\n")) b"after\n"), tool t "restore copy" [b"/bin/cp", textToBytes "{first t}/SKILL.md", at t codexDoc], invoke t false "user additions" drop didChange, readIs t notes b"before\nafter\n", skillIs t claudeDoc, absent t codexDoc, remove t claudeDoc]
+
+def agentConflicts : Fixture -> List Case := fun (t : Fixture) => cons (wrote t codexDoc b"user one") [invoke t false "different skill" nil refused, absent t claudeDoc, readIs t codexDoc b"user one", remove t codexDoc, invoke t false "agents options" (approveOld b"test") invalid, wrote t notes b"<!-- errand-lang:skill -->\n", invoke t false "marker conflict" nil refused, absent t claudeDoc, readIs t notes b"<!-- errand-lang:skill -->\n", wrote t notes b"user\n", remove t ".claude/skills/errand-lang", tool t "directory link" [b"/bin/ln", b"-s", at t ".codex/skills/errand-lang", at t ".claude/skills/errand-lang"], invoke t false "link parent" nil refused, absent t codexDoc, absent t agentReceipt]
+
+def cases : Fixture -> List Case := fun (t : Fixture) => listAppend (listAppend (firstCli t) (listAppend (preserveCli t) (cliConflicts t))) (listAppend (listAppend (firstAgents t) (priorLayout t)) (listAppend (keepUserEdits t) (agentConflicts t)))
+
+def success : Text -> Script ExitCode := fun (n : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes "installer tests {n}/{n} passed\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0))
+
+def runCases : List Case -> Script ExitCode := fun (tests : List Case) => fold (fun (f : Case) (k : Script ExitCode) => f k) (success (intToText (natToInt (listLen tests)))) tests
+
+def temporary : Text -> FsPath -> Script ExitCode := fun (root : Text) (d : FsPath) => option (die "temp path") (fun (s : Text) => (fun (t : Fixture) => tool (pair root s) "new HOME" [b"/bin/mkdir", textToBytes (second t)] (runCases (cases t))) (pair root "{s}/home with space")) (bytesToText (fsPathBytes d))
+
+def testRoot : Text -> Script ExitCode := fun (root : Text) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "tempdir") (temporary root) r)
+
+def main : Entry := entryOf 16777216 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (die "root") testRoot (bind (listGet args 0) (fun (b : Bytes) => bytesToText b)))) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))
+def lawBuildArguments : Path (List Bytes) (buildArguments (pair "/repo path" "/personal space") "new tool") [b"/personal space/.local/bin/errand", b"build", b"/repo path/scripts/install.lang", b"cli", b"-o", b"/personal space/new tool"] := refl

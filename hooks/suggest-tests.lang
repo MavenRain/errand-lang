@@ -1,0 +1,35 @@
+-- Run the actual hook as a child with its own temporary HOME.
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def die : Text -> Script ExitCode := fun (label : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr (textToBytes "FAIL suggest {label}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 1))
+
+def exact : Bytes -> ProcResult -> Bool := fun (want : Bytes) (r : ProcResult) => fold (fun (n : Nat) (out err : Bytes) => boolAnd (intEq (natToInt n) 0) (boolAnd (bytesEq out want) (bytesEq err b""))) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+def writeCase : Text -> Text -> Text -> Bytes := fun (dir sid file : Text) => textToBytes (jsonPrint (jsonObject (mapInsert (mapInsert (mapInsert (mapInsert mapEmpty "tool_name" (jsonText "Write")) "cwd" (jsonText dir)) "session_id" (jsonText sid)) "tool_input" (jsonObject (mapInsert mapEmpty "file_path" (jsonText file))))))
+
+def markerName : Bytes -> Bool := fun (b : Bytes) => option false (fun (decoded : Bytes) => boolAnd (intEq (natToInt (bytesLen decoded)) 32) (bytesEq b (textToBytes (hexEncode decoded)))) (bind (bytesToText b) (fun (s : Text) => hexDecode s))
+
+def expected : Bytes := b"{\"hookSpecificOutput\":{\"additionalContext\":\"For a new script, consider errand-lang. See the errand-lang skill and run langc check --json on the source.\",\"hookEventName\":\"PreToolUse\"}}\n"
+
+def invoke : Text -> List Bytes -> Text -> Bytes -> Bytes -> Bytes -> Script ExitCode -> Script ExitCode := fun (label : Text) (cmd : List Bytes) (home : Text) (flag raw want : Bytes) (next : Script ExitCode) => option (die "command") (fun (spec : CmdSpec) => scriptBind ProcResult ExitCode (procRun spec raw) (fun (r : ProcResult) => boolIf (exact want r) next (die label))) (bind (bind (cmdSpec cmd (durationOfNanos 20000000000) 4096 4096) (fun (s : CmdSpec) => cmdWithEnv b"HOME" (textToBytes home) s)) (fun (s : CmdSpec) => cmdWithEnv b"CLAUDE_ERRAND_LANG_NUDGE_DISABLE" flag s))
+
+def done : Script ExitCode := scriptBind (Result StdioErr Unit) ExitCode (writeStdout b"suggest tests 15/15 passed\n") (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 2) (fun (_ : Unit) => exitCodeOf 0) r))
+
+def stored : Text -> Script ExitCode := fun (d : Text) => option (die "path") (fun (p : FsPath) => scriptBind (Capped FsErr (List Bytes)) ExitCode (fsList p 4096) (fun (r : Capped FsErr (List Bytes)) => fold (fun (items : List Bytes) => boolIf (boolAnd (intEq (natToInt (listLen items)) 3) (intEq (natToInt (listLen (filter markerName items))) 3)) done (die "markers")) (die "list cap") (fun (_ : FsErr) => die "list") r)) (fsPath (textToBytes "{d}/.claude/errand-nudges"))
+
+def checkWrite : Text -> List Bytes -> Text -> Text -> Text -> Bytes -> Script ExitCode -> Script ExitCode := fun (d : Text) (cmd : List Bytes) (label sid leaf : Text) (out : Bytes) => invoke label cmd d b"0" (writeCase d sid leaf) out
+
+def accepts : Text -> List Bytes -> Script ExitCode := fun (d : Text) (cmd : List Bytes) => checkWrite d cmd "python" "one" "new.py" expected (checkWrite d cmd "repeat" "one" "different.sh" b"" (checkWrite d cmd "shell" "two" "{d}/new.sh" expected (checkWrite d cmd "session data" "../../outside" "file name.py" expected (stored d))))
+
+def refuses : Text -> List Bytes -> Script ExitCode := fun (d : Text) (cmd : List Bytes) => checkWrite d cmd "unrelated" "one" "new.lang" b"" (checkWrite d cmd "existing" "one" "exists.py" b"" (checkWrite d cmd "link" "one" "link.sh" b"" (checkWrite d cmd "directory" "one" "dir.sh" b"" (checkWrite d cmd "stat fault" "one" "exists.py/x.sh" b"" (accepts d cmd)))))
+
+def cases : Text -> List Bytes -> Script ExitCode := fun (d : Text) (cmd : List Bytes) => invoke "malformed" cmd d b"" b"{" b"" (invoke "wrong tool" cmd d b"0" b"{\"tool_name\":\"Edit\",\"session_id\":\"one\",\"tool_input\":{\"file_path\":\"/x.py\"}}" b"" (invoke "no session" cmd d b"0" b"{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/x.py\"}}" b"" (invoke "disabled" cmd d b"1" (writeCase d "one" "x.py") b"" (invoke "marker fault" cmd "{d}/bad" b"0" (writeCase d "one" "x.py") b"" (refuses d cmd)))))
+
+def prepare : Text -> List Bytes -> Script ExitCode := fun (d : Text) (cmd : List Bytes) => invoke "dirs" [b"/bin/mkdir", b"-p", textToBytes "{d}/.claude", textToBytes "{d}/bad/.claude", textToBytes "{d}/dir.sh"] d b"" b"" b"" (invoke "files" [b"/usr/bin/touch", textToBytes "{d}/exists.py", textToBytes "{d}/bad/.claude/errand-nudges"] d b"" b"" b"" (invoke "link" [b"/bin/ln", b"-s", textToBytes "{d}/missing", textToBytes "{d}/link.sh"] d b"" b"" b"" (cases d cmd)))
+
+def main : Entry := entryOf 524288 0 (scriptBind (List Bytes) ExitCode argv (fun (cmd : List Bytes) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "tempdir") (fun (d : FsPath) => option (die "path encoding") (fun (s : Text) => prepare s cmd) (bytesToText (fsPathBytes d))) r))) onInt
+def lawObserve : Path (List Bool) (map (exact b"yes") [procExited 0 b"yes" b"", procExited 0 b"yes\n" b"", procExited 0 b"yes" b"noise", procExited 1 b"yes" b"", procSignaled 1 b"" b"", procTimedOut b"" b"", procSpawnFailed fsNotFound, procOver]) [true, false, false, false, false, false, false, false] := refl
+
+def lawWrite : Path Bytes (writeCase "/tmp/w" "a" "x.py") b"{\"cwd\":\"/tmp/w\",\"session_id\":\"a\",\"tool_input\":{\"file_path\":\"x.py\"},\"tool_name\":\"Write\"}" := refl
+
+def lawMarker : Path (List Bool) (map markerName [b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", b"abc", b"../abc", b"not-a-digest"]) [true, false, false, false] := refl

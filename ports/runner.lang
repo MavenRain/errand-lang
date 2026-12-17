@@ -46,7 +46,11 @@ def classifierOld : Text -> List Text := fun (pyBin : Text) => (["/usr/bin/env",
 
 def classifierForms : List Text := ["old", "eval", "native", "exe"]
 
-def classifierCommand : Text -> Text -> Text -> Text -> Text -> List Bytes := fun (pyBin td diffExe expectExe form : Text) => boolIf (textEq form "old") [textToBytes expectExe, textToBytes (cfgExpect td "ports/prefer-rg-sd/expect.jsonl" (classifierOld pyBin))] [textToBytes diffExe, textToBytes (cfgDiff td (classifierOld pyBin) (boolIf (textEq form "exe") ["{td}/prefer-rg-sd"] ["build/langc", "--engine", form, "run", "ports/prefer-rg-sd/port.lang", "classifyOnly"]))]
+def classifierUsing : Text -> Text -> Text -> Text -> Text -> Text -> List Bytes := fun (source pyBin td diffExe expectExe form : Text) => boolIf (textEq form "old") [textToBytes expectExe, textToBytes (cfgExpect td "ports/prefer-rg-sd/expect.jsonl" (classifierOld pyBin))] [textToBytes diffExe, textToBytes (cfgDiff td (classifierOld pyBin) (boolIf (textEq form "exe") ["{td}/prefer-rg-sd"] ["build/langc", "--engine", form, "run", source, "classifyOnly"]))]
+
+def classifierCommand : Text -> Text -> Text -> Text -> Text -> List Bytes := classifierUsing "ports/prefer-rg-sd/port.lang"
+
+def classifierPrepared : Text -> Text -> Text -> Text -> Text -> List Bytes := fun (pyBin td : Text) => classifierUsing "{td}/classifier.lang" pyBin td
 
 -- Check the reference against the saved results before the three live comparisons,
 -- honoring PYTHON3 while keeping the minimal environment for the frozen child.
@@ -59,7 +63,7 @@ def readCases : Text -> (Bytes -> Script ExitCode) -> Script ExitCode := fun (p 
 def classifierReports : Text -> Prod Text Text := fun (form : Text) => boolIf (textEq form "old") (pair "014c206bc0092138c5991c39bffbc3be76c0f0319fdd6e61155f65abe9e61fa4" "f362160e118574feb9770d78ad14a6f51dbcbd4322bba13d9a4a9a234a494c74") (pair "f4172a0a2554676567b51664864c177fb25ead9ff56afade18453b81422e55ef" "c43f507e2dda5ef6da700ca4b0bb0fdf1e8f15010c644541d76dfa25433c5399")
 
 -- Each group has a separate step timeout. Use the same command for both.
-def classifierPair : Text -> Text -> Text -> Text -> Bytes -> Bytes -> Text -> Script ExitCode -> Script ExitCode := fun (pyBin td diffExe expectExe : Text) (early late : Bytes) (form : Text) => (fun (cmd : List Bytes) (pins : Prod Text Text) (next : Script ExitCode) => runChecked (some (first pins)) "prefer-rg-sd {form} first" cmd early (runChecked (some (second pins)) "prefer-rg-sd {form} later" cmd late next)) (classifierCommand pyBin td diffExe expectExe form) (classifierReports form)
+def classifierPair : Text -> Text -> Text -> Text -> Bytes -> Bytes -> Text -> Script ExitCode -> Script ExitCode := fun (pyBin td diffExe expectExe : Text) (early late : Bytes) (form : Text) => (fun (cmd : List Bytes) (pins : Prod Text Text) (next : Script ExitCode) => runChecked (some (first pins)) "prefer-rg-sd {form} first" cmd early (runChecked (some (second pins)) "prefer-rg-sd {form} later" cmd late next)) (classifierPrepared pyBin td diffExe expectExe form) (classifierReports form)
 
 def classifierPins : Script ExitCode -> Script ExitCode := fun (next : Script ExitCode) => checkPin "ports/prefer-rg-sd/old/prefer-rg-sd.py" "3380f61fce2c3ce789b7fd81f5f1debc2562544bdd80aadae40b6c4837ba5ddc" (checkPin "ports/prefer-rg-sd/cases-first.jsonl" "b887508c3ef7f12c01eee69f0b87f3618c3e6c7a3563bca640f11dca70486553" (checkPin "ports/prefer-rg-sd/cases-later.jsonl" "24f52b1252b6cf2f2d2ad078137900eab7ee02ede129a565d262a031473ae1a0" (checkPin "ports/prefer-rg-sd/expect.jsonl" "80da1f7d8e8563202983fe835a52f8ffa85d1c6b21a20af7d72403816fbc8761" next)))
 
@@ -71,4 +75,121 @@ def runKit : Text -> Text -> Text -> Text -> Script ExitCode := fun (pyBin td di
 
 def runWithDir : Text -> Text -> Bytes -> Bytes -> Script ExitCode := fun (pyBin td : Text) (u2CasesB atgCasesB : Bytes) => (fun (diffExe expectExe u2Exe atgExe : Text) (u2OldCmd atgOldCmd : List Text) => runOk "build diff checkExpect" [b"build/langc", b"build", b"ports/diff.lang", b"checkExpect", b"-o", textToBytes expectExe] b"" (runOk "build diff diffLive" [b"build/langc", b"build", b"ports/diff.lang", b"diffLive", b"-o", textToBytes diffExe] b"" (runOk "build u2-counts port" [b"build/langc", b"build", b"ports/u2-counts/port.lang", b"main", b"-o", textToBytes u2Exe] b"" (runOk "u2-counts old vs expect.jsonl" [textToBytes expectExe, textToBytes (cfgExpect td "ports/u2-counts/expect.jsonl" u2OldCmd)] u2CasesB (runOk "u2-counts live diff (eval)" [textToBytes diffExe, textToBytes (cfgDiff td u2OldCmd ["build/langc", "--engine", "eval", "run", "ports/u2-counts/port.lang", "main"])] u2CasesB (runOk "u2-counts live diff (native)" [textToBytes diffExe, textToBytes (cfgDiff td u2OldCmd ["build/langc", "--engine", "native", "run", "ports/u2-counts/port.lang", "main"])] u2CasesB (runOk "u2-counts live diff (exe)" [textToBytes diffExe, textToBytes (cfgDiff td u2OldCmd [u2Exe])] u2CasesB (runOk "u2-counts live diff (default work env)" [textToBytes diffExe, textToBytes (cfgDiff td u2OldCmd [u2Exe])] defaultEnvCase (runOk "build agent-type-guard port" [b"build/langc", b"build", b"ports/agent-type-guard/port.lang", b"main", b"-o", textToBytes atgExe] b"" (runOk "agent-type-guard old vs expect.jsonl" [textToBytes expectExe, textToBytes (cfgExpect td "ports/agent-type-guard/expect.jsonl" atgOldCmd)] atgCasesB (runOk "agent-type-guard live diff (eval)" [textToBytes diffExe, textToBytes (cfgDiff td atgOldCmd ["build/langc", "--engine", "eval", "run", "ports/agent-type-guard/port.lang", "main"])] atgCasesB (runOk "agent-type-guard live diff (native)" [textToBytes diffExe, textToBytes (cfgDiff td atgOldCmd ["build/langc", "--engine", "native", "run", "ports/agent-type-guard/port.lang", "main"])] atgCasesB (runOk "agent-type-guard live diff (exe)" [textToBytes diffExe, textToBytes (cfgDiff td atgOldCmd [atgExe])] atgCasesB (runKit pyBin td diffExe expectExe)))))))))))))) "{td}/diff-live" "{td}/check-expect" "{td}/u2-counts" "{td}/agent-type-guard" [pyBin, "ports/u2-counts/old/u2-counts.py"] [pyBin, "ports/agent-type-guard/old/agent-type-guard.py"]
 
-def main : Entry := entryOf 8388608 0 (scriptBind (Option Bytes) ExitCode (env b"PYTHON3") (fun (pyEnv : Option Bytes) => checkPin "ports/u2-counts/old/u2-counts.py" "437f5035bfff86ac5a8c36fb097b45fc0f11fa121f845286f119c54516db36fe" (checkPin "ports/agent-type-guard/old/agent-type-guard.py" "aca232fbcd2ab1de0483714d8170fc4cfa0861e2662afac230d0c76c7da4acf8" (readCases "ports/u2-counts/cases.jsonl" (fun (u2CasesB : Bytes) => readCases "ports/agent-type-guard/cases.jsonl" (fun (atgCasesB : Bytes) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (tr : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "tempdir") (fun (tdFp : FsPath) => option (die "tempdir utf8") (fun (td : Text) => runWithDir (pyBinOf pyEnv) td u2CasesB atgCasesB) (bytesToText (fsPathBytes tdFp))) tr))))))) onInt
+-- Check the classifier bytes before the two original groups.
+-- This avoids loading the full rewriter for each classifier case.
+def takePrefix : Nat -> Text -> Bytes -> Option Bytes := fun (n : Nat) (pin : Text) (src : Bytes) => (fun (b : Bytes) => boolIf (boolAnd (natEqB n (bytesLen b)) (reportMatches (some pin) b)) (some b) none) (bytesSlice src 0 n)
+
+def classifierBytes : Bytes -> Option Bytes := takePrefix 171063 "abdc88e6b750ab5c54549d9c5832ce61bae14a2dc40c8eadca5624ae95a95b41"
+
+-- The checked port has one definition per line. Keep each definition
+-- except a Path. Check only the type field for the Path keyword.
+def keepHookDef : Text -> List Text -> Option (List Text) := fun (line : Text) (defs : List Text) => boolIf (boolOr (textEq line "") (textStartsWith "--" line)) (some defs) (boolIf (textStartsWith "def " line) (map (fun (k : Text) => boolIf (boolOr (textEq k "Path") (textEq k "PathP")) defs (cons line defs)) (listGet (textSplit " " line) 3)) none)
+
+def hookDefinitions : Text -> Option Text := fun (s : Text) => bind (fold (fun (line : Text) (acc : Option (List Text)) => bind acc (keepHookDef line)) (some nil) (textSplit "\n" s)) (fun (defs : List Text) => boolIf (natEqB 0 (listLen defs)) none (some "{textJoin "\n\n" defs}\n"))
+
+-- Match rows by position. Keep each original JSON line. Use both
+-- ids and a set of previous ids to check the one-to-one mapping.
+def HookBatchState : Type 0 := Prod Nat (Prod (Map Text Unit) (List Text))
+
+def hookRowId : Text -> Option Text := fun (s : Text) => resultCase JsonErr Json (Option Text) (fun (_ : JsonErr) => none) (fun (j : Json) => bind (jsonField j "id") (fun (v : Json) => jsonAsText v)) (jsonParse s)
+
+def addHookPair : HookBatchState -> Nat -> Text -> Text -> Text -> Option HookBatchState := fun (st : HookBatchState) (i : Nat) (c r id : Text) => (fun (seen : Map Text Unit) => boolIf (boolOr (textEq id "") (option false (fun (_ : Unit) => true) (mapLookup seen id))) none (bind (hookRowId r) (fun (rid : Text) => boolIf (textEq id rid) (some (pair i (pair (mapInsert seen id unit) (cons "{c}\t{r}\n" (second (second st)))))) none))) (first (second st))
+
+def combineHookPair : List Text -> Text -> HookBatchState -> Option HookBatchState := fun (expect : List Text) (c : Text) (st : HookBatchState) => bind (intToNat (intSub (natToInt (first st)) 1)) (fun (i : Nat) => bind (listGet expect i) (fun (r : Text) => bind (hookRowId c) (addHookPair st i c r)))
+
+def hookFile : Nat -> Bytes -> Option (List Text) := fun (n : Nat) (b : Bytes) => bind (bytesToText b) (fun (t : Text) => (fun (rows : List Text) => boolIf (boolAnd (natEqB n (listLen rows)) (textEq t "{textJoin "\n" rows}\n")) (some rows) none) (textLines t))
+
+def hookZip : Nat -> List Text -> List Text -> Option Bytes := fun (n : Nat) (cases expected : List Text) => map (fun (st : HookBatchState) => textToBytes (textJoin "" (second (second st)))) (fold (fun (c : Text) (acc : Option HookBatchState) => bind acc (combineHookPair expected c)) (some (pair n (pair mapEmpty nil))) cases)
+
+def hookBatch : Nat -> Bytes -> Bytes -> Option Bytes := fun (n : Nat) (cases expected : Bytes) => bind (hookFile n cases) (fun (xs : List Text) => bind (hookFile n expected) (hookZip n xs))
+-- A different prefix must fail before any test starts.
+def lawClassifierSource : Path (List (Option Bytes)) (map (takePrefix 3 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") [b"abcd", b"abc", b"ab", b"abC", b""]) [some b"abc", some b"abc", none, none, none] := refl
+
+-- Keep the original, single-line definitions and their order.
+-- With no definitions, reject the source.
+def lawHookDefinitions : Path (List (Option Text)) (map hookDefinitions ["-- head\ndef a : Nat := 1\n\ndef law : Path Nat a 1 := refl\n\ndef b : Nat := a\n", "def a : Nat := 1\n  unit\n", "def a : Text := \" : Path \"\n", "-- note\n\ndef b : Path Nat 1 1 := refl\n", ""]) [some "def a : Nat := 1\n\ndef b : Nat := a\n", none, some "def a : Text := \" : Path \"\n", none, none] := refl
+
+-- Pair only complete files of the required length. Never drop
+-- unmatched rows or accept a repeated case id.
+def lawHookBatch : Path (List (Option Bytes)) ((fun (a b : Text) => map (fun (p : Prod Text Text) => hookBatch 2 (textToBytes (first p)) (textToBytes (second p))) [pair "{a}\n{b}\n" "{a}\n{b}\n", pair "{a}\n{b}\n" "{b}\n{a}\n", pair "{a}\n" "{a}\n", pair "{a}\n{b}\n" "{a}\n", pair "{a}\n" "{a}\n{b}\n", pair "{a}\n{a}\n" "{a}\n{a}\n", pair "{a}\n{b}" "{a}\n{b}\n", pair "{a}\n\n" "{a}\n\n"]) "\{\"id\":\"a\"}" "\{\"id\":\"b\"}") [some b"{\"id\":\"a\"}\t{\"id\":\"a\"}\n{\"id\":\"b\"}\t{\"id\":\"b\"}\n", none, none, none, none, none, none, none] := refl
+
+-- Check all four forms again with the pinned temporary source.
+-- The two executable forms retain the original commands.
+def lawClassifierPrepared : Path (List (List Bytes)) (map (classifierPrepared "python3" "/t" "diff" "check") classifierForms) [classifierCommand "python3" "/t" "diff" "check" "old", [b"diff", textToBytes (cfgDiff "/t" (classifierOld "python3") ["build/langc", "--engine", "eval", "run", "/t/classifier.lang", "classifyOnly"])], [b"diff", textToBytes (cfgDiff "/t" (classifierOld "python3") ["build/langc", "--engine", "native", "run", "/t/classifier.lang", "classifyOnly"])], classifierCommand "python3" "/t" "diff" "check" "exe"] := refl
+
+-- Each source has the same non-Path definitions in the same order.
+-- Remove blank lines between definitions before the byte checks.
+def hookPrograms : Bytes -> Bytes -> Bytes -> Bytes -> Option (Prod Bytes Bytes) := fun (port diff tests laws : Bytes) => map (fun (txt : Text) => (fun (base : Bytes) => pair (bytesConcat base (bytesConcat diff tests)) (bytesConcat base laws)) (textToBytes (textReplace "\n\n" "\n" txt))) (bind (bytesToText port) hookDefinitions)
+
+def fullTestCommand : Text -> Text -> Option Bytes -> List Bytes := fun (td engine : Text) (py : Option Bytes) => (fun (cmd : List Bytes) => option cmd (fun (p : Bytes) => listAppend cmd (cons p nil)) py) [b"build/langc", b"--engine", textToBytes engine, b"run", textToBytes "{td}/suite.lang", b"testFull", textToBytes "{td}/hook"]
+
+def hookSlices : Nat -> Nat -> Bytes -> Prod Bytes (Prod Bytes Bytes) := fun (a b : Nat) (src : Bytes) => pair (bytesSlice src 0 a) (pair (bytesSlice src a b) (bytesSlice src b (bytesLen src)))
+
+-- Use a temporary directory that the runner owns and clears at exit.
+def putTestFile : Text -> Bytes -> Script ExitCode -> Script ExitCode := fun (path : Text) (data : Bytes) (next : Script ExitCode) => option (die "invalid test path") (fun (p : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsWrite p data) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script ExitCode) (fun (_ : FsErr) => die "cannot write {path}") (fun (_ : Unit) => next) r)) (fsPath (textToBytes path))
+
+def readPinned : Text -> Text -> (Bytes -> Script ExitCode) -> Script ExitCode := fun (path pin : Text) (k : Bytes -> Script ExitCode) => readCases path (fun (b : Bytes) => boolIf (reportMatches (some pin) b) k (fun (_ : Bytes) => die "bad pin for {path}") b)
+
+def readHookPort : (Bytes -> Script ExitCode) -> Script ExitCode := readPinned "ports/prefer-rg-sd/port.lang" "97fa7f3383c469a217ba11fb4d718bf737b3c3b7a24b0e9eecb9c1bc1e09eecc"
+
+def readClassifier : (Bytes -> Script ExitCode) -> Script ExitCode := fun (k : Bytes -> Script ExitCode) => readHookPort (fun (b : Bytes) => option (die "bad classifier source") k (classifierBytes b))
+
+-- Run the full checker before the per-case tests. The latter need
+-- the 348 executable definitions in the original order. Pin those
+-- bytes as well as the full classifier prefix and the complete port.
+def classifierProgram : Text -> Bytes -> Option Bytes := fun (pin : Text) (b : Bytes) => bind (bind (bytesToText b) hookDefinitions) (fun (s : Text) => (fun (out : Bytes) => boolIf (reportMatches (some pin) out) (some out) none) (textToBytes s))
+
+def readProgram : (Bytes -> Script ExitCode) -> Script ExitCode := fun (k : Bytes -> Script ExitCode) => readClassifier (fun (b : Bytes) => option (die "bad classifier definitions") k (classifierProgram "46b72a5e00fd1038fd664ade0f9a92444dfb6859ea944410a999f19ed0ed960e" b))
+
+def writeClassifier : Bytes -> Script ExitCode := fun (b : Bytes) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout b) (fun (r : Result StdioErr Unit) => resultCase StdioErr Unit (Script ExitCode) (fun (_ : StdioErr) => die "cannot write classifier") (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0)) r)
+
+def classifierSource : Entry := entryOf 8388608 0 (readClassifier writeClassifier) onInt
+
+def classifierDefinitions : Entry := entryOf 8388608 0 (readProgram writeClassifier) onInt
+
+-- Check the original classifier with all its laws. For repeated
+-- executions pin all other definitions in the same order.
+def lawClassifierProgram : Path (List (Option Bytes)) ((fun (want : Bytes) => map (classifierProgram (hexEncode (sha256ToBytes (sha256 want)))) [want, b"-- header\ndef n : Nat := 1\n\ndef p : Path Nat n 1 := refl\n\ndef m : Nat := 2\n", b"def m : Nat := 2\ndef n : Nat := 1\n", b"def n : Nat := 1\n", b"def n : Nat := 1\ndef m : Nat := 3\n", b"bad\n", b"\xff"]) b"def n : Nat := 1\n\ndef m : Nat := 2\n") [some b"def n : Nat := 1\n\ndef m : Nat := 2\n", some b"def n : Nat := 1\n\ndef m : Nat := 2\n", none, none, none, none, none] := refl
+
+def putClassifier : Text -> Script ExitCode -> Script ExitCode := fun (td : Text) (next : Script ExitCode) => readProgram (fun (b : Bytes) => putTestFile "{td}/classifier.lang" b next)
+
+-- Run the original 200 requests, 116 unit cases and 55 reader
+-- cases separately under the same timeout. Pin all PASS lines and
+-- the summary in each group. Only split the verified input.
+def runHookGroups : Text -> Option Bytes -> Bytes -> Text -> Script ExitCode -> Script ExitCode := fun (td : Text) (py : Option Bytes) (data : Bytes) (engine : Text) (next : Script ExitCode) => (fun (cmd : List Bytes) (gs : Prod Bytes (Prod Bytes Bytes)) => runChecked (some "7125d10fb43a636212492740835268e50bb595465e16a0ce81e3e243d4088302") "prefer-rg-sd {engine} full 200" cmd (first gs) (runChecked (some "bec280ffd61e2ae1258e9a03ca2ec926f556e67f3d81071104297c9c6983fff4") "prefer-rg-sd {engine} units 116" cmd (first (second gs)) (runChecked (some "8d5500f7c16edb1178d150fa4ca3c97f87e41f30240b219e1f68547ed49cbe8b") "prefer-rg-sd {engine} reader 55" cmd (second (second gs)) next))) (fullTestCommand td engine py) (hookSlices 126505 180547 data)
+
+def readHookBatch : (Bytes -> Script ExitCode) -> Script ExitCode := fun (k : Bytes -> Script ExitCode) => readPinned "ports/prefer-rg-sd/cases-full.jsonl" "074491a29346024d4fc9e3da66f9bd2edf107591136c9f6dbe542d8d4f7194b1" (fun (cases : Bytes) => readPinned "ports/prefer-rg-sd/expect-full.jsonl" "75eaf13fb7ddffb1e281c6bac2de85b1cb2b61582a6de5a695aa733facfb0372" (fun (expected : Bytes) => option (die "invalid hook batch") (fun (b : Bytes) => boolIf (reportMatches (some "1c285a15ecc1a37834470b74eb8a81f6dc4e6d8ce2132508d8d589df715d6052") b) k (fun (_ : Bytes) => die "unexpected hook batch") b) (hookBatch 371 cases expected)))
+
+def checkedHookFiles : Text -> Prod Bytes Bytes -> Script ExitCode -> Script ExitCode := fun (td : Text) (programs : Prod Bytes Bytes) (next : Script ExitCode) => boolIf (boolAnd (reportMatches (some "1cd3f45a2621199834b5d472f3db4ae5177bd604a26cbdbb495dc674ccc260ca") (first programs)) (reportMatches (some "a9b9e50cc547d7d3919124caf459f6e993514135707db11359b603abbff8573f") (second programs))) (putTestFile "{td}/suite.lang" (first programs) (putTestFile "{td}/caller.lang" (second programs) next)) (die "unexpected assembled hook tests")
+
+def prepareHookTests : Text -> Script ExitCode -> Script ExitCode := fun (td : Text) (next : Script ExitCode) => readHookPort (fun (port : Bytes) => readCases "ports/diff.lang" (fun (diff : Bytes) => readCases "ports/prefer-rg-sd/full-tests.lang.inc" (fun (tests : Bytes) => readCases "ports/prefer-rg-sd/caller-laws.lang.inc" (fun (laws : Bytes) => option (die "cannot assemble hook tests") (fun (programs : Prod Bytes Bytes) => checkedHookFiles td programs next) (hookPrograms port diff tests laws)))))
+
+def checkTestSource : Text -> Text -> Script ExitCode -> Script ExitCode := fun (td name : Text) (next : Script ExitCode) => (fun (path : Bytes) => runOk "check {name}" [b"build/langc", b"check", b"--json", path] b"" (runOk "format {name}" [b"build/langc", b"fmt", b"--check", path] b"" next)) (textToBytes "{td}/{name}.lang")
+
+def fullTestsAt : Option Bytes -> Text -> Script ExitCode := fun (py : Option Bytes) (td : Text) => prepareHookTests td (checkTestSource td "caller" (checkTestSource td "suite" (readHookBatch (fun (data : Bytes) => runOk "build prefer-rg-sd main" [b"build/langc", b"build", b"ports/prefer-rg-sd/port.lang", b"main", b"-o", textToBytes "{td}/hook"] b"" (fold (runHookGroups td py data) (scriptBind Unit ExitCode (say "prefer-rg-sd full 371/371 passed on both engines and executable") (fun (_ : Unit) => scriptPure ExitCode (exitCodeOf 0))) ["eval", "native"])))))
+
+def fullTests : Option Bytes -> Script ExitCode := fun (py : Option Bytes) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "hook tempdir") (fun (p : FsPath) => option (die "hook tempdir encoding") (fullTestsAt py) (bytesToText (fsPathBytes p))) r)
+
+-- The normal gate uses only the saved results. The ports-diff
+-- target also runs the pinned reference on each input.
+def savedFull : Entry := entryOf 8388608 0 (fullTests none) onInt
+
+def liveComparisons : Script ExitCode := checkPin "ports/prefer-rg-sd/old/prefer-rg-sd.py" "3380f61fce2c3ce789b7fd81f5f1debc2562544bdd80aadae40b6c4837ba5ddc" (scriptBind (Option Bytes) ExitCode (env b"PYTHON3") (fun (py : Option Bytes) => fullTests (some (textToBytes (pyBinOf py)))))
+
+def liveFull : Entry := entryOf 8388608 0 liveComparisons onInt
+
+-- Derive both test programs from the same definitions. Full tests
+-- need the comparison helpers. Caller laws need only the port.
+def lawHookPrograms : Path (List (Option (Prod Bytes Bytes))) (map (fun (src : Bytes) => hookPrograms src b"D\n" b"S\n" b"L\n") [b"def x : Nat := 1\n\ndef y : Nat := x\n", b"bad\n", b"\xff"]) [some (pair b"def x : Nat := 1\ndef y : Nat := x\nD\nS\n" b"def x : Nat := 1\ndef y : Nat := x\nL\n"), none, none] := refl
+
+-- The saved check has no Python argument. The reference check
+-- passes the interpreter as a separate argument to testFull.
+def lawHookCommands : Path (List (List Bytes)) (map (fullTestCommand "td" "native") [none, some b"test python"]) [[b"build/langc", b"--engine", b"native", b"run", b"td/suite.lang", b"testFull", b"td/hook"], [b"build/langc", b"--engine", b"native", b"run", b"td/suite.lang", b"testFull", b"td/hook", b"test python"]] := refl
+
+-- Split only a batch with a verified hash. These boundaries are byte
+-- offsets, including the final LF in each group.
+def lawHookSlices : Path (List (Prod Bytes (Prod Bytes Bytes))) (map (hookSlices 2 5) [b"A\nBC\nD\n", b"A\nBC\n", b""]) [pair b"A\n" (pair b"BC\n" b"D\n"), pair b"A\n" (pair b"BC\n" b""), pair b"" (pair b"" b"")] := refl
+
+def previousChecks : Script ExitCode := scriptBind (Option Bytes) ExitCode (env b"PYTHON3") (fun (pyEnv : Option Bytes) => checkPin "ports/u2-counts/old/u2-counts.py" "437f5035bfff86ac5a8c36fb097b45fc0f11fa121f845286f119c54516db36fe" (checkPin "ports/agent-type-guard/old/agent-type-guard.py" "aca232fbcd2ab1de0483714d8170fc4cfa0861e2662afac230d0c76c7da4acf8" (readCases "ports/u2-counts/cases.jsonl" (fun (u2CasesB : Bytes) => readCases "ports/agent-type-guard/cases.jsonl" (fun (atgCasesB : Bytes) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (tr : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "tempdir") (fun (tdFp : FsPath) => option (die "tempdir utf8") (fun (td : Text) => putClassifier td (runWithDir (pyBinOf pyEnv) td u2CasesB atgCasesB)) (bytesToText (fsPathBytes tdFp))) tr))))))
+
+def main : Entry := entryOf 8388608 0 (scriptBind ExitCode ExitCode previousChecks (fun (code : ExitCode) => boolIf (natEqB (exitCodeNat code) 0) liveComparisons (scriptPure ExitCode code))) onInt

@@ -12,6 +12,11 @@
      Value-model module (`langc --engine native ir PROG DEF --time REPS`),
      the start cost of the native engine for `langc run`. */
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
+#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +63,61 @@ static char *emit_c99_text(const IrProgram *prog, int lib, FILE *err) {
   return NULL;
 }
 
+/* On macOS libtcc passes the output name to the signing command.
+   For a path outside the simple name set, give the signer a private
+   relative name. Move the signed file within its destination directory.
+   This runs only in the single-threaded build command. */
+static int native_private_name(const char *path) {
+#ifdef __APPLE__
+  static const char simple[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-";
+  return path[0] == '-' || path[strspn(path, simple)] != '\0';
+#else
+  (void)path;
+  return 0;
+#endif
+}
+
+static int native_output(TCCState *s, const char *path) {
+#ifdef __APPLE__
+  if (native_private_name(path)) {
+    const char *slash = strrchr(path, '/');
+    const char *leaf = slash != NULL ? slash + 1 : path;
+    char dir[] = ".langc.XXXXXX";
+    char file[sizeof dir + sizeof "/exe"];
+    int saved = -1;
+    int ok = 0;
+    if (*leaf == '\0') return 0;
+    if (slash != NULL) {
+      char *parent = strndup(path, (size_t)(leaf - path));
+      if (parent == NULL) return 0;
+      saved = open(".", O_RDONLY | O_CLOEXEC);
+      if (saved < 0 || chdir(parent) != 0) {
+        if (saved >= 0) (void)close(saved);
+        free(parent);
+        return 0;
+      }
+      free(parent);
+    }
+    if (mkdtemp(dir) != NULL) {
+      (void)snprintf(file, sizeof file, "%s/exe", dir);
+      ok = tcc_output_file(s, file) == 0 && rename(file, leaf) == 0;
+      if (!ok) (void)unlink(file);
+      (void)rmdir(dir);
+    }
+    if (saved >= 0) {
+      int rc;
+      do {
+        rc = fchdir(saved);
+      } while (rc != 0 && errno == EINTR);
+      if (rc != 0) ok = 0;
+      (void)close(saved);
+    }
+    return ok;
+  }
+#endif
+  return tcc_output_file(s, path) == 0;
+}
+
 static int native_compile_exe(const char *text, const char *out_path, NativeErr *e) {
   TCCState *s = tcc_new();
   int ok = s != NULL;
@@ -66,7 +126,7 @@ static int native_compile_exe(const char *text, const char *out_path, NativeErr 
     tcc_set_error_func(s, e, native_tcc_error);
     tcc_set_lib_path(s, TCC_LIB_DIR);
     ok = tcc_set_options(s, "-w") == 0 && tcc_set_output_type(s, TCC_OUTPUT_EXE) == 0 &&
-         tcc_compile_string(s, text) == 0 && tcc_output_file(s, out_path) == 0;
+         tcc_compile_string(s, text) == 0 && native_output(s, out_path);
     tcc_delete(s);
   }
   if (!ok) native_tcc_error(e, "libtcc failed");
@@ -382,11 +442,11 @@ int native_value_write(const char *src, size_t len, const char *out_path, FILE *
          tcc_set_output_type(s, TCC_OUTPUT_EXE) == 0 &&
          tcc_compile_string(s, src) == 0 &&
          tcc_add_file(s, ERRAND_RT_LIB) == 0 &&
-         tcc_output_file(s, out_path) == 0;
+         native_output(s, out_path);
     tcc_delete(s);
   }
   if (!ok) {
-    (void)unlink(out_path);
+    if (!native_private_name(out_path)) (void)unlink(out_path);
     native_tcc_error(&e, "libtcc failed for the standalone executable");
   }
   return ok;

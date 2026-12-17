@@ -11,12 +11,11 @@ Implementation placement (Q-S7-7 (a)):
   JSON-RPC 2.0 dispatch and JSON writer. It depends on `src/front/json.c`
   only: it does not depend on SQLite, the parser or the checker.
   `test/mcptool.c` tests it under strict UBSan.
-- `src/mcp.c`: tool dispatch glue calling `query_run` and the front-end
-  checker (`front_load`, `check_program`, `script_entry_info`,
-  `serve_entry_info`).
-- Build: linked into `build/langc` and `build/langc-fault` by `$(CC)`. A
-  dedicated `$(TCC)` compile target proves TinyCC-clean compilation.
-  `check-clang` covers both files through `SRC`.
+- `src/mcp.c` selects the query, checker or formatter. Only a query
+  can index the table of query forms. The source tools use the same
+  checker and formatter functions as the CLI.
+- TinyCC builds `build/langc` and `build/langc-fault`. The
+  `check-clang` target also checks both MCP source files.
 
 ## 1. Protocol revision (pinned in S7 U6)
 
@@ -91,7 +90,7 @@ implement resources, prompts, logging or sampling (Q-S7-8 (a)).
 | `initialize` | Request | Object with `protocolVersion`, `capabilities` and `clientInfo` (section 1) | `{"protocolVersion": "<negotiated, section 1>", "capabilities": {"tools": {}}, "serverInfo": {"name": "langc", "version": "<version>"}}` |
 | `notifications/initialized` | Notification | Omitted or object | No response |
 | `ping` | Request | Omitted or object | `{}` |
-| `tools/list` | Request | Omitted or object | `{"tools": [...]}` (the 9 tools in fixed order, section 5) |
+| `tools/list` | Request | Omitted or object | `{"tools": [...]}` (the 11 tools in fixed order, section 5) |
 | `tools/call` | Request | `{"name": "<tool>", "arguments": {...}}` (`arguments` optional, defaults to `{}`) | `{"content": [{"type": "text", "text": "..."}]}` plus `"isError": true` on refusal or fault |
 
 Additional dispatch rules:
@@ -102,7 +101,7 @@ Additional dispatch rules:
   `-32600` with `"id": null` (the `-32600` row in section 4).
 - Any request (with `"id"`) naming a method outside the table returns
   `-32601` (`Method not found`).
-- In the `initialize` result, `serverInfo.version` is `"0.7.0"`.
+- In the `initialize` result, `serverInfo.version` is `"0.9.0"`.
 
 ## 4. Error codes
 
@@ -117,19 +116,20 @@ Protocol errors return `{"jsonrpc":"2.0","id":<id>,"error":{"code":<N>,"message"
 | `-32603` | Internal error | Host out of memory in the protocol layer | `null` |
 
 Tool execution faults are not JSON-RPC errors. Missing database files,
-query faults (`no name`, `bad hash`, `no def`, `bad signature`), `check`
-parse or type refusals, an argument that holds a NUL byte (`USAGE`),
-`check` source larger than `SOURCE_MAX_BYTES` (1 MiB, `IO_SIZE`), tool
+query faults (`no name`, `bad hash`, `no def`, `bad signature`), source
+refusals, a NUL in a tool 1 to 9 argument (`USAGE`), source larger
+than `SOURCE_MAX_BYTES` (1 MiB, `IO_SIZE`), tool
 output that is not valid UTF-8, a tool output memory stream that cannot be
 opened (`OOM`) and `MCP_RESPONSE_MAX` overflow return a normal JSON-RPC
 `"result"` with `"isError": true` (section 6).
 
 ## 5. Tools and input schemas
 
-`tools/list` always returns the 9 tools in this fixed order (Q-S7-9 (a)).
-Tools 1 to 8 correspond one-to-one with `QUERY_FORMS` in `src/db/query.c`;
-tool 9 checks errand-lang source text in memory. Every schema sets
-`"additionalProperties": false`.
+`tools/list` returns 11 tools in a fixed order. Tools 1 to 8 correspond
+to `QUERY_FORMS` in `src/db/query.c`. Tools 9 to 11 take one `source`
+string. The limit is 1,048,576 bytes after JSON decoding. The tools
+use the name `source.lang` for diagnostics. They accept no path and
+write no file. Every schema sets `"additionalProperties": false`.
 
 ### 5.1 `name`
 
@@ -290,6 +290,22 @@ tool 9 checks errand-lang source text in memory. Every schema sets
 }
 ```
 
+### 5.10 `check_json`
+
+Use the schema in section 5.9. The server checks the program in guest
+mode, as for `langc check --json source.lang`. The text contains the
+single [errand-check-v1](CHECK-JSON.md) JSON line, including the final
+LF. This rule also applies to a refusal and to `IO_SIZE`. Decode the
+text as JSON to read the counts, entries and diagnostics.
+
+### 5.11 `fmt`
+
+Use the schema in section 5.9. The server formats the program as for
+`langc fmt source.lang`. For example, the arguments
+`{"source":"def  x : Nat  := 1\n"}` give the text
+`"def x : Nat := 1\n"`. Compare this text with the input to check
+the format. There is no `fmt_check` tool or `check` argument.
+
 ## 6. Output bytes rule
 
 Every `tools/call` response uses text content only (no `structuredContent`,
@@ -317,9 +333,14 @@ Exact CLI parity rules:
 - `check` on exit 2 (source larger than `SOURCE_MAX_BYTES`, 1 MiB):
   `isError` is `true` and `text` holds the `diag_print` line
   (`langc: IO_SIZE: ...`).
-- All 9 tools refuse an argument that holds a NUL byte before the tool
+- Tools 1 to 9 refuse an argument that holds a NUL byte before the tool
   runs: `isError` is `true` and `text` holds the line
   `langc: USAGE: -: the argument holds a NUL byte`.
+- `check_json` returns the exact CLI stdout line. It never appends a
+  second diagnostic. `fmt` returns the canonical CLI stdout on success
+  and the CLI diagnostic on failure. Both tools set `isError` to `true`
+  on a nonzero CLI status. Both use the decoded length, including
+  embedded NUL bytes, as for a file with the same content.
 
 Tool output is captured into a memory stream (`open_memstream`, verified
 under `$(TCC)` in `src/db/export.c`) and JSON-escaped into `text`.
@@ -336,7 +357,7 @@ Each incoming request line runs as one isolated step (Q-S7-10 (a)):
   0.02 s) and calls `arena_release` before returning to the read loop.
 - Per-step database handle: each query `tools/call` opens the database
   read-only (`DB_OPEN_READ`), runs the query, and calls `db_close` before
-  returning the answer. `check` does not open the database.
+  returning the answer. The three source tools do not open the database.
 - Response cap: `MCP_RESPONSE_MAX = 8388608` bytes (8 MiB) on the captured
   tool output text. If tool output exceeds `MCP_RESPONSE_MAX`, the server
   releases the buffer and returns `isError: true` with a short text hint

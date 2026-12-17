@@ -1,0 +1,34 @@
+-- The runner owns the temporary directory. Use UTC for all file dates.
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def received : Nat -> Bytes -> ProcResult -> Bool := fun (want : Nat) (out : Bytes) (r : ProcResult) => fold (fun (n : Nat) (o e : Bytes) => boolAnd (intEq (natToInt n) (natToInt want)) (boolAnd (bytesEq o out) (bytesEq e b""))) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+def tooLong : Bytes := bytesConcat (fold (fun (b : Bytes) => bytesConcat b b) b"x" 12) b"x"
+
+def name : Bytes -> Bytes -> Bytes := fun (d b : Bytes) => bytesConcat d (bytesConcat b"/" b)
+
+def names : Bytes -> List Bytes -> Bytes := fun (d : Bytes) (paths : List Bytes) => fold (fun (path rest : Bytes) => bytesConcat (name d path) (boolIf (bytesEq rest b"") b"" (bytesConcat b"\n" rest))) b"" paths
+
+def die : Text -> Script ExitCode := fun (msg : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr (textToBytes "FAIL measure {msg}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 1))
+
+def done : Script ExitCode := scriptBind (Result StdioErr Unit) ExitCode (writeStdout b"measure tests 7/7 passed\n") (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 2) (fun (_ : Unit) => exitCodeOf 0) r))
+
+def expect : Text -> List Bytes -> Bytes -> Nat -> Bytes -> Script ExitCode -> Script ExitCode := fun (label : Text) (cmd : List Bytes) (data : Bytes) (code : Nat) (out : Bytes) (next : Script ExitCode) => option (die "command") (fun (spec : CmdSpec) => scriptBind ProcResult ExitCode (procRun spec data) (fun (r : ProcResult) => boolIf (received code out r) next (die label))) (bind (cmdSpec cmd (durationOfNanos 20000000000) 4096 4096) (cmdWithEnv b"TZ" b"UTC0"))
+
+def firstRow : Bytes := b"{\"lang\":0,\"py\":1,\"sh\":0,\"week\":52,\"year\":2019}\n"
+
+def laterRows : Bytes := b"{\"lang\":1,\"py\":0,\"sh\":1,\"week\":1,\"year\":2020}\n{\"lang\":1,\"py\":1,\"sh\":0,\"week\":53,\"year\":2020}\n{\"lang\":0,\"py\":0,\"sh\":1,\"week\":1,\"year\":2021}\n"
+
+def checkInput : Bytes -> List Bytes -> Script ExitCode := fun (d : Bytes) (cmd : List Bytes) => expect "weeks" cmd (names d [b"next.sh", b"leap.py", b"a.py", b"week.sh", b"s p.lang", b"a.py", b"end.lang", b"other.txt", b"link.py", b"dir.sh"]) 0 (bytesConcat firstRow laterRows) (expect "trailing LF" cmd (bytesConcat (name d b"a.py") b"\n") 0 firstRow (expect "empty input" cmd b"" 0 b"" (expect "ignore" cmd (names d [b"dir.sh", b"link.py", b".py", b"other.SH", b"other.txt", b"bad\x00.py"]) 0 b"" (expect "failed stat" cmd (names d [b"a.py", b"missing.lang"]) 1 b"" (expect "line cap" cmd tooLong 2 b"" (expect "duplicates" cmd (names d [b"a.py", b"a.py"]) 0 firstRow done))))))
+
+def dated : Bytes -> Bytes -> Bytes -> Script ExitCode -> Script ExitCode := fun (d b stamp : Bytes) => expect "touch" [b"/usr/bin/touch", b"-t", stamp, name d b] b"" 0 b""
+
+def prepare : Bytes -> List Bytes -> Script ExitCode := fun (d : Bytes) (cmd : List Bytes) => dated d b"a.py" b"201912292359.59" (dated d b"week.sh" b"201912300000.00" (dated d b"s p.lang" b"202001010100.00" (dated d b"leap.py" b"202012312359.59" (dated d b"end.lang" b"202101032359.59" (dated d b"next.sh" b"202101040000.00" (expect "mkdir" [b"/bin/mkdir", name d b"dir.sh"] b"" 0 b"" (expect "symlink" [b"/bin/ln", b"-s", name d b"a.py", name d b"link.py"] b"" 0 b"" (checkInput d cmd))))))))
+
+def main : Entry := entryOf 524288 0 (scriptBind (List Bytes) ExitCode argv (fun (cmd : List Bytes) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "tempdir") (fun (p : FsPath) => prepare (fsPathBytes p) cmd) r))) onInt
+
+def lawChild : Path (List Bool) (map (received 1 b"") [procExited 1 b"" b"", procExited 0 b"" b"", procExited 1 b"partial" b"", procExited 1 b"" b"error", procSignaled 1 b"" b"", procSpawnFailed fsNotFound, procTimedOut b"" b"", procOver]) [true, false, false, false, false, false, false, false] := refl
+
+def lawLong : Path Nat (bytesLen tooLong) 4097 := refl
+
+def lawList : Path Bytes (names b"/d" [b"x.py", b"two words.lang", b"\xff.sh"]) b"/d/x.py\n/d/two words.lang\n/d/\xff.sh" := refl
