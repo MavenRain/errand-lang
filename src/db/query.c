@@ -9,6 +9,22 @@
 #include "db/tree.h"
 #include "front/front.h"
 
+/* `langc --db DB_PATH query FORM ARG`: loads the domain, then opens the
+   database read-only. Gives the exit code of the CLI. */
+int query_guest(const char *db_path, Arena *arena, const char *form, const char *arg, Diag *diag, FILE *out) {
+  DeclList decls;
+  Machine m;
+  sqlite3 *db = NULL;
+  DbStatus status;
+  int rc;
+  if (!front_load(arena, form, "", 0u, &decls, diag) || !check_program(arena, &decls, &m, diag, CHECK_GUEST)) return 1;
+  status = db_open(&db, db_path, DB_OPEN_READ);
+  if (status != DB_OK) return diag_fail(diag, "DB", NULL, "%s: %s", db_path, db_status_text(status)) + 2;
+  rc = query_run(db, &m, arena, CHECK_GUEST, form, arg, out);
+  db_close(db);
+  return rc;
+}
+
 /* The name ?1 in namespace ?2 with its hash and kind. */
 #define QUERY_NAME_SQL \
   "SELECT n.name, n.hash, d.kind FROM names n JOIN defs d ON d.hash = n.hash WHERE n.name = ?1 AND n.namespace = ?2"

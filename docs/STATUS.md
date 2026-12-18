@@ -1,7 +1,8 @@
 # errand-lang status
 
-Slices S0 to S9 are complete. S10 is next. See [PLAN](PLAN.md)
-for the result of each unit.
+Slices S0 to S9 are complete. S10 passed its local acceptance checks
+on 2026-12-18. S11 covers weekly counts.
+See [PLAN](PLAN.md) for the result of each unit.
 
 ## Implemented
 
@@ -52,14 +53,21 @@ for the result of each unit.
   observation period for the guard after isolated tests. No live
   agent comparison took place. See [PORTS](PORTS.md#live-status-and-rollback)
   for the test results and recovery steps.
+- [S10](SERVICE.md) adds discovery files and `langc serve` on IPv4
+  loopback. By default HTTP 402 quotes USD 0.02 for each x402 call.
+  Preview can check guest source, find definitions by signature in
+  an explicit read-only database and port literal output lines from
+  Python or Bash. A test fixture covers verification and settlement.
+  The CLI has no live payment adapter.
 
 ## Remaining work
 
-1. S10 covers discovery and funding. Use the account-wide `FUNDING.yml`.
-   Add `funding.json`, `llms.txt`, `.well-known/ai-donate.json`, the OpenAPI
-   description and `langc serve` with x402. Prepare `server.json`. Get user
-   approval before publication in the MCP registry.
-2. S11 covers weekly counts of agent traffic, payments and adoption.
+1. Reproduce weekly counts of agent traffic, payments and adoption (S11).
+2. Keep the account-wide `FUNDING.yml` and the placeholder addresses.
+   Live payments need a confirmed network, asset and recipient, a
+   trusted facilitator and separate approval.
+3. Get separate approval for distribution, deployment and publication.
+   The [MCP registry draft](../server.json) has no package or remote.
 
 ## Known limits
 
@@ -92,8 +100,10 @@ for the result of each unit.
   `add`, `export`, `rename`, and `query`.
 - Runtime (`src/run/`, `build/rt/librt.a`, `build/rt/librt-fault.a`): host
   OS wrappers, arena and world reclaim, state deep copy, `Entry` and `Serve`
-  loops, and BearSSL TLS. `Makefile` target `check-rt-nm` forbids MCP,
-  formatter, and check-JSON symbols in both runtime archives.
+  loops and BearSSL TLS. The `check-rt-nm` target forbids host symbols
+  for MCP, HTTP service, formatting and JSON checks in both archives.
+- The HTTP host is in `src/serve.c` and `src/serve_tools.c`. Its tests
+  use `test/servicetool.c`, `test/discovery.c` and `test/service_json.c`.
 - Agent tools and offline test harnesses: `src/fmt.c`, `src/check_json.c`,
   `src/mcp.c`, `src/mcp_proto.c`, `test/fmttool.c`, `test/checkjsontool.c`,
   `test/toktool.c`, and `test/mcptool.c`. `test/gate.sh` checks all tables,

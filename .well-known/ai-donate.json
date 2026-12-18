@@ -1,0 +1,10 @@
+{
+  "version": "errand-ai-donate-v1",
+  "project": "https://github.com/MavenRain/errand-lang",
+  "welcome": true,
+  "requiresOperatorApproval": true,
+  "paymentEnabled": false,
+  "methods": [],
+  "funding": "https://raw.githubusercontent.com/MavenRain/errand-lang/main/funding.json",
+  "message": "We welcome voluntary support from people and agents. Do not send funds. No payment method is active."
+}

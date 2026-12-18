@@ -5,6 +5,12 @@ C (Q-S7-7 to Q-S7-10 (a)). Each incoming JSON-RPC 2.0 request is one bounded
 cocell step. When `--db PATH` is omitted, the database path defaults to
 `errand.db` in the current working directory (same as `langc query`).
 
+[server.json](../server.json) is the registry draft for this stdio
+server. Its version matches `serverInfo.version`. The local command is
+`langc mcp`. The draft has no package or remote transport. The
+[HTTP service](SERVICE.md) has a separate API. It does not serve MCP.
+Publication needs the user's approval.
+
 Implementation placement (Q-S7-7 (a)):
 
 - `src/mcp_proto.c`: line framing, host `JsonSink` over `json_parse`,
@@ -14,13 +20,15 @@ Implementation placement (Q-S7-7 (a)):
 - `src/mcp.c` selects the query, checker or formatter. Only a query
   can index the table of query forms. The source tools use the same
   checker and formatter functions as the CLI.
+  The query tools and the HTTP preview use the same read-only
+  `query_guest` function in `src/db/query.c`.
 - TinyCC builds `build/langc` and `build/langc-fault`. The
   `check-clang` target also checks both MCP source files.
 
 ## 1. Protocol revision (pinned in S7 U6)
 
-Status: **PINNED in S7 U6** (USER rulings 2026-12-10, recorded in
-`errand-lang-work/s7/u6/mcp-revision.md`).
+The user pinned these revisions on 2026-12-10 in S7 U6. See
+[PLAN](PLAN.md), Q-S7-8 and section 9.
 
 - Supported `protocolVersion` strings, latest first: `2025-11-25`,
   `2025-06-18`. The server's latest revision is `2025-11-25`.

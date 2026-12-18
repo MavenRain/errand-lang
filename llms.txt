@@ -1,0 +1,23 @@
+# errand-lang
+
+> Errand is a checked scripting language for coding agents. Use langc to check each program before you run it.
+
+## Working with Errand
+
+- [Build and use the compiler](https://github.com/MavenRain/errand-lang/blob/main/README.md)
+- [Write a script](https://github.com/MavenRain/errand-lang/blob/main/SKILL.md)
+- [Repository instructions](https://github.com/MavenRain/errand-lang/blob/main/AGENTS.md)
+- [Language specification](https://github.com/MavenRain/errand-lang/blob/main/SPEC.md)
+- [Check results](https://github.com/MavenRain/errand-lang/blob/main/docs/CHECK-JSON.md)
+
+## Local tools
+
+- [MCP tools](https://github.com/MavenRain/errand-lang/blob/main/docs/MCP.md) Run langc mcp over stdio.
+- [Registry draft](https://raw.githubusercontent.com/MavenRain/errand-lang/main/server.json) No package or public server is available here.
+- [Loopback service](https://github.com/MavenRain/errand-lang/blob/main/docs/SERVICE.md) Each x402 call costs USD 0.02. Local preview is free. Payments are disabled.
+- [OpenAPI description](https://raw.githubusercontent.com/MavenRain/errand-lang/main/docs/openapi.yaml) Check a script, find a definition by signature or port a supported script.
+
+## Voluntary support
+
+- [Funding](https://raw.githubusercontent.com/MavenRain/errand-lang/main/funding.json) Human sponsorship is the primary channel. The addresses are placeholders.
+- [Agent donations](https://raw.githubusercontent.com/MavenRain/errand-lang/main/.well-known/ai-donate.json) We welcome support with operator approval. No method is active. Do not send funds.

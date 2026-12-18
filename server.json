@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MavenRain/errand-lang",
+  "title": "Errand",
+  "description": "Check and format Errand scripts and query a local codebase by name, hash or type.",
+  "version": "0.9.0",
+  "repository": {
+    "url": "https://github.com/MavenRain/errand-lang",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/MavenRain/errand-lang/blob/main/docs/MCP.md",
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "status": "draft",
+      "local": {
+        "transport": "stdio",
+        "command": "langc",
+        "args": ["mcp"]
+      }
+    }
+  }
+}

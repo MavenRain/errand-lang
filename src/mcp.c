@@ -57,22 +57,6 @@ void check_summary_print(const Machine *m, FILE *out) {
   fputs("ok\n", out);
 }
 
-/* `langc --db DB_PATH query FORM ARG`: loads the domain, then opens the
-   database read-only. Gives the exit code of the CLI. */
-static int mcp_query(const char *db_path, Arena *arena, const char *form, const char *arg, Diag *diag, FILE *out) {
-  DeclList decls;
-  Machine m;
-  sqlite3 *db = NULL;
-  DbStatus status;
-  int rc;
-  if (!front_load(arena, form, "", 0u, &decls, diag) || !check_program(arena, &decls, &m, diag, CHECK_GUEST)) return 1;
-  status = db_open(&db, db_path, DB_OPEN_READ);
-  if (status != DB_OK) return diag_fail(diag, "DB", NULL, "%s: %s", db_path, db_status_text(status)) + 2;
-  rc = query_run(db, &m, arena, CHECK_GUEST, form, arg, out);
-  db_close(db);
-  return rc;
-}
-
 /* The source tools use the CLI functions on the decoded bytes. The
    check_json result includes the diagnostic, also for a size error. */
 static int mcp_source(Arena *arena, int tool, const char *text, size_t len, Diag *diag, FILE *out) {
@@ -123,7 +107,7 @@ static int mcp_tool(void *ctx, int tool, const char *arg, size_t arg_len, McpTex
   if (mem == NULL) return mcp_text_put(text, "langc: OOM: -: no memory for the tool output\n", 45u), 1;
   arena_init(&arena, MCP_ARENA_BYTES);
   if (diag.set) rc = 2;
-  else if (mcp_tool_is_query(tool)) rc = mcp_query(c->db_path, &arena, MCP_QUERY_FORM[tool], arg, &diag, mem);
+  else if (mcp_tool_is_query(tool)) rc = query_guest(c->db_path, &arena, MCP_QUERY_FORM[tool], arg, &diag, mem);
   else rc = mcp_source(&arena, tool, arg, arg_len, &diag, mem);
   if (rc != 0 && diag.set && tool != MCP_TOOL_CHECK_JSON) diag_print(&diag, mem);
   arena_release(&arena);

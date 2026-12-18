@@ -23,6 +23,7 @@
 #include "mcp.h"
 #include "native.h"
 #include "run/run.h"
+#include "serve.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -99,6 +100,7 @@ static int usage(FILE *err) {
         "       langc [--db PATH] rename OLD NEW\n"
         "       langc [--kit] [--db PATH] query FORM ARG\n"
         "       langc [--db PATH] mcp\n"
+        "       langc [--db PATH] serve [--port N] [--once] [--preview]\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n"
         "--db: the codebase database (default errand.db in the cwd)\n", err);
   return 2;
@@ -951,6 +953,14 @@ int main(int argc, char **argv) {
   parse_prefix(argc, argv, &pf);
   int pre = pf.pre;
   if (argc > pre + 1 && strcmp(argv[pre + 1], "mcp") == 0) return mcp_command(argc - pre, &pf, &diag);
+  if (argc > pre + 1 && strcmp(argv[pre + 1], "serve") == 0) {
+    int rc = pf.bad || pf.kit || pf.engine ? -1
+      : serve_run(pf.db_set ? pf.db_path : NULL, argc - pre - 2, argv + pre + 2, serve_tool);
+    if (rc >= 0) return rc;
+    diag_fail(&diag, "USAGE", NULL, "invalid serve options (use --db only with --preview)");
+    diag_print(&diag, stderr);
+    return usage(stderr);
+  }
   int is_run = argc > pre + 1 && strcmp(argv[pre + 1], "run") == 0;
   /* S6 U6 (Q-S6-7 (a)): native is the default engine for run only. */
   const char *engine_name = pf.engine != NULL ? pf.engine : (is_run ? "native" : "eval");

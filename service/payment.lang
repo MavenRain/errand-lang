@@ -1,0 +1,24 @@
+-- Model the x402 authorization flow at a trusted facilitator boundary.
+-- The CLI has no facilitator. Only the tests supply one.
+def Phase : Type 0 := Sum Unit (Sum Unit Unit)
+
+def validation : Phase := inl unit
+
+def execution : Phase := inr (inl unit)
+
+def settlement : Phase := inr (inr unit)
+
+-- A reply is a challenge, a tool failure or the bytes with a receipt.
+def Reply : Type 0 := Sum Unit (Sum Unit (Prod Bytes Bytes))
+
+def Trace : Type 0 := Prod (List Phase) Reply
+
+def release : Bytes -> Option Bytes -> Reply := fun (body : Bytes) (receipt : Option Bytes) => option (inl unit) (fun (proof : Bytes) => inr (inr (pair body proof))) receipt
+
+def authorize : Option Unit -> Option Bytes -> Option Bytes -> Trace := fun (valid : Option Unit) (body receipt : Option Bytes) => option (pair [validation] (inl unit)) (fun (_ : Unit) => option (pair [validation, execution] (inr (inl unit))) (fun (b : Bytes) => pair [validation, execution, settlement] (release b receipt)) body) valid
+
+def lawDenied : (body receipt : Option Bytes) -> Path Trace (authorize none body receipt) (pair [validation] (inl unit)) := fun (body receipt : Option Bytes) => refl
+
+def lawFailure : (receipt : Option Bytes) -> Path Trace (authorize (some unit) none receipt) (pair [validation, execution] (inr (inl unit))) := fun (receipt : Option Bytes) => refl
+
+def lawRelease : (body receipt : Bytes) -> Path (Prod Trace Trace) (pair (authorize (some unit) (some body) none) (authorize (some unit) (some body) (some receipt))) (pair (pair [validation, execution, settlement] (inl unit)) (pair [validation, execution, settlement] (inr (inr (pair body receipt))))) := fun (body receipt : Bytes) => refl

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "1.1.0",
+  "entity": {
+    "type": "other",
+    "role": "maintainer",
+    "name": "errand-lang maintainers",
+    "email": "contact@example.invalid",
+    "description": "We maintain the Errand scripting language. The contact and payment addresses are placeholders.",
+    "webpageUrl": { "url": "https://github.com/MavenRain/errand-lang" }
+  },
+  "projects": [
+    {
+      "guid": "errand-lang",
+      "name": "errand-lang",
+      "description": "A checked scripting language for coding agents.",
+      "webpageUrl": { "url": "https://github.com/MavenRain/errand-lang" },
+      "repositoryUrl": { "url": "https://github.com/MavenRain/errand-lang" },
+      "licenses": ["spdx:MIT", "spdx:Apache-2.0"],
+      "tags": ["programming-languages", "developer-tools"]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://example.invalid/github-sponsors",
+        "description": "GitHub Sponsors placeholder. Do not send funds."
+      },
+      {
+        "guid": "open-collective",
+        "type": "payment-provider",
+        "address": "https://example.invalid/open-collective",
+        "description": "Open Collective placeholder. Do not send funds."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "support",
+        "status": "inactive",
+        "name": "Support errand-lang",
+        "description": "Voluntary support is separate from tool prices. The payment channels are inactive.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": ["github-sponsors", "open-collective"]
+      }
+    ]
+  }
+}

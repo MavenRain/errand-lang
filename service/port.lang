@@ -1,0 +1,38 @@
+-- A port describes a language and the complete list of output lines.
+def Dialect : Type 0 := Sum Unit Unit
+
+def python : Dialect := inl unit
+
+def bash : Dialect := inr unit
+
+def Port : Type 0 := Prod Dialect (List Text)
+
+-- Match UTF-8 text without ASCII controls, backslashes or the delimiter.
+def controls : Pattern Unit := or (inRange "\u{0}" "\u{1f}") (literal "\u{7f}")
+
+def body : Text -> Pattern Text := fun (q : Text) => matched (zeroOrMore (anyCharExcept (or controls (or (literal q) (literal "\\")))))
+
+def printLine : Text -> Pattern Text := fun (q : Text) => skipThen (literal "print({q}") (thenSkip (body q) (literal "{q})"))
+
+-- An echo option can change the output, even inside quotes.
+def echoLine : Pattern Text := skipThen (literal "echo '") (skipThen (notAhead (literal "-")) (thenSkip (body "'") (literal "'")))
+
+def programLines : Dialect -> Pattern Text -> Pattern Port := fun (d : Dialect) (line : Pattern Text) => patMap (fun (xs : List Text) => pair d xs) (oneOrMore (thenSkip line (or (literal "\n") textEnd)))
+
+def printfLine : Pattern Text := skipThen (literal "printf '%s\\n' '") (thenSkip (body "'") (literal "'"))
+
+def pythonFile : Pattern Port := skipThen (optional (literal "#!/usr/bin/env python3\n")) (programLines python (or (printLine "\"") (printLine "'")))
+
+def bashFile : Pattern Port := skipThen (optional (or (literal "#!/bin/bash\n") (literal "#!/usr/bin/env bash\n"))) (programLines bash (or echoLine printfLine))
+
+def program : Text -> Option Port := patMatchWhole (or pythonFile bashFile)
+
+def output : Text -> Option Bytes := fun (s : Text) => map (fun (p : Port) => fold (fun (line : Text) (rest : Bytes) => bytesConcat (textToBytes "{line}\n") rest) b"" (second p)) (program s)
+
+def lawPrograms : Path (List (Option Port)) (map program ["print(\"hello\")", "print('a')\nprint(\"b\")\n", "echo 'one'\necho 'two'", "echo ''\n", "print('a\"b')", "echo '$x'\n"]) [some (pair python ["hello"]), some (pair python ["a", "b"]), some (pair bash ["one", "two"]), some (pair bash [""]), some (pair python ["a\"b"]), some (pair bash ["$x"])] := refl
+
+def lawUnsupported : Path (List (Option Port)) (map program ["", "print(x)", "print('x')\necho 'y'", "echo '-n'", "echo $x", "echo 'a' 'b'", "echo 'a\\b'", "print('a\\n')", "print('a')\n\n", "echo 'a'\r\n", "echo 'a'\necho", "echo '\t'"]) [none, none, none, none, none, none, none, none, none, none, none, none] := refl
+
+def lawStdout : Path (List (Option Bytes)) (map output ["print('')", "echo 'a'\necho ''\necho 'b'", "echo 'a'\ninvalid"]) [some b"\n", some b"a\n\nb\n", none] := refl
+
+def lawScriptFiles : Path (List (Option Port)) (map program ["#!/usr/bin/env python3\nprint('café')\n", "#!/usr/bin/env bash\necho 'café'\nprintf '%s\\n' '-n'\n", "#!/bin/bash\nprintf '%s\\n' ''", "printf '%s\\n' '42'", "#!/bin/bash\nprint('bad')", "#!/usr/bin/env python3\necho 'bad'", "#!/bin/bash\n", "printf '%d\\n' '3'", "printf '%s\\n' \"$name\""]) [some (pair python ["café"]), some (pair bash ["café", "-n"]), some (pair bash [""]), some (pair bash ["42"]), none, none, none, none, none] := refl

@@ -10,11 +10,12 @@ the host. The language started from lang-template (`tcc-wasm`); slice S6
 replaced the seeded Wasm writer with UB-free C99 and libtcc native
 execution.
 
-S9 is complete. Errand now runs the Bash hook and the guard for
-Task and Agent.
-S10 covers discovery and funding. See [STATUS](docs/STATUS.md) for
-the implemented features and [PORTS](docs/PORTS.md) for the hook
-checks, limits and recovery steps.
+Errand runs the Bash hook and the guard for Task and Agent (S9).
+The S10 [local HTTP tools](docs/SERVICE.md) and discovery files
+passed the local checks.
+Each x402 call costs USD 0.02. Payments are disabled. See
+[STATUS](docs/STATUS.md) for implemented features and
+[PORTS](docs/PORTS.md) for the hook checks, limits and recovery steps.
 [PLAN](docs/PLAN.md) gives the plan and the rulings.
 
 ## Building the compiler
@@ -49,7 +50,8 @@ C99, runs `Entry` scripts natively in memory with libtcc by default, and
 builds standalone native executables linked with `build/rt/librt.a`.
 Slice S7 adds the dual: a `Serve` definition reads stdin frames
 (`frameLines` or `frameChunks`) and runs one bounded step for each frame,
-and `langc mcp` is a Model Context Protocol server (`docs/MCP.md`):
+and `langc mcp` serves the Model Context Protocol on stdio.
+Use `langc serve` for local HTTP requests.
 
 ```sh
 build/langc check PROG
@@ -58,6 +60,7 @@ build/langc --db PATH run NAME [ARGS...]
 build/langc build PROG NAME -o OUT [--c99]
 build/langc --db PATH build NAME -o OUT [--c99]
 build/langc [--db PATH] mcp
+build/langc [--db PATH] serve [--port N] [--once] [--preview]
 ```
 
 - `check`: checks `PROG` and prints `entry NAME budget=N cleanup=N peak=N`
@@ -85,6 +88,11 @@ build/langc [--db PATH] mcp
   Use the 8 `query` forms, `check`, `check_json` and `fmt`. The source
   tools accept one inline `source` string. Compare the result of
   `fmt` with the input to check the format. See [MCP](docs/MCP.md).
+- `serve` listens on `127.0.0.1` and prints the local URL. By default,
+  a valid POST returns HTTP 402 with a price and an x402 v2 challenge.
+  Use `--preview` to check a script, port literal output lines or query
+  a database without payment. Only preview accepts `--db PATH`.
+  See [the service guide](docs/SERVICE.md) and [OpenAPI](docs/openapi.yaml).
 
 ## Codebase verbs
 
@@ -196,6 +204,15 @@ Set `CLAUDE_ERRAND_LANG_NUDGE_DISABLE=1` to disable the reminder.
 On missing data, a file system error or input over 8 MiB it stays
 silent. Leave the Codex and Gemini hook configurations unchanged.
 
+## Support
+
+Human sponsorship is the primary way to support the project. We also
+welcome support from agents with their operator's approval. The
+[funding plan](funding.json) is inactive. The addresses are placeholders.
+Do not send funds. See the [agent notice](.well-known/ai-donate.json)
+and [discovery links](llms.txt). The [MCP registry file](server.json)
+is a draft.
+
 ## Files
 
 - `docs/PLAN.md`: rulings, the R1 reading, slices, open questions.
@@ -204,6 +221,8 @@ silent. Leave the Codex and Gemini hook configurations unchanged.
 - `SPEC.md` gives the language and runtime contracts.
 - `docs/MCP.md`: the `langc mcp` server (protocol revisions, limits and
   the 11 tools).
+- `docs/SERVICE.md` describes the loopback API, payment limits,
+  discovery files and validation steps.
 - `docs/PORTS.md` describes the four ports, the offline gate,
   `make ports-diff`, hook comparisons, recovery and weekly counts.
 - `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and

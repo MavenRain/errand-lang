@@ -16,6 +16,10 @@
 /* 1 when FORM is one of the 8 query forms, else 0. */
 int query_form_known(const char *form);
 
+/* Shared by the stdio and HTTP tools. Check the guest domain, run the
+   query on a read-only handle and close it before the next request. */
+int query_guest(const char *db_path, Arena *arena, const char *form, const char *arg, Diag *diag, FILE *out);
+
 /* Runs FORM with ARG on DB and prints the lines on OUT. M is the checked
    domain Machine and MODE is CHECK_GUEST or CHECK_KIT. Gives 0 (ok, also for
    an empty list), 1 (one JSON fault line on OUT) or 2 (FORM is not known or

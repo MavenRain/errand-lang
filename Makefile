@@ -10,16 +10,21 @@ CLANG_FLAGS = $(CC_FLAGS) -fsyntax-only
 FRONT = src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/lower.c src/front/gen_lower.c
 RUN = src/run/run.c src/run/world.c src/run/state_copy.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c
 TARGET = src/c99.c src/native.c
-SRC = src/main.c src/fmt.c src/check_json.c $(FRONT) $(RUN) src/run/run_host.c $(TARGET) src/mcp_proto.c src/mcp.c
+SRC = src/main.c src/fmt.c src/check_json.c $(FRONT) $(RUN) src/run/run_host.c $(TARGET) src/mcp_proto.c src/mcp.c src/serve.c src/serve_tools.c
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c src/front/gen_lower.c,$(FRONT))
 UB_TOOL = test/ubtool.c
 MCP_TOOL = test/mcptool.c src/mcp_proto.c src/front/json.c
+SERVICE_TOOL = test/servicetool.c test/discovery.c test/service_json.c src/serve.c src/front/json.c src/front/crypto.c
 FMT_TOOL = test/fmttool.c src/fmt.c src/front/base.c src/front/lexer.c src/front/parser.c
 CHECK_JSON_TOOL = test/checkjsontool.c src/check_json.c $(filter-out src/front/lower.c src/front/gen_lower.c,$(FRONT))
 TOK_TOOL = test/toktool.c src/front/base.c
 # The codebase database of slice S3.
 DB = src/db/fr.c src/db/poseidon2.c src/db/tree.c src/db/db.c src/db/store.c src/db/export.c src/db/query.c
+SERVICE_SAN = $(SERVICE_TOOL) src/serve_tools.c src/check_json.c src/fmt.c $(DB) \
+  $(filter-out src/front/lower.c src/front/gen_lower.c src/front/crypto.c src/front/json.c,$(FRONT))
+SERVICE_SAN_FLAGS = -fsanitize=address,undefined,integer -fno-omit-frame-pointer \
+  -fno-sanitize=unsigned-integer-overflow,unsigned-shift-base -fno-sanitize-recover=all
 DB_TOOL = test/dbtool.c $(DB) $(filter-out src/front/lower.c src/front/gen_lower.c,$(FRONT))
 HEADERS = $(wildcard src/*.h src/front/*.h src/db/*.h src/run/*.h)
 # The S1 probes. PIN gives the SQLite version and libtcc path.
@@ -56,7 +61,7 @@ TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
 .PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins ports-diff
 
-build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool build/mcptool build/mcp.tcc.o build/fmttool build/fmt.tcc.o build/checkjsontool build/check_json.tcc.o build/toktool $(RT_LIB) $(RT_FAULT_LIB)
+build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool build/mcptool build/servicetool build/mcp.tcc.o build/fmttool build/fmt.tcc.o build/checkjsontool build/check_json.tcc.o build/toktool $(RT_LIB) $(RT_FAULT_LIB)
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -92,6 +97,31 @@ build/ubtool: $(UB_TOOL)
 build/mcptool: $(MCP_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/mcptool $(MCP_TOOL)
+
+build/servicetool: $(SERVICE_TOOL) test/service_test.h $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(SERVICE_TOOL)
+
+build/probe/sqlite3-cc.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h
+	mkdir -p build/probe
+	$(CC) $(SQLITE_FLAGS) -c -o $@ vendor/sqlite/sqlite3.c
+
+build/servicetool.san: $(SERVICE_SAN) test/service_test.h $(HEADERS) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB)
+	$(CC) $(CC_FLAGS) $(SERVICE_SAN_FLAGS) -DSERVICE_INLINE -Ivendor/sqlite -Ivendor/bearssl/inc \
+	  -o $@ $(SERVICE_SAN) build/domain.c build/probe/sqlite3-cc.o $(BEARSSL_CC_LIB)
+
+.PHONY: check-service
+check-service: build/langc $(RT_LIB) build/servicetool build/servicetool.san
+	build/langc fmt --check service/policy.lang
+	build/langc fmt --check service/port.lang
+	build/langc fmt --check service/payment.lang
+	build/langc check --json service/policy.lang
+	build/langc check --json service/port.lang
+	build/langc check --json service/payment.lang
+	build/langc run service/policy.lang main > build/service.catalog
+	build/langc run service/policy.lang verify
+	build/servicetool
+	build/servicetool.san
 
 # S7 U7: compile the MCP tool glue separately with $(TCC).
 build/mcp.tcc.o: src/mcp.c $(HEADERS)
@@ -226,7 +256,7 @@ probes: probe-sqlite probe-libtcc probe-hash probe-tls
 check-tcc:
 	@$(MAKE) -nB 'CC=$$(error CC is reserved for validation)' build build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe >/dev/null
 
-check: check-tcc
+check: check-tcc check-service
 
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c
@@ -236,6 +266,7 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(UB_TOOL)
 	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
+	$(CC) $(CLANG_FLAGS) $(SERVICE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(FMT_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc $(CHECK_JSON_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(TOK_TOOL)
@@ -312,6 +343,7 @@ check-rt-nm: $(RT_LIB) $(RT_FAULT_LIB)
 	        sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source" || \
 	        sym == "shim_hit" || sym == "fault_rules" || sym == "shim_calls" || \
 	        sym == "mcp_run" || sym == "mcp_serve" || sym == "check_summary_print" || \
+	        sym == "serve_run" || sym == "serve_step" || sym == "serve_tool" || sym == "query_guest" || \
 	        sym == "check_json_run" || sym == "check_json_write" || sym == "check_json_hint" || \
 	        sym == "fmt_source" || sym == "fmt_decls") \
 	      bad = bad " " sym "(" mem ")"; \
@@ -337,6 +369,8 @@ check-rt-nm: $(RT_LIB) $(RT_FAULT_LIB)
 	    sym = $$NF; sub(/^_/, "", sym); \
 	    if (sym == "script_entry_info" || sym == "serve_entry_info" || sym == "check_program" || sym == "front_load" || \
 	        sym == "sqlite3_open_v2" || sym == "tcc_new" || sym == "domain_source" || \
+	        sym == "mcp_run" || sym == "mcp_serve" || sym == "check_summary_print" || \
+	        sym == "serve_run" || sym == "serve_step" || sym == "serve_tool" || sym == "query_guest" || \
 	        sym == "check_json_run" || sym == "check_json_write" || sym == "check_json_hint" || \
 	        sym == "fmt_source" || sym == "fmt_decls") \
 	      bad = bad " " sym "(" mem ")"; \

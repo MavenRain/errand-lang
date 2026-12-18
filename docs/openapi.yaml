@@ -1,0 +1,188 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Errand local tools",
+    "version": "0.1.0",
+    "description": "Use langc serve --port 8080 for the example URL. The default service returns a nonpayable x402 v2 quote. Only --preview permits local tool calls without a payment header. No route runs submitted code."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:{port}",
+      "variables": { "port": { "default": "8080", "description": "Use the port that langc prints." } }
+    }
+  ],
+  "paths": {
+    "/v1/check": {
+      "post": {
+        "operationId": "check",
+        "summary": "Check an Errand script in guest mode",
+        "x-price-usd": "0.02",
+        "x-errand": { "usdCents": 2, "amount": "20000", "maxBodyBytes": 1048576 },
+        "parameters": [{ "$ref": "#/components/parameters/PaymentSignature" }],
+        "requestBody": {
+          "description": "UTF-8 source, at most 1048576 bytes.",
+          "content": { "text/plain": { "schema": { "type": "string" }, "example": "def answer : Nat := 42\n" } }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview check result. Read ok to distinguish acceptance from a refusal.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Check" } } }
+          },
+          "402": { "$ref": "#/components/responses/PaymentRequired" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/find-by-signature": {
+      "post": {
+        "operationId": "findBySignature",
+        "summary": "Find definitions by type in the selected read-only codebase",
+        "x-price-usd": "0.02",
+        "x-errand": { "usdCents": 2, "amount": "20000", "maxBodyBytes": 1024 },
+        "parameters": [{ "$ref": "#/components/parameters/PaymentSignature" }],
+        "requestBody": {
+          "description": "UTF-8 type signature, at most 1024 bytes. The server operator selects the database.",
+          "content": { "text/plain": { "schema": { "type": "string" }, "example": "Nat -> Nat" } }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview matches in name and hash order. The list can be empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["matches"],
+                  "properties": {
+                    "matches": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["name", "hash"],
+                        "properties": {
+                          "name": { "type": "string" },
+                          "hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": { "$ref": "#/components/responses/PaymentRequired" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "503": { "$ref": "#/components/responses/NoDatabase" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/port": {
+      "post": {
+        "operationId": "portAndCheck",
+        "summary": "Port and check literal output from Python print or Bash echo or printf",
+        "x-price-usd": "0.02",
+        "x-errand": { "usdCents": 2, "amount": "20000", "maxBodyBytes": 16384 },
+        "parameters": [{ "$ref": "#/components/parameters/PaymentSignature" }],
+        "requestBody": {
+          "description": "One or more lines in the literal subset in SERVICE.md, at most 16384 bytes. Use LF between lines.",
+          "content": { "text/plain": { "schema": { "type": "string" }, "example": "print('hello')\n" } }
+        },
+        "responses": {
+          "200": {
+            "description": "Canonical Errand source and its successful preview check.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["source", "check"],
+                  "properties": {
+                    "source": { "type": "string" },
+                    "check": { "$ref": "#/components/schemas/Check" }
+                  }
+                }
+              }
+            }
+          },
+          "402": { "$ref": "#/components/responses/PaymentRequired" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "422": { "$ref": "#/components/responses/Unsupported" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "PaymentSignature": {
+        "name": "PAYMENT-SIGNATURE",
+        "in": "header",
+        "description": "Reserved for x402 v2. Omit this header. Any value gives a new quote, including in preview.",
+        "schema": { "type": "string" }
+      }
+    },
+    "responses": {
+      "PaymentRequired": {
+        "description": "Nonpayable x402 v2 challenge. Each call costs USD 0.02. Do not send funds.",
+        "headers": {
+          "PAYMENT-REQUIRED": {
+            "required": true,
+            "description": "Base64 of the PaymentRequired JSON. The exact amount is a decimal string in units of 0.000001 USDC. Both asset and payTo are placeholders.",
+            "schema": { "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json" }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["path", "priceUSD", "paymentEnabled", "error"],
+              "properties": {
+                "path": { "type": "string", "enum": ["/v1/check", "/v1/find-by-signature", "/v1/port"] },
+                "priceUSD": { "type": "string", "const": "0.02" },
+                "paymentEnabled": { "const": false },
+                "error": { "const": "Payments disabled" }
+              }
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "The declared length exceeds the route limit in bytes.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NoDatabase": {
+        "description": "No explicit database is available.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unsupported": {
+        "description": "The program is outside the supported subset. No partial port is returned.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Error": {
+        "description": "Invalid request, unsupported input or service error. See SERVICE.md.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Check": {
+        "type": "object",
+        "required": ["schema", "ok", "counts", "entries", "diagnostics"],
+        "properties": {
+          "schema": { "const": "errand-check-v1" },
+          "ok": { "type": "boolean" },
+          "counts": { "type": "object" },
+          "entries": { "type": "array", "items": { "type": "object" } },
+          "diagnostics": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["status", "error"],
+        "properties": {
+          "status": { "type": "integer", "minimum": 400, "maximum": 599 },
+          "error": { "type": "string" }
+        }
+      }
+    }
+  }
+}

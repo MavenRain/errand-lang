@@ -633,7 +633,7 @@ refuses a program that does not handle each arm (ruled in S1):
 | E-6 | File system faults (missing, permission, not a directory, disk full, a race with another process) | Each file command gives a sum with one arm for each fault. The checker refuses a match that does not handle each arm |
 | E-7 | Process faults (spawn failure, nonzero exit, signal, time-out, output too large) | `procRun` and `procPipe` (Q-S5-8 (a)) take a `CmdSpec` argument vector (no shell text, so no quoting errors and no injection), a time-out and output caps, with guest `Bytes` stdin. They give `ProcResult`: `procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver` |
 | E-8 | Divergence | Recursion is structural only. Each loop is a fold over finite data or over a `Nat` fuel. A poll loop has a fuel and a deadline. The B4 text pattern engine is linear in time (no backtracking, Q-S4-8), so each match ends. A server is a cocell (section 3): each step ends |
-| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read or list, process output, `readStdin` per Q-S5-6 (a), HTTP response, system trust bundle; HTTP server request body stays S10 per C3) has a byte cap in the call and an `Over` arm (`capOver` or `procOver`). B11 client request body and `procRun`/`procPipe` stdin are guest `Bytes`. The checker prints `peak = budget + RUN_FIXED_BYTES` (`572208258`), and the runner reserves it before the first effect (Q-S1-6 (a), Q-S5-4 (a), Q-S6-4 (a); Darwin `mmap` reserves address space and faults pages on write). Folds and unfold compile to loops in S6 (arena post-order stack for trees and mutual blocks; guarded C recursion only at closure calls with `EVAL_DEPTH`, Q-S6-5 (a), Q-S6-6 (a)) |
+| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read or list, process output, `readStdin` per Q-S5-6 (a), HTTP response, system trust bundle or HTTP server request body) has a byte cap in the call and an `Over` arm (`capOver` or `procOver`). The S10 host maps an over-cap body to HTTP 413. B11 client request body and `procRun`/`procPipe` stdin are guest `Bytes`. The checker prints `peak = budget + RUN_FIXED_BYTES` (`572208258`), and the runner reserves it before the first effect (Q-S1-6 (a), Q-S5-4 (a), Q-S6-4 (a); Darwin `mmap` reserves address space and faults pages on write). Folds and unfold compile to loops in S6 (arena post-order stack for trees and mutual blocks; guarded C recursion only at closure calls with `EVAL_DEPTH`, Q-S6-5 (a), Q-S6-6 (a)) |
 | E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each `Entry` declares `entryOnInterrupt : Interrupt -> Script ExitCode` (`sigInt`, `sigTerm`, C1) and `entryCleanupFuel` (C2, Q-S1-7 (b), Q-S5-2 (a)); the runner dispatches `SIGINT` and `SIGTERM` to that arm under `RUN_CLEANUP_FUEL_MAX = 256` and `RUN_CLEANUP_WALL_MS = 5000` ms. `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives `stdioClosed` |
 | E-11 | Database faults (busy, full, corrupt) | Each database call gives a sum (`Ok`, `Busy`, `Full`, `Corrupt`), as notary-lang E-3 |
 | E-12 | Missing environment variable, text that is not UTF-8 in arguments or the environment | `env` gives `Option`. Arguments and environment values are `Bytes`, with a decode sum to `Text` |
@@ -831,10 +831,11 @@ Ruled (Q-S1-9 (a), Q-S5-5 (a), Q-S6-0 to Q-S6-16 (a)):
 | `langc mcp`, an MCP server in C built by TinyCC | `src/mcp.c` (stdio JSON-RPC, a cocell) |
 | `AGENTS.md` and the README table of when to use the language | `AGENTS.md`, `README.md` (drafts in S0) |
 | Token-count comparison against Python and Rust | `docs/TOKENS.md`: the same scripts from the corpus in errand-lang, Python and Rust, counted with one tokenizer |
-| MCP registry entry, OpenAPI description, the price in the 402 response | `server.json`, `docs/openapi.yaml`, the x402 endpoint |
-| Paid tools ($0.01 to $0.20 for each call): check a script for R1, port a Python or Bash script and check it, find a definition by signature in a shared codebase | x402 endpoint, `langc serve` (Q-S1-12) |
-| `FUNDING.yml`, `funding.json`, `llms.txt`, `.well-known/ai-donate.json` | the repo root and `.github/` (Q-S1-12) |
-| AgentFund milestones, human channels | USER accounts; the repo lists them |
+| MCP registry draft, OpenAPI description, price in each 402 response | `server.json`, `docs/openapi.yaml`, the local x402 endpoint |
+| Check a script for R1, port a Python or Bash script and check it, or find a definition by signature in a shared codebase | Each x402 call costs USD 0.02. See `langc serve` (Q-S1-12) |
+| `FUNDING.yml` | Account-wide default in `MavenRain/.github` (Q-S1-12). No local override |
+| `funding.json`, `llms.txt`, `.well-known/ai-donate.json` | Discovery files in this repository. No active payment method |
+| AgentFund milestones and human channels | The user controls the accounts. The funding plan has inactive placeholders |
 
 ## 8. Adoption: how agents come to prefer errand-lang
 
@@ -869,7 +870,7 @@ R2 is met only when agents use the language. The plan (S9, ruled Q-S9-1 to Q-S9-
 | S7 | The dual: cocells, stdin streams, `langc mcp` (DONE 2026-12-10, committed `0d606a9`) | MCP calls answer (256/256 `mcptool` checks, 42/42 `mcp` checks); each server step ends (27/27 serve checks); 26/26 mutants killed |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` (DONE 2026-12-11, committed `6c12097`) | `fmt` fixed point (176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens`); the token table is reproducible; 18/18 mutants + 4/4 probes killed |
 | S9 | Adoption (section 8), fold reclamation, four ports, two MCP tools, counts, installers and hooks (DONE 2026-12-18) | The ports passed the saved and frozen reference checks under the rules in [PORTS](PORTS.md). Both hooks use Errand. |
-| S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
+| S10 | Discovery and funding files, OpenAPI, `langc serve` with x402 quotes and local preview, the MCP registry draft | The HTTP 402 response gives the price. The files validate. Publication needs user approval |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
 Status 2026-12-11: S0, S1, S2, S3, S4, S5, S6, S7 and S8 are DONE (S6
@@ -1017,7 +1018,8 @@ S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
 | U8 | Cross-unit mutation pass, hygiene, red controls | DONE: 5 audit fixes (dead export `fmt_term_text` removed, `check-rt-nm` `fmt_*` guards, doc fixes), 18/18 mutants killed, R1 red control killed, Q-S8-13 raised |
 | U9 | Q-S8-13 (a) gate rows, docs close (`docs/STATUS.md`, `SPEC.md:3`, `docs/PLAN.md`, `README.md`, `AGENTS.md`), full gate, stage, commit message | DONE (2026-12-11, committed `6c12097`): 4/4 Q-S8-13 probes + 18/18 mutants killed, 176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens` |
 
-Slice S9 is complete (2026-12-18). S10 is next. U2 started on `d022416`.
+Slice S9 is complete (2026-12-18). The closing commit is `45e305e`.
+U2 started on `d022416`.
 The implementation is in `446f564` and `72ed84d`. Section 1 gives the
 decisions from Q-S9-0 through Q-S9-14, including Q-S9-0b and the later
 waiver for Q-S9-4. The counts below apply to each unit at the time of
@@ -1037,6 +1039,23 @@ its tests. See [PORTS](PORTS.md) for current limits and recovery.
 | U10 | CLI and skill installers and Write reminder | Temporary home tests passed. The CLI link, Claude and Codex skills, Codex instruction and Claude Write reminder are installed. The `errand` link did not change. Gemini uses its existing skill and rule. |
 | U11 | Mutation tests, controls, full gate and hook changes | All 14 controls detected the changes. All restored cases passed. Bash completed its live observation period. The user waived this period for Task and Agent. The installed guard passed 111 saved cases, 111 independent reference comparisons, 10 direct pairs and 9 isolated observer checks before and after the change. No live agent comparison took place. |
 | U12 | Documentation, final checks and review | The gate passed 176/176 S9 checks and three regression suites. The separate `make ports-diff` target passed 36/36 checks. All 371 full Bash cases passed in each of the three modes. See [PORTS](PORTS.md) for known differences and comparison limits. |
+
+Slice S10 passed its local acceptance checks on 2026-12-18.
+Q-S1-12 still applies.
+On 2026-12-18 the user set the price of each x402 call to USD 0.02.
+Payment addresses remain placeholders. Local preview is free.
+See [SERVICE](SERVICE.md) for the supported subset, controls and limits.
+
+| Unit | Work | Local result |
+|---|---|---|
+| U1 | Baseline | The starting commit is the S9 closeout, `45e305e` |
+| U2 | Errand laws | The policy covers routes, the fixed price, access and caps. The port laws define the literal output subset |
+| U3 | HTTP host and tools | The server quotes three tools on loopback. Preview uses the guest checker and an explicit read-only database. Only a test fixture supplies a facilitator |
+| U4 | Discovery | The account-wide funding default stays in force. The five local files include an inactive plan and a draft entry for the stdio server |
+| U5 | Documentation and tests | `make check-service` checks the laws, five discovery files and 14 invalid command lines. The CLI and sanitizer runs each check 58 HTTP responses. Seven use a test facilitator. The full gate includes this target |
+
+The CLI cannot settle payments. Get separate approval for live payments,
+distribution, deployment and registry publication. S11 covers measurement.
 
 ## 10. Open questions for S1
 

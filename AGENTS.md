@@ -58,6 +58,10 @@ an optional Write reminder. See `docs/PORTS.md` for the live status.
    with 11 tools. It supports the 8 `query` forms, `check`, `check_json`
    and `fmt` (`docs/MCP.md`). Send source text in the `source` field.
    Compare the result of `fmt` with the input to check the format.
+9. `build/langc serve` prints a loopback URL. HTTP 402 quotes USD 0.02
+   for each x402 call. Use `--preview` for local tests without
+   payments. Only `build/langc --db PATH serve --preview` enables
+   signature lookup. See [SERVICE](docs/SERVICE.md).
 
 ## Repo rules
 
@@ -72,6 +76,10 @@ an optional Write reminder. See `docs/PORTS.md` for the live status.
   294/294 `mcptool` checks, 42/42 `mcp` checks, 176/176 `fmt` checks,
   83/83 `check --json` checks, 40/40 `skill` checks, 62/62 `tokens` checks,
   176/176 S9 checks, 4 probes `PROBE OK`, 3 regression suites passed).
+- `make check` includes `make check-service`. Check the three files in
+  `service/` and the five discovery files. The gate tests the CLI and a
+  sanitizer build. Use the schema checks in [SERVICE](docs/SERVICE.md)
+  when a discovery file changes.
 - Run `make ports-diff` separately for the frozen references. Keep
   private replay data outside this repository. Use temporary homes
   for installer tests. Get approval before you change a live hook.
@@ -80,4 +88,8 @@ an optional Write reminder. See `docs/PORTS.md` for the live status.
 
 ## Funding
 
-S10 adds `FUNDING.yml`, `funding.json` and `llms.txt`.
+Keep the account-wide `MavenRain/.github/FUNDING.yml`. Do not add a
+repository override. See [funding.json](funding.json), [llms.txt](llms.txt)
+and the [agent notice](.well-known/ai-donate.json). We welcome support
+from people and agents. The payment addresses are placeholders. Do not send
+funds. Ask the user before publication in the MCP registry.

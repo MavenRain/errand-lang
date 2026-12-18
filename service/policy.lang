@@ -1,0 +1,79 @@
+-- The host tests compare the HTTP offers with this executable contract.
+def Tool : Type 0 := Sum Unit (Sum Unit Unit)
+
+def checkTool : Tool := inl unit
+
+def findTool : Tool := inr (inl unit)
+
+def portTool : Tool := inr (inr unit)
+
+def tools : List Tool := [checkTool, findTool, portTool]
+
+-- A quote contains the tool, USD cents and units of 0.000001 USDC.
+def Quote : Type 0 := Prod Tool (Prod Nat Nat)
+
+def Mode : Type 0 := Sum Unit Unit
+
+def quotesOnly : Mode := inl unit
+
+def preview : Mode := inr unit
+
+-- Only the presence of a payment header matters. We have no settlement.
+def Signature : Type 0 := Option Unit
+
+def pathOf : Tool -> Bytes := either (fun (_ : Unit) => b"/v1/check") (either (fun (_ : Unit) => b"/v1/find-by-signature") (fun (_ : Unit) => b"/v1/port"))
+
+def route : Bytes -> Option Tool := fun (p : Bytes) => boolIf (bytesEq p (pathOf checkTool)) (some checkTool) (boolIf (bytesEq p (pathOf findTool)) (some findTool) (boolIf (bytesEq p (pathOf portTool)) (some portTool) none))
+
+def cents : Tool -> Nat := fun (_ : Tool) => 2
+
+def quote : Tool -> Quote := fun (t : Tool) => pair t (pair (cents t) (option 0 (fun (n : Nat) => n) (intToNat (intMul 10000 (natToInt (cents t))))))
+
+def admit : Mode -> Signature -> Tool -> Option Tool := fun (m : Mode) (s : Signature) (t : Tool) => either (fun (_ : Unit) => none) (fun (_ : Unit) => option (some t) (fun (_ : Unit) => none) s) m
+
+def limit : Tool -> Nat := either (fun (_ : Unit) => 1048576) (either (fun (_ : Unit) => 1024) (fun (_ : Unit) => 16384))
+
+def bodySize : Tool -> Nat -> Capped Unit Nat := fun (t : Tool) (n : Nat) => boolIf (intLt (natToInt (limit t)) (natToInt n)) (capOver Unit Nat) (capOk Unit Nat n)
+
+def row : Quote -> Bytes := fun (q : Quote) => bytesConcat (pathOf (first q)) (textToBytes " {intToText (natToInt (first (second q)))} {intToText (natToInt (second (second q)))} {intToText (natToInt (limit (first q)))}\n")
+
+def catalog : Bytes := bytesConcat (row (quote checkTool)) (bytesConcat (row (quote findTool)) (row (quote portTool)))
+
+def lawRoutes : Path (List (Option Tool)) (map route [b"/v1/check", b"/v1/find-by-signature", b"/v1/port", b"/v1/check/", b"/v1/check?x=1", b"/v1/PORT", b"/v1/check\x00", b""]) [some checkTool, some findTool, some portTool, none, none, none, none, none] := refl
+
+def lawQuotes : Path (List Quote) (map quote tools) [pair checkTool (pair 2 20000), pair findTool (pair 2 20000), pair portTool (pair 2 20000)] := refl
+
+def lawFlatPrice : (t : Tool) -> Path Quote (quote t) (pair t (pair 2 20000)) := fun (t : Tool) => refl
+
+def lawNoSettlement : (s : Signature) -> (t : Tool) -> Path (Option Tool) (admit quotesOnly s t) none := fun (s : Signature) (t : Tool) => refl
+
+def lawPreview : (t : Tool) -> Path (Prod (Option Tool) (Option Tool)) (pair (admit preview none t) (admit preview (some unit) t)) (pair (some t) none) := fun (t : Tool) => refl
+
+def lawBodyLimits : Path (List (Capped Unit Nat)) (map (fun (r : Prod Tool Nat) => bodySize (first r) (second r)) [pair checkTool 0, pair checkTool 1048576, pair checkTool 1048577, pair findTool 1024, pair findTool 1025, pair portTool 16384, pair portTool 16385]) [capOk Unit Nat 0, capOk Unit Nat 1048576, capOver Unit Nat, capOk Unit Nat 1024, capOver Unit Nat, capOk Unit Nat 16384, capOver Unit Nat] := refl
+
+def lawCatalog : Path Bytes catalog b"/v1/check 2 20000 1048576\n/v1/find-by-signature 2 20000 1024\n/v1/port 2 20000 16384\n" := refl
+
+def terms : Tool -> Json := fun (t : Tool) => (fun (p : Prod Nat Nat) => jsonObject (mapInsert (mapInsert (mapInsert mapEmpty "usdCents" (jsonInt (natToInt (first p)))) "amount" (jsonText (intToText (natToInt (second p))))) "maxBodyBytes" (jsonInt (natToInt (limit t))))) (second (quote t))
+
+def advertised : Tool -> Text -> Option Tool := fun (t : Tool) (s : Text) => bind (jsonDecode s) (fun (j : Json) => boolIf (textEq (jsonPrint j) (jsonPrint (terms t))) (some t) none)
+
+def operation : Tool -> Json -> Option Tool := fun (t : Tool) (j : Json) => bind (bytesToText (pathOf t)) (fun (path : Text) => bind (jsonField j "paths") (fun (paths : Json) => bind (jsonField paths path) (fun (item : Json) => bind (jsonField item "post") (fun (post : Json) => bind (jsonField post "x-errand") (fun (q : Json) => advertised t (jsonPrint q))))))
+
+def discovered : Tool -> Text -> Option Tool := fun (t : Tool) (s : Text) => bind (jsonDecode s) (operation t)
+
+-- The x-errand object must quote the right route, price and byte limit.
+def lawAdvertised : Path (List (Option Tool)) (map (advertised checkTool) ["\{\"usdCents\":2,\"amount\":\"20000\",\"maxBodyBytes\":1048576}", "\{\"amount\":\"20000\",\"maxBodyBytes\":1048576,\"usdCents\":2}", "\{\"usdCents\":1,\"amount\":\"20000\",\"maxBodyBytes\":1048576}", "\{\"usdCents\":2,\"amount\":\"10000\",\"maxBodyBytes\":1048576}", "\{\"usdCents\":1,\"amount\":\"10000\",\"maxBodyBytes\":1048576}", "\{\"usdCents\":2,\"amount\":20000,\"maxBodyBytes\":1048576}", "\{\"usdCents\":2,\"amount\":\"20000\",\"maxBodyBytes\":1048577}", "\{}", "bad"]) [some checkTool, some checkTool, none, none, none, none, none, none, none] := refl
+
+def lawOperation : Path (List (Option Tool)) (map (discovered findTool) ["\{\"paths\":\{\"/v1/find-by-signature\":\{\"post\":\{\"x-errand\":\{\"usdCents\":2,\"amount\":\"20000\",\"maxBodyBytes\":1024}}}}}", "\{\"paths\":\{\"/v1/find-by-signature\":\{\"get\":\{\"x-errand\":\{\"usdCents\":2,\"amount\":\"20000\",\"maxBodyBytes\":1024}}}}}", "\{\"paths\":\{}}", "null"]) [some findTool, none, none, none] := refl
+
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def main : Entry := entryOf 0 0 (scriptBind (Result StdioErr Unit) ExitCode (writeStdout catalog) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r))) onInt
+
+def allTerms : Json -> Bool := fun (j : Json) => fold (fun (t : Tool) (ok : Bool) => option false (fun (_ : Tool) => ok) (operation t j)) true tools
+
+def audit : Bytes -> ExitCode := fun (b : Bytes) => boolIf (option false allTerms (bind (bytesToText b) jsonDecode)) (exitCodeOf 0) (exitCodeOf 1)
+
+def readApi : FsPath -> Script ExitCode := fun (p : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead p 65536) (fun (r : Capped FsErr Bytes) => scriptPure ExitCode (fold audit (exitCodeOf 3) (fun (_ : FsErr) => exitCodeOf 2) r))
+
+def verify : Entry := entryOf 65536 0 (option (scriptPure ExitCode (exitCodeOf 2)) readApi (fsPath b"docs/openapi.yaml")) onInt

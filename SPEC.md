@@ -1,7 +1,8 @@
 # errand-lang specification
 
-S9 is complete (2026-12-18). S10 is next. See `docs/STATUS.md`
-and `docs/PORTS.md`.
+The local S10 checks passed on 2026-12-18. S11 covers measurement.
+See [STATUS](docs/STATUS.md), [PORTS](docs/PORTS.md)
+and [SERVICE](docs/SERVICE.md).
 `errand-lang` is a working name.
 
 ## 1. Purpose
@@ -289,8 +290,9 @@ N-1 to N-5 are domain rows of `test/fronttool.c`.
   refuses with `TYPE_MISMATCH` (`test/check/filter-sum.lang`).
 
 S7 gives the stdin duals (the `Frame`, `StdinFrame`, `StdinEnd` and `Serve`
-domain families, section 6.1) and `langc mcp`. Carrier that the host does
-not give yet: `langc serve` (S10).
+domain families, section 6.1) and `langc mcp`. S10 adds the host command
+`langc serve`. It accepts one HTTP request per loopback connection.
+The guest `Serve` family and its stdin protocol do not change.
 
 ## 5. Core types
 
@@ -313,7 +315,7 @@ usage; Q-S1-13 (b) places B11 IN. O14 is RULED for all base groups B1 to B11
 | B9 time | `UtcTime`, `Instant`, `Duration`, `Iso8601Err` | Wall UTC clock, monotonic clock, bounded sleep, ISO 8601 (`time` 732, `datetime` 149; `date` 1,828, `sleep` 238) | `UtcTime` (`utcTimeOf` guest), `Instant` (`instantOf` internal) and `Duration` (`durationOf` guest) are opaque C-core carriers; `Iso8601Err` (3 arms) is a domain family (Q-S5-3 (a)). Bounded sleep only (`RUN_SLEEP_MAX_MS = 3600000`, E-8). Done in S5. |
 | B10 hashing and encoding | `Sha256Digest` | Script SHA-256, hex and base64 (`hashlib` 1,840 Py files; `shasum` 5,643 shell calls) | Opaque 32-byte C-core carrier (Q-S4-1 (a)), distinct from codebase definition hashing (Poseidon2 over BN254 Fr, Q-S1-4 (c)). Done in S4. |
 | B11 network | `HttpReq`, `HttpResp`, `HttpErr`, `TrustAnchors`, `TrustErr` | Native HTTP/HTTPS client (`curl` 40, `gh` 11, `urllib` 15, `http` 3, `socket` 6) | `HttpReq` (`httpReqOf` guest), `HttpResp` (`httpRespOf` internal) and `TrustAnchors` (`trustAnchorsOf` guest) are opaque C-core carriers; `HttpErr` (8 arms) and `TrustErr` (4 arms) are domain families. Backed by vendored BearSSL 0.6 built by TinyCC with 0 OS calls in runtime objects (Q-S1-13 (b), Q-S5-1 (a), Q-S5-7 (a), O20); response and trust bundle loads take byte caps (`Capped`, E-9, C3). Done in S5. |
-| Effects and duals (R4) | `Script A`, `Entry`, `Server Req Resp` | Free cell monad for scripts; entry contract; final coalgebra (Mealy machine) for servers | `Script A` is an unsealed 26-constructor domain family (`scriptPure` and `scriptMap` domain defs, `scriptBind` C op `OP_SCRIPT_BIND` per Q-S5-3 (a), Q-S5-9 (a)); `Entry` declares budget, cleanup fuel, body and `Interrupt` handler (Q-S5-2 (a), Q-S5-4 (a)). `Script` and `Entry` done in S5. The S7 dual is the closed domain family `Serve`, which the runner drives one step for each stdin frame (Q-S7-0 (a), section 6.1); `langc serve` stays in S10. |
+| Effects and duals (R4) | `Script A`, `Entry`, `Server Req Resp` | Free cell monad for scripts; entry contract; final coalgebra (Mealy machine) for servers | `Script A` is an unsealed 26-constructor domain family (`scriptPure` and `scriptMap` domain defs, `scriptBind` C op `OP_SCRIPT_BIND` per Q-S5-3 (a), Q-S5-9 (a)); `Entry` declares budget, cleanup fuel, body and `Interrupt` handler (Q-S5-2 (a), Q-S5-4 (a)). `Script` and `Entry` done in S5. The S7 dual is the closed domain family `Serve`, which the runner drives one step for each stdin frame (Q-S7-0 (a), section 6.1). S10 adds the separate `langc serve` HTTP host. |
 
 ## 6. Core operations
 
@@ -668,11 +670,26 @@ to Q-S7-6 (a), Q-S7-11 (a)):
   block does not fit below the pass 1 buffer soft-skip without error (keeping
   the old accumulator and doubling the threshold).
 
-E-9 byte caps scope (C3, C4): stdin single-read cap is provided by
-`readStdin` in S5 (Q-S5-6 (a)), and stdin framed streaming is provided by
-`Serve` and `Frame` in S7 (Q-S7-3 (a)); HTTP server request body caps stay
-in S10; B11 client request body and `procRun`/`procPipe` stdin are guest
+For E-9 (C3, C4), `readStdin` provides the single-read cap (Q-S5-6 (a)).
+`Serve` and `Frame` provide stdin frames (Q-S7-3 (a)). The B11 client
+request body and the stdin for `procRun` and `procPipe` are guest
 `Bytes` values with no ledger debit.
+
+The S10 host limits HTTP headers to 8192 bytes. Before allocation,
+it checks the declared body size against the selected route cap.
+The [policy](service/policy.lang) gives `capOver` above 1048576 bytes
+for a check, 1024 bytes for a signature or 16384 bytes for a port.
+The host returns HTTP 413 in that case. Each step has finite socket
+fuel and separate read and write deadlines. The tool output cap is 1 MiB.
+
+By default a valid POST gets HTTP 402. Each tool quotes USD 0.02
+per call. The Base64 x402 v2 challenge in `PAYMENT-REQUIRED` gives
+the amount as `"20000"` in units of 0.000001 USDC. Only an explicit
+local preview without payment headers runs a tool. A check uses guest
+mode. A query needs a database selected with `--db`. A port must match
+the [literal subset](service/port.lang) and pass the checker. The CLI has
+no facilitator. See [SERVICE](docs/SERVICE.md) for the wire contract
+and the limits of the simulated payment tests.
 
 ## 7. Target and instance encoding
 
@@ -915,7 +932,7 @@ The slices S0 to S11 of `docs/PLAN.md` section 9 are the milestones.
 | S7 | Dual cocells (`Frame`, `StdinFrame`, `StdinEnd`, `Serve`), stdin streams, `langc mcp` (DONE, staged 2026-12-10) |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, README table, `docs/TOKENS.md` |
 | S9 | Fold reclamation, four ports, MCP source tools, measurements, installers and agent hooks |
-| S10 | Discovery and funding files, OpenAPI description, `langc serve` with x402 |
+| S10 | Discovery files, inactive funding plan, OpenAPI description, `langc serve` with local x402 quotes and preview, MCP registry draft |
 | S11 | Measure agent traffic, payments and adoption |
 
 S9 adds `check_json` and `fmt` as tools 10 and 11 in the MCP server.
