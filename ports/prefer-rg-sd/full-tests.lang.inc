@@ -15,9 +15,10 @@ def suiteField : Json -> Text -> Option Text := fun (j : Json) (key : Text) => j
 
 def suitePart : Json -> Text -> Text := fun (j : Json) (key : Text) => option "" (fun (s : Text) => s) (suiteField j key)
 
--- Expand the two bracket runs by doubling. Bound each run before
--- allocation. Allow up to 262144 paired runs or a single run
--- up to 65536 characters for number and response boundaries.
+-- With a closing part, repeat each part up to 262144 times.
+-- Without one, repeat the opening part up to 65536 times.
+-- In that case, the opening part must not start with "[".
+-- Limit each expanded part to 8388608 bytes.
 def suiteGrow : Int -> Text -> Text := fun (n : Int) (s : Text) => boolIf (intLt (natToInt (textLen s)) n) (fun (v : Text) => textConcat v v) (fun (v : Text) => v) s
 
 def suiteFill : Int -> Text -> Option Text := fun (n : Int) (s : Text) => boolIf (intLe (intMul n (natToInt (textByteLen s))) 8388608) (fun (k : Int) => map (fun (m : Nat) => textSlice (fold (suiteGrow k) s 18) 0 m) (intToNat k)) (fun (_ : Int) => none) (intMul n (natToInt (textLen s)))
@@ -109,6 +110,6 @@ def testFull : Serve := serveOf 2097152 64 (frameLines 262144) 16384 (pack HookC
 -- unresolved rewrite cannot count as a silent result.
 def lawSuiteVerdict : Path (List (Option Text)) ((fun (want : FullReply) => map (suiteVerdict "hook-silent" want) ((fun (cases : List WireReply) => cases) [inr (inr want), inr (inr (fullSilent (exitCodeOf 1))), inr (inr (pair (exitCodeOf 0) b"x")), inr (inl "analysis"), inl (inr "reader")])) (fullSilent (exitCodeOf 0))) [none, some "exit", some "stdout", some "analysis", some "reader"] := refl
 
--- The largest saved depth witness must reach the hook. Reject a
--- missing closing run and a request for more than 262144 copies.
-def lawSavedDepth : Path (List (Option Nat)) (map (fun (s : Text) => map bytesLen (fullData s)) ["\{\"n\":262144,\"open\":\"[\",\"core\":\"0\",\"close\":\"]\"}", "\{\"n\":262145,\"open\":\"[\",\"core\":\"0\",\"close\":\"]\"}", "\{\"n\":1,\"open\":\"[\",\"core\":\"0\"}"]) [some 524289, none, none] := refl
+-- Check both repeat limits and reject an array without a closing part.
+-- Each copy of "ab" adds two bytes to the input.
+def lawSavedDepth : Path (List (Option Nat)) (map (fun (s : Text) => map bytesLen (fullData s)) ["\{\"n\":262144,\"open\":\"[\",\"core\":\"0\",\"close\":\"]\"}", "\{\"n\":262145,\"open\":\"[\",\"core\":\"0\",\"close\":\"]\"}", "\{\"n\":1,\"open\":\"[\",\"core\":\"0\"}", "\{\"n\":65535,\"open\":\"ab\"}", "\{\"n\":65536,\"open\":\"ab\"}", "\{\"n\":65537,\"open\":\"ab\"}"]) [some 524289, none, none, some 131070, some 131072, none] := refl

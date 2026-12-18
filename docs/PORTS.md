@@ -114,28 +114,35 @@ change.
 Keep private comparison data, requests and replies out of this
 repository. The replay results and the live results are separate.
 
-1. Check the active settings, hook files, versions and hashes. Save
-   a private backup with the original permissions. Get approval before
-   any installation or settings change.
+1. Check the active settings, hook files, versions and hashes. Identify
+   the hook by its matcher and exact command. Other groups can use the
+   same matcher. Test the change and recovery on isolated files. Show
+   the user the exact change and the recovery steps. Get approval before
+   you back up or change live files. Check the inputs again. Save a
+   private backup with the original permissions.
 2. For the selected hook keep the original command in place. Add the
    `observe` entry from `ports/shadow.lang` to the same group with a
    private log path, the new binary and the original interpreter and
    script. Both children get the same input. Only the original command
    supplies the live result. The observer records a start and an outcome
    with a time and category. It emits no decision.
-3. Verify real invocations for at least 30 minutes. For each hook the
-   first and last confirmed requests must span at least 15 minutes.
+3. Observe each hook for at least 30 consecutive minutes. The first
+   and last real requests must span at least 15 minutes.
    Require at least 3 agent requests or 20 Bash requests, as applicable.
    Match each start to its result. A missing record, fault or difference
-   prevents a switch. An empty log does not qualify.
-4. Obtain separate approval for each switch. In the `Task|Agent` group
+   prevents a switch. An empty log does not qualify. Exclude tests and
+   replays. Investigate each missing record, fault or difference.
+   Verify the correction and start a new observation period.
+4. Obtain separate approval for each switch. Check the active files
+   and the observation results again. In the selected `Task|Agent` group
    replace the agent command with the verified `agent-type-guard` binary.
    In the `Bash` group use the verified `prefer-rg-sd` binary. Remove only
    the corresponding observer. Check the exact settings diff, JSON,
    file modes and active behavior. Retain the original scripts.
-5. To undo a change, restore the original command in that group and
-   remove its observer. Restore the full backup only if no other setting
-   changed. Check the JSON, permissions and original behavior again.
+5. Get new approval before you undo a live change. Restore the original
+   command in that group and remove its observer. Restore the full
+   backup only if no other setting changed. Check the JSON, permissions
+   and original behavior again.
    Before removing any new file, verify its identity and that no command
    still needs it.
 
