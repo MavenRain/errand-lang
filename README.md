@@ -10,8 +10,11 @@ the host. The language started from lang-template (`tcc-wasm`); slice S6
 replaced the seeded Wasm writer with UB-free C99 and libtcc native
 execution.
 
-S9 is in progress. See [STATUS](docs/STATUS.md) for the implemented
-features and [PORTS](docs/PORTS.md) for the live hook status.
+S9 is complete. Errand now runs the Bash hook and the guard for
+Task and Agent.
+S10 covers discovery and funding. See [STATUS](docs/STATUS.md) for
+the implemented features and [PORTS](docs/PORTS.md) for the hook
+checks, limits and recovery steps.
 [PLAN](docs/PLAN.md) gives the plan and the rulings.
 
 ## Building the compiler
@@ -202,7 +205,7 @@ silent. Leave the Codex and Gemini hook configurations unchanged.
 - `docs/MCP.md`: the `langc mcp` server (protocol revisions, limits and
   the 11 tools).
 - `docs/PORTS.md` describes the four ports, the offline gate,
-  `make ports-diff`, shadow checks, rollback and weekly counts.
+  `make ports-diff`, hook comparisons, recovery and weekly counts.
 - `docs/PATTERNS.md`: B4 text pattern denotation, vocabulary, laws and
   text functions (Q-S4-8).
 - `formers/FORMERS.md`, `formers/tcc-wasm.md`: the type formers.

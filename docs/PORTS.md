@@ -93,33 +93,52 @@ the 10-second limit twice for each. The local result was a miss
 for `conflict-32` and a match for `undo-32`. Neither result counts
 as a reference comparison.
 
+Earlier raw input checks found differences. Each engine matched
+198 of 200 requests after the key handling changes and 199 of 200
+after the number handling changes. An earlier strict check failed
+on six inputs. All six comparisons with prepared inputs passed.
+Those results do not replace the strict checks. An output that
+exceeds a test capture limit gives no comparison.
+
 ## Live status and rollback
 
-The two script ports stay local.
+The two script ports stay local. Both hooks now use Errand.
+The original Python scripts remain available for recovery.
 
 The Bash group now runs the Errand `prefer-rg-sd` executable.
 Before the change, the passive observer recorded 26 real requests
 over 52 minutes. All 26 pairs matched. No start lacked a result.
 There were no faults. After approval, the executable replaced the
-Python command and its observer. The original script is available
-for recovery. The active command and the original script passed
-the same checks with rewriting on and off.
+Python command and its observer. The active command and the original
+script passed the same checks with rewriting on and off.
 
-The agent group still runs the Python `agent-type-guard` hook. The
-user deferred a new observation period. The earlier installation
-record does not show the current state. Keep this hook on Python
-until its own observation period passes and the user approves the
-change.
+The guard for Task and Agent now runs the Errand `agent-type-guard`
+executable. The user waived the live observation period and approved
+a direct change after isolated tests. The backup, installation and
+change each had separate approval. No live agent comparison took place.
+
+Before and after the change, the installed guard passed the same
+isolated checks. It matched all 111 saved results and the frozen
+Python reference in 111 independent comparisons. It also passed
+10 direct test pairs and 9 isolated observer checks. These tests
+give no evidence of live agent traffic.
 
 Keep private comparison data, requests and replies out of this
-repository. The replay results and the live results are separate.
+repository. Report replay results separately from live results.
+Agreement on fixtures does not establish agreement on all raw inputs.
+
+### Procedure for a future change
+
+The following steps include the usual observation period. The waiver
+above applied only to the approved change to the agent guard.
 
 1. Check the active settings, hook files, versions and hashes. Identify
    the hook by its matcher and exact command. Other groups can use the
    same matcher. Test the change and recovery on isolated files. Show
    the user the exact change and the recovery steps. Get approval before
    you back up or change live files. Check the inputs again. Save a
-   private backup with the original permissions.
+   private backup. Restrict access to the owner. Record the original
+   file permissions for recovery.
 2. For the selected hook keep the original command in place. Add the
    `observe` entry from `ports/shadow.lang` to the same group with a
    private log path, the new binary and the original interpreter and
@@ -137,11 +156,13 @@ repository. The replay results and the live results are separate.
    and the observation results again. In the selected `Task|Agent` group
    replace the agent command with the verified `agent-type-guard` binary.
    In the `Bash` group use the verified `prefer-rg-sd` binary. Remove only
-   the corresponding observer. Check the exact settings diff, JSON,
-   file modes and active behavior. Retain the original scripts.
-5. Get new approval before you undo a live change. Restore the original
-   command in that group and remove its observer. Restore the full
-   backup only if no other setting changed. Check the JSON, permissions
+   the corresponding observer if present. Check the exact changes,
+   JSON, file modes and active behavior. Retain the original scripts.
+5. Get new approval before you undo a live change. Verify the current
+   file, backup and original script. Restore the original command in
+   that group. Remove its observer only if present. Use the full backup
+   only if no other setting changed. Otherwise preserve later changes
+   and get approval for the exact edit. Check the JSON, owner, permissions
    and original behavior again.
    Before removing any new file, verify its identity and that no command
    still needs it.
@@ -185,8 +206,8 @@ These errors stop the report before output. A write error gives exit 3.
 ## Decisions for the ranked scripts
 
 The ranks refer to [CORPUS.md, section 3](CORPUS.md#3-top-30-scripts-by-use-s9-port-list).
-The names omit the common Documents directory. A kit gate usually needs
-its own compiler, test tree and tools. The lend fixture covers only the
+The table gives only the file name for private scripts. A kit gate
+usually needs its own compiler, test tree and tools. The lend fixture covers only the
 shared checks. It does not certify a complete gate in another kit.
 
 | Rank | Script | S9 decision and reason |
@@ -199,28 +220,28 @@ shared checks. It does not certify a complete gate in another kit.
 | 6 | `relay-lang/test/gate.sh` | Defer. A full relay build and its checks are outside the shared part. |
 | 7 | `gavel-lang/test/gate.sh` | Defer. The gavel checks require their own build. |
 | 8 | `accrue-lang/test/gate.sh` | Defer. The accrue cases need their kit tools and test tree. |
-| 9 | `gavel-lang-work/s9b/u4a-build.py` | Defer. This one-time operation changes gavel source files. |
+| 9 | `u4a-build.py` | Defer. This one-time operation changes gavel source files. |
 | 10 | `ratify-lang/test/gate.sh` | Defer. The ratify cases require its built compiler. |
 | 11 | `lien-lang/test/gate.sh` | Defer. The lien suite needs a lien build. |
 | 12 | `lend-lang/test/gate.sh` | Port as `kit-gate-head` on fixtures. The small gate exercises common kit checks. |
 | 13 | `cairn-lang/test/gate.sh` | Defer. The cairn checks need their own build and test tree. |
 | 14 | `quorum-lang/test/gate.sh` | Defer. The quorum suite needs a quorum build. |
-| 15 | `the-adjoint-post-23-work/run11-probe.sh` | Defer. The project probe has no independent S9 fixture. |
+| 15 | `run11-probe.sh` | Defer. The project probe has no independent S9 fixture. |
 | 16 | `lend-lang/test/build.sh` | Defer. This step builds the kit. The fixture supplies a compiler stub. |
-| 17 | `quotient-lang-work/s10b/mutants-u2.py` | Defer. It forces a rebuild for each mutation. |
-| 18 | `accrue-lang-work/s3/xedit.py` | Defer. It executes its input as Python code. |
-| 19 | `quotient-lang-work/s10/gate-close.sh` | Defer. It starts a background build and polls the process list. |
+| 17 | `mutants-u2.py` | Defer. It forces a rebuild for each mutation. |
+| 18 | `xedit.py` | Defer. It executes its input as Python code. |
+| 19 | `gate-close.sh` | Defer. It starts a background build and polls the process list. |
 | 20 | `permit-lang/test/gate.sh` | Defer. The permit checks require its own build. |
 | 21 | `attest/dev/erasure-gates.py` | Defer. The threaded checks depend on Lake and Dune builds. |
 | 22 | `rampart-lang/test/gate.sh` | Defer. The rampart suite needs a rampart build. |
-| 23 | `quotient-lang-work/s10/chain-close.sh` | Defer. It monitors a background build. |
-| 24 | `quotient-lang-work/s10/pre-close.sh` | Defer. The child scripts need separate test doubles. See rank 29. |
+| 23 | `chain-close.sh` | Defer. It monitors a background build. |
+| 24 | `pre-close.sh` | Defer. The child scripts need separate test doubles. See rank 29. |
 | 25 | `bylaw-lang/test/review.sh` | Defer. The review needs the bylaw compiler. |
 | 26 | `pontoon-lang/test/gate.sh` | Defer. Its full build and large generated case loop need a separate test. |
 | 27 | `attest/dev/erasure-mutations.py` | Defer. Mutations require threaded build and test runs. |
 | 28 | `zkpolicy-lang/test/gate.sh` | Defer. The zkpolicy checks depend on a zkpolicy build. |
-| 29 | `quotient-lang-work/s10b/pre-u2.sh` | Defer. This variant of rank 24 also needs child fixtures. |
-| 30 | `quotient-lang-work/s10b/u2-counts.py` | Port as `u2-counts`. Fixed text inputs make direct comparison possible. |
+| 29 | `pre-u2.sh` | Defer. This variant of rank 24 also needs child fixtures. |
+| 30 | `u2-counts.py` | Port as `u2-counts`. Fixed text inputs make direct comparison possible. |
 
 ## Decisions for the hooks and their tests
 

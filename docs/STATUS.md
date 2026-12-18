@@ -1,8 +1,7 @@
 # errand-lang status
 
-Slices S0 to S8 are complete. S9 is in progress. See
-[PORTS](PORTS.md) for the current hook status and [PLAN](PLAN.md)
-for each unit. S10 and S11 remain open.
+Slices S0 to S9 are complete. S10 is next. See [PLAN](PLAN.md)
+for the result of each unit.
 
 ## Implemented
 
@@ -48,18 +47,19 @@ for each unit. S10 and S11 remain open.
 - The [installation guide](../README.md#install-the-cli-and-skills)
   covers the CLI, agent skills, rules and optional Write reminder.
   The installer tests use temporary homes.
+- Errand runs the Bash hook and the guard for Task and Agent.
+  All 26 live Bash comparisons matched. The user waived the live
+  observation period for the guard after isolated tests. No live
+  agent comparison took place. See [PORTS](PORTS.md#live-status-and-rollback)
+  for the test results and recovery steps.
 
 ## Remaining work
 
-1. Finish the S9 live checks. The Bash hook now runs in Errand.
-   The agent hook still runs in Python. Keep its command until
-   its own shadow passes and the user approves the change.
-   See [PORTS](PORTS.md) for recovery steps.
-2. Slice S10 (discovery and funding): add `FUNDING.yml`, `funding.json`,
-   `llms.txt`, OpenAPI description, `langc serve` with x402, and registry
-   entry (listing waits on the USER).
-3. Slice S11 (measurement): reproducible weekly agent traffic, payments, and
-   adoption counts.
+1. S10 covers discovery and funding. Use the account-wide `FUNDING.yml`.
+   Add `funding.json`, `llms.txt`, `.well-known/ai-donate.json`, the OpenAPI
+   description and `langc serve` with x402. Prepare `server.json`. Get user
+   approval before publication in the MCP registry.
+2. S11 covers weekly counts of agent traffic, payments and adoption.
 
 ## Known limits
 

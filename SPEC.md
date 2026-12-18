@@ -1,6 +1,7 @@
 # errand-lang specification
 
-S9 is in progress (2026-12-17). See `docs/STATUS.md` and `docs/PORTS.md`.
+S9 is complete (2026-12-18). S10 is next. See `docs/STATUS.md`
+and `docs/PORTS.md`.
 `errand-lang` is a working name.
 
 ## 1. Purpose
@@ -787,10 +788,9 @@ and `build/dbtool` linking `build/bearssl-run/libbearssl.a`.
 
 ## 9. Open items
 
-O1 to O13 are the S1 questions Q-S1-1 to Q-S1-13 (`docs/PLAN.md` section 1;
-verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5). O15,
-O18 and O19 are the S2 questions Q-S2-2, Q-S2-1 and Q-S2-3 (section 6). O16
-is Q-S3-1 (section 7). O14 is ruled for all base groups B1 to B11 (S4:
+See `docs/PLAN.md` section 1 for the decisions. O1 to O13 correspond to
+Q-S1-1 to Q-S1-13. O15, O18 and O19 correspond to Q-S2-2, Q-S2-1 and
+Q-S2-3, respectively. O16 is Q-S3-1. O14 covers all groups B1 to B11 (S4:
 Q-S4-1 (a), Q-S4-8, Q-S4-20 (a); S5: Q-S5-3 (a), Q-S5-9 (a)). O20 and O21
 are ruled in S5 (Q-S5-1 (a), Q-S5-2 (a)). All items O1 to O21 are closed
 (see O17 for the change to the S6 host link).
@@ -924,7 +924,7 @@ returns the CLI `errand-check-v1` line as text. The second returns
 canonical source text on success. The client compares the text with
 its input. Neither tool accepts a path or writes a file. See
 `docs/MCP.md` for errors and limits. See `docs/PORTS.md` for the
-four ports, the two hook contracts and the live verification steps.
+four ports, the two hook contracts and the limits of the comparisons.
 
 Status 2026-12-10 (S7): S7 is complete (staged, pending commit). The USER
 ruled Q-S7-0 to Q-S7-12 (all (a); `docs/PLAN.md` section 1). S7 adds the

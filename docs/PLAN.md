@@ -52,8 +52,7 @@ rules it.
   reference for the differential grid, and S6 removes the kit Wasm writer
   (Q-S1-9 (a)).
 
-The S1 rulings (USER 2026-12-06; the labels are verbatim in
-`errand-lang-work/USER-ASK.md` sections 4 and 5):
+The user made the S1 decisions on 2026-12-06.
 
 - Q-S1-1. (a): the database holds errand-lang definitions. TypeScript is
   not part of the toolchain.
@@ -106,8 +105,7 @@ The S1 rulings (USER 2026-12-06; the labels are verbatim in
   TinyCC compiles. Q-S5-1 pins the TLS library and probes its tcc build
   before S5 implements B11.
 
-The S2 rulings (USER 2026-12-06; the labels are verbatim in
-`errand-lang-work/USER-ASK.md` section 6):
+The user made the S2 decisions on 2026-12-06.
 
 - Q-S2-1 (R4, from Q-S1-3 (b)). "Strict W form". A field of a family `F`
   can be `(b1 : B1) -> ... -> (bn : Bn) -> F params idx`. No block family
@@ -129,8 +127,7 @@ The S2 rulings (USER 2026-12-06; the labels are verbatim in
   `option` on a scrutinee with no inferable type). The later base-signature
   changes of notary-lang stay out. The 3 S1 probes stay.
 
-The S3 rulings (USER 2026-12-06; verbatim in `errand-lang-work/USER-ASK.md`
-section 7):
+The user made the S3 decisions on 2026-12-06.
 
 - Q-S3-1 (Q-S1-8 (a), O16). "(a) Port e852583 + 4 S4 kernel fixes + O16".
   S3 ports the notary-lang `e852583` codebase database and four S4 kernel
@@ -161,8 +158,7 @@ section 7):
   it; keep `rename_only_def` as a defense-in-depth second guard with no
   extra gate row.
 
-The S4 rulings (USER 2026-12-07; verbatim labels in
-`errand-lang-work/USER-ASK.md` section 8 and U5 rulings):
+The user made the S4 decisions on 2026-12-07.
 
 - Q-S4-0 (S4 base). RULED (a): base S4 on USER S3 commit `d577e13`.
 - Q-S4-1 (O14 host form for S4). RULED (a): opaque C-core carriers
@@ -212,8 +208,7 @@ The S4 rulings (USER 2026-12-07; verbatim labels in
   negation), and Q-S4-23 (a) (`json.c` returns `jsonBadSurrogate` at the
   high surrogate offset when input ends inside the second `\u` escape).
 
-The S5 rulings (USER 2026-12-07 and 2026-12-08; verbatim labels in
-`errand-lang-work/USER-ASK.md`):
+The user made the S5 decisions on 2026-12-07 and 2026-12-08.
 
 - Q-S5-0 (S5 base). RULED (a): base S5 on USER S4 commit `bf41526` (tree
   `6c25231`).
@@ -272,9 +267,9 @@ The S5 rulings (USER 2026-12-07 and 2026-12-08; verbatim labels in
   keep `RUN_TEMPDIRS_MAX = 64` and `FS_PATH_MAX_BYTES = 1023`; reconcile
   `RUN_TEMPDIR_TABLE_BYTES` (66560) and `RUN_SWEEP_STACK_BYTES` (17408)
   into `RUN_STATIC_BYTES` (734338) and `RUN_FIXED_BYTES` (572208258).
-- Recorded U8 design choices R-U8-1 to R-U8-15 (built as (a) in U8;
-  details in `errand-lang-work/USER-ASK.md`): host charset and lower-case
-  normalization (R-U8-1), target printable non-`#` byte check (R-U8-2),
+- U8 implements option (a) for R-U8-1 to R-U8-15. These cover the host
+  character set and lower-case normalization (R-U8-1), the check for
+  printable target bytes other than `#` (R-U8-2),
   lower-case header name check (R-U8-3), keeping non-CA and empty-DN X.509
   certificates like BearSSL `brssl` (R-U8-4, R-U8-5), `respHttp` and
   `httpErrOfCode` fallback decode arms (R-U8-6, R-U8-7), chunked streaming
@@ -284,8 +279,7 @@ The S5 rulings (USER 2026-12-07 and 2026-12-08; verbatim labels in
   EOF-framed HTTPS only (R-U8-12 to R-U8-14), and fixture route `/redirect`
   in `test/http-fixture.c` (R-U8-15, awaiting USER confirmation).
 
-The S6 rulings (USER 2026-12-09; verbatim labels in
-`errand-lang-work/USER-ASK.md`, sha256 `9f77414d`; all 21 RULED (a)):
+The user chose option (a) for all 21 S6 questions on 2026-12-09.
 
 - Q-S6-0 (engine seam and lowering model). RULED (a): closure-converted
   Core to first-order C99 over the shared evaluator `Value` heap model
@@ -368,7 +362,7 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
   `spin` and bounded-alarm `burnOn` killing `r1-drop-spend` and
   `r7-drop-null-guard`.
 - Q-S6-20 (U7 red controls R1..R8 in U8). RULED (a): promote U7 detectors
-  R1..R8 into the unified `W/s6/u8` mutation runner (24 mutants total).
+  R1..R8 into the S6 U8 mutation runner (24 mutants total).
 - Q-S7-0 (cocell representation). RULED (a): closed domain family `Serve` on
   the `Entry` pattern, with the state type hidden in `Sigma` and total step
   and end functions; the runner drives the loop; no new kernel former, no
@@ -555,12 +549,15 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
   per-case `Entry` fallback is needed.
 - Q-S9-3 (old script copies and inputs in R). RULED (a) (2026-12-11, USER):
   store a frozen copy of each old script in `ports/<name>/old/` with a sha256
-  pin; store the old tests plus synthetic rows in R; keep the 45,240-row real
-  session replay corpus outside R and run it from a W runner. Review
-  `ports/*/old/` before any public flip.
+  pin. Store the original tests and synthetic cases in the repository.
+  Keep the 45,240 replay inputs and their runner outside the repository.
+  Review `ports/*/old/` before publication.
 - Q-S9-4 (swap of the live scripts). RULED (b) (2026-12-11, USER): swap each
   hook after its port passes, with a shadow period that runs both and logs
-  disagreements. Each live write outside R and W still asks the USER first.
+  disagreements. Get user approval before each live change.
+  Bash completed this period. On 2026-12-18 the user waived the live
+  period for Task and Agent and approved a direct change after isolated
+  tests. See [PORTS](PORTS.md#live-status-and-rollback).
 - Q-S9-5 (`docs/TOKENS.md` rows for ports). RULED (a) (2026-12-11, USER): 2
   rows for each port (errand vs frozen old Python or sh copy), no Rust twin;
   extend `test/toktool.c` with a per-task language set and a second totals
@@ -616,8 +613,8 @@ The S6 rulings (USER 2026-12-09; verbatim labels in
 - The installation interfaces use two POSIX launchers. They locate
   the checkout and start the Errand installer. Use an existing complete
   Gemini skill and rule. Use `migrated-settings` on a clean home.
-  Get approval before any live change. Each hook switch requires its
-  own approval after a clean shadow period.
+  Get separate approval for each hook change. For the observation
+  rule and the exception for Task and Agent, see Q-S9-4.
 
 ## 2. The reading of R1 for a scripting language
 
@@ -644,8 +641,8 @@ refuses a program that does not handle each arm (ruled in S1):
 S2 removed the ten kit trap sites of E-1 (Q-S2-4). Each old trap test now
 refuses or gives a typed result. The table gives the guard for each site
 and the mutants of the S2 mutation run that verify the guard. The run had
-41 mutants: 40 KILLED and 1 EQUIVALENT (U4-a2, with a proof). The mutant
-IDs are those of `errand-lang-work/s2/u4-results.md`.
+41 mutants: 40 KILLED and 1 EQUIVALENT (U4-a2, with a proof). The IDs
+refer to the S2 U4 tests.
 
 | Site | Trap in the seed | Removal in S2 | Guard | Mutants |
 |---|---|---|---|---|
@@ -846,8 +843,8 @@ R2 is met only when agents use the language. The plan (S9, ruled Q-S9-1 to Q-S9-
 1. Port 4 corpus scripts (`u2-counts.py`, lend `test/gate.sh` on a fixture kit
    tree, `agent-type-guard.py`, `prefer-rg-sd.py`) and compare each port with
    its frozen old script via `ports/diff.lang` (`make ports-diff` live;
-   `make check` against `expect.jsonl`). Swap each live hook after its port
-   passes, with a shadow period that logs disagreements (Q-S9-4 (b)).
+   `make check` against `expect.jsonl`). Both hooks now use Errand.
+   Q-S9-4 records the Bash observation period and the agent waiver.
 2. `AGENTS.md` and `SKILL.md` in the repo. Install `langc` on PATH via symlink
    (Q-S9-8 (b)) and install the skill and agent rules for `~/.claude`,
    `~/.codex`, and `~/.gemini` via `scripts/install-agents.sh` (Q-S9-9 (a)).
@@ -871,7 +868,7 @@ R2 is met only when agents use the language. The plan (S9, ruled Q-S9-1 to Q-S9-
 | S6 | Core to UB-free C99, libtcc in memory, `langc run` and `langc build`, Wasm removed; E-2 (DONE, committed `b648347`) | UB scan, strict UBSan, evaluator and native grid (0 mismatches), 24/24 mutants killed |
 | S7 | The dual: cocells, stdin streams, `langc mcp` (DONE 2026-12-10, committed `0d606a9`) | MCP calls answer (256/256 `mcptool` checks, 42/42 `mcp` checks); each server step ends (27/27 serve checks); 26/26 mutants killed |
 | S8 | `fmt`, `check --json`, `SKILL.md`, `AGENTS.md`, the README table, `docs/TOKENS.md` (DONE 2026-12-11, committed `6c12097`) | `fmt` fixed point (176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens`); the token table is reproducible; 18/18 mutants + 4/4 probes killed |
-| S9 | Adoption (section 8): `Entry` fold arena reclaim, 4 corpus ports, MCP `check_json` and `fmt`, `docs/TOKENS.md` port rows, agent install and hook (IN PROGRESS on `d022416`) | each port agrees with its old script on the same inputs |
+| S9 | Adoption (section 8), fold reclamation, four ports, two MCP tools, counts, installers and hooks (DONE 2026-12-18) | The ports passed the saved and frozen reference checks under the rules in [PORTS](PORTS.md). Both hooks use Errand. |
 | S10 | Discovery and funding files, the OpenAPI description, `langc serve` with x402, the registry entry (the listing waits on the USER) | the 402 response carries the price; the files validate |
 | S11 | Measure agent traffic, payments and adoption | the weekly counts are reproducible |
 
@@ -879,16 +876,14 @@ Status 2026-12-11: S0, S1, S2, S3, S4, S5, S6, S7 and S8 are DONE (S6
 committed at `b648347`, tree `cde72c34`; S7 committed at `0d606a9`, tree
 `41ab311d`; S8 committed at `6c12097`, tree `f9dd192d`, followed by USER
 commit `d022416` adding `bytesDotI16`, tree `51ca89da`). S8 U8 timed full gate (`make -j 2 check`
-outside the sandbox under `guard.py --rss-mb 4096 --timeout 1800`,
-`errand-lang-work/s8/u8/full-gate.log`) exited 0 with `gate: 0 failures` and
+outside the sandbox under `guard.py --rss-mb 4096 --timeout 1800`)
+exited 0 with `gate: 0 failures` and
 0 compiler warnings in `503.177 s` at `663.9 MB` peak child RSS. S8 U9 added
 the Q-S8-13 (a) gate rows (`check --json` 83/83, `tokens` 60/60, `fmt`
 176/176, `skill` 40/40), killed 4/4 Q-S8-13 (a) probes (`152.2 s`) and 18/18
-cross-unit mutants (`488.0 s`, `errand-lang-work/s8/u9/mutations.log`), and
-ran the final full gate (`errand-lang-work/s8/u9/full-gate.log`).
+cross-unit mutants (`488.0 s`), and ran the final full gate.
 S7 U8 timed full gate (`make -j 2 check` outside the sandbox under
-`guard.py --rss-mb 4096 --timeout 1800`,
-`errand-lang-work/s7/u8/gate.log`): exit 0 with `gate: 0 failures` and 0
+`guard.py --rss-mb 4096 --timeout 1800`) exited 0 with `gate: 0 failures` and 0
 compiler warnings (`check-clang` 14 targets, `check-bearssl-nm`,
 `check-rt-nm`) in `521.231 s` wall at `663.8 MB` peak child RSS (`661.8 MB`
 polled): 34 examples, 32 parse refusals, 252 check refusals, 14 kit-only
@@ -905,10 +900,10 @@ refusals, 0 mismatches, 5 peak), 151/151 C99 UB scans, 151/151 UBSan run
 exes (0 reports, 0 mismatches), `librt.a + librt-fault.a ok`, 32/32 DB
 run/build checks, 27/27 serve checks, 256/256 `mcptool` checks, 42/42 `mcp`
 checks, 3 regression suites passed, 0 dash hits. S7 U8 cross-unit mutation
-pass (`errand-lang-work/s7/u8/mutate.log`): baseline 7/7 gate slices plus
-`check-rt-nm` clean, 26/26 mutants KILLED (0 survivors, 0 harness errors;
-24 mutants for U3 to U7 and 2 archive hygiene controls), `175.233 s` wall,
-`366.8 MB` peak. S7 U8 hygiene (`errand-lang-work/s7/u8/hygiene.log`): the
+tests passed all 7 baseline checks and `check-rt-nm`. They detected
+all 26 mutations without a harness error. These included 24 mutations
+for U3 to U7 and two archive checks. The tests took `175.233 s` with
+a peak of `366.8 MB`. In the S7 U8 resource checks, the
 built `serveLongRss` executable has a flat RSS of 2,129,920 / 2,146,304 /
 2,146,304 bytes for 100 / 1,000 / 10,000 input lines (static bound
 `peak=572212354`); a 200-step MCP session under `ulimit -n 32` passes (201
@@ -918,8 +913,7 @@ responses, 100 `isError` results, 0 RPC errors, 24,215,552 bytes RSS);
 for those three symbols.
 
 Prior gate history. S6 U8 timed full gate (`make check` outside the sandbox
-under `guard.py --rss-mb 4096 --timeout 1800`,
-`errand-lang-work/s6/u8/gate-u8.log`): exit 0 with `gate: 0 failures` and
+under `guard.py --rss-mb 4096 --timeout 1800`) exited 0 with `gate: 0 failures` and
 0 compiler warnings (`check-clang` 13 targets, `check-bearssl-nm`,
 `check-rt-nm`) in `440.799 s` wall at `663.8 MB` peak child RSS (`662.6 MB`
 polled): 34 examples, 32 parse refusals, 240 check refusals, 14 kit-only
@@ -936,14 +930,13 @@ refusals, 0 mismatches, 4 peak), 139/139 C99 UB scans, 139/139 UBSan run
 exes (0 reports, 0 mismatches), `run start` median `1719 us`
 (`fsGlobStar`), `librt.a + librt-fault.a ok`, 28/28 DB run/build checks, 3
 regression suites passed, 0 dash hits, 0 leftover `http-fixture`. S6 U8
-unified mutation pass (`errand-lang-work/s6/u8/red-u8.log`): baseline 23/23
-pass, 24/24 mutants KILLED (0 survived, `u8-m6 check: OK`), `189 s` wall,
-`205 MB` peak. S5 killed 37/37 mutants plus 7/7
+passed all 23 baseline checks and detected all 24 mutations
+(`u8-m6 check: OK`). The tests took `189 s` with a peak of
+`205 MB`. S5 killed 37/37 mutants plus 7/7
 arm-table red controls; S4 killed 41/41 mutants (`p02` and `p04` cover
 `REP_CS` greedy order and lower count bound).
 
-Residual risks recorded at S6 close (`errand-lang-work/s6/u8/u8-close.md`
-section 5):
+The following risks remained at the end of S6.
 
 1. Gate wall time: `440.799 s` in U8 (`636.9 s` in U7, host-load sensitive,
    well above S5's `88.6 s` because of 139 built exes, 139 UBSan exes and
@@ -962,7 +955,7 @@ section 5):
    because neither `src/c99.c` nor `src/front/gen_lower.c` emits function
    pointers and `test/fronttool.c` rejects `(*` on `gen_lower.c` output).
 
-S7 close (`errand-lang-work/s7/u8/u8-close.md`): risk 1 stays. The gate
+Risk 1 remained at the end of S7. The gate
 wall time is `521.231 s` in S7 U8 (`552.638 s` in U3, `435.741 s` in U4),
 because S7 adds 12 built exes, 12 UBSan exes, the serve block and the MCP
 blocks; keep `--timeout 1800` on `guard.py`. Risks 2 to 5 did not change.
@@ -982,12 +975,10 @@ instruction):
   USER confirmation.
 - S7 U9 SPEC finding 6 (`src/run/run.c` line 1038 start check exits 126 with
   `RUN_INTERNAL` vs `SPEC.md` exit 125) awaits USER choice.
-- MCP `check_json` and `fmt` tools (Q-S8-8 (a), for S9).
 
 Slice S7 status (2026-12-10): DONE and committed (`0d606a9`, tree
-`41ab311d`). U1 survey DONE (`errand-lang-work/s7/u1-survey.md`). All 13 design
-questions Q-S7-0 to Q-S7-12 are RULED (a) (2026-12-10, USER; verbatim
-labels in `errand-lang-work/USER-ASK.md`). The U1 open item (the MCP
+`41ab311d`). U1 completed the survey. On 2026-12-10 the user chose
+option (a) for all 13 questions Q-S7-0 to Q-S7-12. The U1 open item (the MCP
 protocol revision list) closed in U6: the server supports `2025-11-25`
 (latest) and `2025-06-18`, and an unknown revision string gets the latest
 (`docs/MCP.md` section 1). U1 also found 2026-07-28, but safeguards
@@ -1008,9 +999,8 @@ S7 units (Q-S7-0 to Q-S7-12 ruled (a)):
 | U9 | Close: docs, stage, commit message | DONE (committed `0d606a9`) |
 
 Slice S8 status (2026-12-11): DONE and committed (`6c12097`, tree `f9dd192d`, parent `0d606a9`).
-U1 survey DONE (`errand-lang-work/s8/u1-survey.md`). All 14 design questions
-Q-S8-0 to Q-S8-13 are RULED (a) (2026-12-10 and 2026-12-11, USER; verbatim
-labels in `errand-lang-work/USER-ASK.md`). S9 U8 supplies the MCP
+U1 completed the survey. On 2026-12-10 and 2026-12-11 the user chose
+option (a) for all 14 questions Q-S8-0 to Q-S8-13. S9 U8 supplies the MCP
 `check_json` and `fmt` tools requested in Q-S8-8 (a).
 
 S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
@@ -1027,32 +1017,30 @@ S8 units (Q-S8-0 to Q-S8-13 ruled (a)):
 | U8 | Cross-unit mutation pass, hygiene, red controls | DONE: 5 audit fixes (dead export `fmt_term_text` removed, `check-rt-nm` `fmt_*` guards, doc fixes), 18/18 mutants killed, R1 red control killed, Q-S8-13 raised |
 | U9 | Q-S8-13 (a) gate rows, docs close (`docs/STATUS.md`, `SPEC.md:3`, `docs/PLAN.md`, `README.md`, `AGENTS.md`), full gate, stage, commit message | DONE (2026-12-11, committed `6c12097`): 4/4 Q-S8-13 probes + 18/18 mutants killed, 176/176 `fmt`, 83/83 `check --json`, 40/40 `skill`, 60/60 `tokens` |
 
-Slice S9 is in progress (2026-12-17). U2 started on `d022416`.
-The current work follows `4c93b48`. Earlier results describe the
-state at each unit. See [PORTS](PORTS.md) for the current live state.
-Q-S9-0, Q-S9-0b, and Q-S9-1 to Q-S9-12 are RULED (2026-12-11, USER; Q-S9-4 (b), Q-S9-8 (b), Q-S9-12 (b), all others (a); verbatim labels in `errand-lang-work/USER-ASK.md`), and Q-S9-13 and Q-S9-14 are RULED (2026-12-12, USER; section 1).
-
-S9 units (revised unit table in `errand-lang-work/s9/u2-plan.md`):
+Slice S9 is complete (2026-12-18). S10 is next. U2 started on `d022416`.
+The implementation is in `446f564` and `72ed84d`. Section 1 gives the
+decisions from Q-S9-0 through Q-S9-14, including Q-S9-0b and the later
+waiver for Q-S9-4. The counts below apply to each unit at the time of
+its tests. See [PORTS](PORTS.md) for current limits and recovery.
 
 | Unit | Work | Status |
 |---|---|---|
 | U1 | Survey, S9 baseline gate on `6c12097`, design questions Q-S9-0 to Q-S9-12 | DONE (2026-12-11) |
-| U2 | Decisions, four probes, `ports/diff.lang`, `ports/runner.lang`, `u2-counts` and `make ports-diff` | Done on 2026-12-11. The original gate passed 27/27 port checks and the separate comparison passed 9/9. The test detected the changed result. Review added output isolation checks and raised the port target to 30. |
+| U2 | Decisions, four probes, `ports/diff.lang`, `ports/runner.lang`, `u2-counts` and `make ports-diff` | Done on 2026-12-11. The original gate passed 27/27 port checks and the separate comparison passed 9/9. The test detected the changed result. Review added output isolation checks and raised the port target to 30. No separate result is available for that 30-check run. |
 | U3 | `Entry` fold arena reclamation between fold steps (Q-S9-12 (b)) | DONE (2026-12-11): `ArenaHole` (`base.{h,c}`), `FoldGc` / `PatLog` (`core.h`), `ev_fold_begin` / `ev_fold_step` (`eval.c`, `ops.c`), `pat_log` (`pattern.c`), `run_fold_compact` (`state_copy.c`), native `rt_fold_begin` / `rt_fold_step` (`RT_ABI_VERSION 5u`, `rt_abi.h`, `gen_lower.c`, `native.c`), 9 `test/run/foldgc.lang` vectors (162 total, 160 built/UB/UBSan, 7 built peak), 4/4 mutants killed, P3 flat RSS across N=250,000 and N=500,000 |
-| U4 | Hook protocol, `agent-type-guard` and the shadow runner | The 33 checks on 23 invocations and the 88 parity cases passed in all three modes. The original port had 49 `Path` proofs. The runner had 13 proofs and passed 7 tests. The gate passed 64/64 port checks and the comparison passed 15/15. All three modes detected the changed result. The installation on 2026-12-11 is historical. The agent command still runs Python. The user deferred a new shadow. |
+| U4 | Hook protocol, `agent-type-guard` and the shadow runner | The 33 checks on 23 invocations and the 88 comparison cases passed in all three modes. The original port had 49 `Path` proofs. The runner had 13 proofs and passed 7 tests. The gate passed 64/64 port checks and the comparison passed 15/15. All three modes detected the changed result. The installation on 2026-12-11 is historical. See U11 for the final change. |
 | U5 | Port `kit-gate-head` (`lend-lang/test/gate.sh`) with two isolated test kits | DONE (2026-12-11). The port has 92 `Path` laws. The stub and the case runner use errand-lang. Eval, native and the built executable each passed 21/21 cases with `checkExpect` and `diffLive`. Each form detected the wrong kit list. The gate has 107 port checks. `make ports-diff` has 23 checks. For parity with `old/gate.sh`, the port keeps two source weaknesses and does not harden them. `evalOk` uses a prefix match on a pipe-joined key (so stdout with a pipe or any stderr first line on non-trap rows passes), and expectation files skip a last row with no final newline. |
 | U6 | Port `prefer-rg-sd` part 1 (shell command parser and classifier) | DONE (2026-12-13; review fixes 2026-12-14). The port has 369 `Path` laws. Eval, native and the built executable each passed 104 cases (31 source and 73 synthetic) against saved results and the frozen hook. Each form detected all 51 wrong replies in the mutation test. The gate has 129 port checks (including permanent negative stdout, deny-exit, and non-object root-exit checks). `make ports-diff` has 36 live checks. Q-S9-13 and Q-S9-14 apply to the classifier. |
 | U7 | Full `prefer-rg-sd` hook and shadow | All 371 cases passed in each mode. All 45,240 private replays agreed. All 26 live comparisons matched. The Bash group now runs the Errand hook. See [PORTS](PORTS.md) for limits and recovery. |
 | U8 | MCP `check_json`, `fmt` and `serverInfo` version `0.9.0` | 294 protocol checks and 42 session checks passed. |
 | U9 | Port comparisons and weekly counts | The gate checks 4 port pairs and 7 weekly cases. See [TOKENS](TOKENS.md) and [PORTS](PORTS.md). |
 | U10 | CLI and skill installers and Write reminder | Temporary home tests passed. The CLI link, Claude and Codex skills, Codex instruction and Claude Write reminder are installed. The `errand` link did not change. Gemini uses its existing skill and rule. |
-| U11 | Mutation tests, controls, full gate and hook changes | All 14 controls detected the changes. All restored cases passed. The Bash change passed verification. Use the full gate and `make ports-diff` on the final tree. The agent shadow and switch remain open. |
-| U12 | Documentation, stage review and proposed commit message | In progress. The user makes the commit. |
+| U11 | Mutation tests, controls, full gate and hook changes | All 14 controls detected the changes. All restored cases passed. Bash completed its live observation period. The user waived this period for Task and Agent. The installed guard passed 111 saved cases, 111 independent reference comparisons, 10 direct pairs and 9 isolated observer checks before and after the change. No live agent comparison took place. |
+| U12 | Documentation, final checks and review | The gate passed 176/176 S9 checks and three regression suites. The separate `make ports-diff` target passed 36/36 checks. All 371 full Bash cases passed in each of the three modes. See [PORTS](PORTS.md) for known differences and comparison limits. |
 
 ## 10. Open questions for S1
 
-All 13 S1 questions are RULED (2026-12-06, USER; details in section 1 and
-verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5):
+The user decided all 13 S1 questions on 2026-12-06. See section 1.
 
 - Q-S1-1 (R6). RULED (a): errand-lang definitions; TypeScript is not part
   of the toolchain.
@@ -1073,16 +1061,16 @@ verbatim labels in `errand-lang-work/USER-ASK.md` sections 4 and 5):
 - Q-S1-10 (R5). RULED (a): scripts that agents wrote (`*-work`, runners,
   hooks, skills, `~/.codex`, `~/.gemini`), vendored and cloned third-party
   code out.
-- Q-S1-11. RULED (b): Claude installs the adoption pieces in S9 with no
-  USER step (go-ahead given 2026-12-06).
+- Q-S1-11. Option (b) originally authorized installation in S9 without
+  a separate user step. The later S9 decisions require approval for each
+  live change. See section 1.
 - Q-S1-12 (A1). RULED (a): account-wide `MavenRain/.github/FUNDING.yml`
   and placeholder values until the USER gives them; registry listing waits
   on a USER go-ahead.
 - Q-S1-13 (B11). RULED (b): a native HTTP client (a TLS library built by
   tcc).
 
-All 4 S2 questions are RULED (2026-12-06, USER; details in section 1 and
-verbatim labels in `errand-lang-work/USER-ASK.md` section 6):
+The user decided all four S2 questions on 2026-12-06. See section 1.
 
 - Q-S2-1 (R4, Q-S1-3 (b)). RULED: "Strict W form" for user W-type families
   with function fields.
@@ -1090,8 +1078,7 @@ verbatim labels in `errand-lang-work/USER-ASK.md` section 6):
 - Q-S2-3 (R4). RULED: "Path replaces Eq".
 - Q-S2-4 (Q-S1-8 (a)). RULED: "1bcab14 + 3 S4 fixes" for the port source.
 
-All 4 S3 questions are RULED (2026-12-06, USER; details in section 1 and
-verbatim labels in `errand-lang-work/USER-ASK.md` section 7):
+The user decided all four S3 questions on 2026-12-06. See section 1.
 
 - Q-S3-1 (Q-S1-8 (a), O16). RULED (a): port notary-lang `e852583` + 4 S4
   kernel fixes + `PRAGMA foreign_keys = ON` verified on open + link
@@ -1105,9 +1092,8 @@ verbatim labels in `errand-lang-work/USER-ASK.md` section 7):
 - Q-S3-4 (R6, R8). RULED (a): 6-field JSON faults (including `add` parse
   and check failures) and constant-time `rename` name check.
 
-All 21 S4 design questions Q-S4-0 to Q-S4-20 are RULED (2026-12-07, USER;
-details in section 1 and verbatim labels in `errand-lang-work/USER-ASK.md`
-section 8 and U5 rulings). Q-S4-6 (b) was superseded by Q-S4-8 (text
+The user decided all 21 questions Q-S4-0 to Q-S4-20 on 2026-12-07.
+See section 1. Q-S4-8 superseded Q-S4-6 (b) (text
 patterns by denotation, `docs/PATTERNS.md`). O14 is RULED for S4 groups B1
 to B5 and B10 (Q-S4-1 (a), Q-S4-20 (a)).
 
@@ -1128,10 +1114,10 @@ guest vectors):
 - `REP_CS` multi-entry check (S4 U5b/U7 note): OPEN, NOT done (U7 verifier
   agent stopped by model safeguards); waits on a USER decision.
 
-All 12 S5 design questions Q-S5-0 to Q-S5-11 are RULED (a) (2026-12-07 and
-2026-12-08, USER; details in section 1 and verbatim labels in
-`errand-lang-work/USER-ASK.md`), closing O14 for B6 to B9 and B11, O20
-(BearSSL 0.6), and O21 (`Interrupt` handler arm and bounded cleanup fuel):
+The user chose option (a) for Q-S5-0 to Q-S5-11 on 2026-12-07 and
+2026-12-08. See section 1. These decisions closed O14 for B6 to B9
+and B11, O20 (BearSSL 0.6) and O21 (the `Interrupt` handler arm and
+bounded cleanup fuel).
 
 - Q-S5-0: base S5 on USER S4 commit `bf41526`.
 - Q-S5-1 (B11, O20, Q-S1-13 (b)): BearSSL 0.6 vendored portable C subset
@@ -1159,12 +1145,10 @@ Open S5 item awaiting USER confirmation:
 
 - R-U8-15 (U8 fixture): `test/http-fixture.c` adds route `/redirect` (302,
   `Location: /ok`, no body) for `httpRedirectNotFollowed`; built as (a).
-  Choices R-U8-1 to R-U8-14 are recorded as built as (a) in
-  `errand-lang-work/USER-ASK.md`.
+  U8 also implemented option (a) for R-U8-1 to R-U8-14.
 
-All 21 S6 design questions Q-S6-0 to Q-S6-20 are RULED (a) (2026-12-09,
-USER; details in section 1 and verbatim labels in
-`errand-lang-work/USER-ASK.md`), closing O17 (original S6 link, superseded
+The user chose option (a) for all 21 questions Q-S6-0 to Q-S6-20 on
+2026-12-09. See section 1. This closed O17 (original S6 link, superseded
 by the TinyCC build in `SPEC.md`). At the time, `$(CC)` linked `build/langc`
 and `build/langc-fault` with `libtcc.a`, `build/probe/sqlite3-cc.o` and
 `build/bearssl-cc/libbearssl.a`.
