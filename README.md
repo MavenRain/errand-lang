@@ -41,6 +41,35 @@ this project and keep `TCC_LIB` set for subsequent builds.
 `make check-tcc` checks that the build recipes do not use `CC`.
 `make check` also runs the independent Clang syntax, symbol and UBSan checks.
 
+### Optional Warrant check
+
+After the ordinary checks pass, `make check` runs the trusted sibling
+`../warrant-gate/build/warrant-advisory errand` if available. It checks
+four emitted C helpers and the runtime deadline calculation. A warning
+leaves the consumer result unchanged. `make build` has no Warrant dependency.
+
+For `UNAVAILABLE`, use sibling directories named `errand-lang`, `notary-lang`,
+`warrant-lang` and `warrant-gate`. Follow the pinned toolchain instructions
+in `../warrant-gate/README.md` and run `make build` in `../warrant-gate`.
+For `FAILED or INCONCLUSIVE`, run `build/warrant-gate check errand` there
+and inspect the first `BLOCK` or host error. This manual command exits
+nonzero on failure.
+
+### Required Warrant check for changes
+
+Run `make check-required` here before submitting changes. It runs the
+ordinary suite and advisory first, then enforces the
+[gate's selection rules](../warrant-gate/README.md#required-checks-for-pending-changes)
+across the four sibling Git checkouts. Build changed compilers first.
+Shared emitter changes require both producers. The runtime deadline
+requires Errand. An unavailable or inconclusive required check fails Make.
+
+Expect a zero exit and a final `VERIFIED working tree` line for affected
+changes. `UNAFFECTED` means no proof ran in the required step. Selection
+includes staged, unstaged and nonignored untracked changes against each
+local `HEAD`. The result covers the working files only. Resolve mixed
+staged and unstaged versions of the same file before running the target.
+
 ## Running and building scripts
 
 Slice S5 adds the `Script` cell monad, `Entry` contract and runner (B6

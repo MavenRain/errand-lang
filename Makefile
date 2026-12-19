@@ -59,7 +59,7 @@ TCC_LIB ?= $(TCC_HOME)/lib/libtcc-tiny.a
 TCC_INPUTS = $(TCC_LIB) $(TCC_HOME)/include/libtcc.h Makefile
 TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
-.PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins ports-diff
+.PHONY: build check check-required check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins ports-diff
 
 build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool build/mcptool build/servicetool build/mcp.tcc.o build/fmttool build/fmt.tcc.o build/checkjsontool build/check_json.tcc.o build/toktool $(RT_LIB) $(RT_FAULT_LIB)
 
@@ -394,6 +394,12 @@ check: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool
 	sh test/review.sh
 	build/fronttool
 	build/pathtool
+	@-$(if $(shell /usr/bin/which ../warrant-gate/build/warrant-advisory),\
+		../warrant-gate/build/warrant-advisory errand,\
+		echo 'WARNING Warrant errand advisory UNAVAILABLE (build ../warrant-gate first).')
+
+check-required: check
+	@build/langc run ../warrant-gate/required.lang enforce errand
 
 tokens-twins: build/langc
 	sh test/tokens-twins.sh
