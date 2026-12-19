@@ -528,7 +528,7 @@ static void expect_contains(const char *name, const char *haystack, const char *
   }
 }
 
-static void run_case(const char *name, CheckMode mode, const char *domain, const char *src, size_t arena_bytes, int want_rc, const char *const *needles, size_t needle_count) {
+static void run_source(const char *name, CheckMode mode, const char *domain, const char *src, size_t arena_bytes, int want_rc, const char *const *needles, size_t needle_count, const char *file) {
   Arena arena;
   Diag diag;
   FILE *f;
@@ -546,7 +546,9 @@ static void run_case(const char *name, CheckMode mode, const char *domain, const
     fail_msg(name, "tmpfile failed");
     return;
   }
-  rc = domain != NULL
+  rc = file != NULL
+    ? check_json_file(&arena, mode, file, src, strlen(src), f, &diag)
+    : domain != NULL
     ? check_json_run_domain(&arena, mode, "unit.lang", domain, src, strlen(src), f, &diag)
     : check_json_run(&arena, mode, "unit.lang", src, strlen(src), f, &diag);
   got = read_tmp_all(f, &got_len);
@@ -569,6 +571,10 @@ static void run_case(const char *name, CheckMode mode, const char *domain, const
     }
   }
   free(got);
+}
+
+static void run_case(const char *name, CheckMode mode, const char *domain, const char *src, size_t arena_bytes, int want_rc, const char *const *needles, size_t needle_count) {
+  run_source(name, mode, domain, src, arena_bytes, want_rc, needles, needle_count, NULL);
 }
 
 static void test_check_json_run(void) {
@@ -608,6 +614,18 @@ static void test_check_json_run(void) {
   run_case("run_ok", CHECK_GUEST, NULL,
            "def a : Nat := 1\ndef b : Nat := a\n",
            (size_t)1 << 26, 0, ok_needles, 4u);
+
+  const char *inline_import[] = {"\"ok\":false", "\"code\":\"IMPORT_SOURCE\"", "\"line\":1,\"col\":1"};
+  run_case("inline_import", CHECK_GUEST, NULL,
+           "import \"test/import/lib/config.lang\"\n",
+           (size_t)1 << 26, 1, inline_import, 3u);
+  const char *file_ok[] = {"\"ok\":true", "\"parsed\":8,\"typed\":8", "\"diagnostics\":[]"};
+  const char *file_bad[] = {"\"ok\":false", "\"code\":\"IMPORT_NAME\"", "\"line\":1,\"col\":27"};
+  run_source("file_import", CHECK_GUEST, NULL,
+             "import \"lib/nested.lang\" (defaultPath)\nimport \"lib/./config.lang\"\ndef p : Option FsPath := defaultPath\n",
+             (size_t)1 << 26, 0, file_ok, 3u, "test/import/nested.lang");
+  run_source("file_unknown", CHECK_GUEST, NULL, "import \"lib/nested.lang\" (notHere)\n",
+             (size_t)1 << 26, 1, file_bad, 3u, "test/import/nested.lang");
 
   snprintf(entry_needles_buf[0], sizeof entry_needles_buf[0],
            "{\"kind\":\"entry\",\"name\":\"e1\",\"budget\":128,\"cleanup\":%u,\"statecap\":null,\"peak\":%llu}",

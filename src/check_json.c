@@ -16,8 +16,8 @@ typedef struct {
 static const char HINT_FALLBACK[] =
   "Read the message, correct the named definition, then run langc check again.";
 
-/* Strictly sorted by code (strcmp order). 62 rows covering every diagnostic
-   code emitted by src/front/check.c, src/front/lexer.c, src/front/parser.c,
+/* Strictly sorted by code (strcmp order). Covers every diagnostic code
+   emitted by src/front/check.c, src/front/lexer.c, src/front/parser.c, src/front/imports.c,
    src/front/eval.c, src/front/pattern.c, src/fmt.c, and the check/fmt paths
    of src/main.c. */
 static const HintRow HINT_TABLE[] = {
@@ -42,6 +42,11 @@ static const HintRow HINT_TABLE[] = {
   {"HCOMP_UNIVERSE", "Keep hcomp universe arguments at Type 0 where Glue is supported."},
   {"HIT_BOUNDARY", "Align the higher inductive constructor boundary fields with the earlier recursive fields."},
   {"HIT_INDEX", "Give each path constructor boundary term the same family index as the constructor result."},
+  {"IMPORT_CYCLE", "Break the import cycle by moving shared definitions to a separate file."},
+  {"IMPORT_LIMIT", "Reduce the program to at most 64 distinct files including the root."},
+  {"IMPORT_NAME", "Select a definition declared in the named file or import it directly from its defining file."},
+  {"IMPORT_PATH", "Use a nonempty quoted file path within the system path limit and without NUL bytes."},
+  {"IMPORT_SOURCE", "Check a local file with langc or supply self-contained source text."},
   {"INTERNAL", "Report this internal compiler fault along with the minimal failing program."},
   {"INTERVAL_TYPE", "Bind interval variables only in path abstractions or PathP lines, not as ordinary types."},
   {"IO", "Verify that the file path exists and is readable."},
@@ -274,7 +279,7 @@ static void resolve_decl_pos(const DeclList *decls, const Machine *machine, Diag
   }
 }
 
-static int check_json_run_impl(Arena *arena, CheckMode mode, const char *source, const char *domain, const char *text, size_t len, FILE *out, Diag *diag) {
+static int check_json_run_impl(Arena *arena, CheckMode mode, const char *source, const char *domain, const char *text, size_t len, FILE *out, Diag *diag, int files) {
   DeclList decls;
   Machine machine;
   CheckCounts counts;
@@ -287,7 +292,8 @@ static int check_json_run_impl(Arena *arena, CheckMode mode, const char *source,
 
   loaded = domain != NULL
     ? front_load_domain(arena, source, domain, text, len, &decls, diag)
-    : front_load(arena, source, text, len, &decls, diag);
+    : files ? front_load_file(arena, source, text, len, &decls, diag)
+            : front_load(arena, source, text, len, &decls, diag);
   if (loaded) {
     size_t i;
     for (i = 0u; i < decls.count; i++) {
@@ -318,15 +324,21 @@ static int check_json_run_impl(Arena *arena, CheckMode mode, const char *source,
       return 2;
     }
   }
+  if (!loaded && diag != NULL && diag->code != NULL
+      && (strcmp(diag->code, "IO") == 0 || strcmp(diag->code, "IO_SIZE") == 0)) return 2;
   return ok ? 0 : 1;
 }
 
 int check_json_run(Arena *arena, CheckMode mode, const char *source, const char *text, size_t len, FILE *out, Diag *diag) {
-  return check_json_run_impl(arena, mode, source, NULL, text, len, out, diag);
+  return check_json_run_impl(arena, mode, source, NULL, text, len, out, diag, 0);
+}
+
+int check_json_file(Arena *arena, CheckMode mode, const char *source, const char *text, size_t len, FILE *out, Diag *diag) {
+  return check_json_run_impl(arena, mode, source, NULL, text, len, out, diag, 1);
 }
 
 int check_json_run_domain(Arena *arena, CheckMode mode, const char *source, const char *domain, const char *text, size_t len, FILE *out, Diag *diag) {
-  return check_json_run_impl(arena, mode, source, domain, text, len, out, diag);
+  return check_json_run_impl(arena, mode, source, domain, text, len, out, diag, 0);
 }
 
 size_t check_json_hint_count(void) {

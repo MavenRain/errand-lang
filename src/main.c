@@ -321,7 +321,7 @@ static int run_irrun(const Options *opt, const IrProgram *prog, Diag *diag) {
 static uint32_t native_find_def(const Machine *m, const char *name) {
   uint32_t i;
   for (i = 0u; i < m->def_count; i++)
-    if (strcmp(m->defs[i].name, name) == 0) return i;
+    if (def_visible(&m->defs[i]) && strcmp(m->defs[i].name, name) == 0) return i;
   return m->def_count;
 }
 
@@ -485,7 +485,7 @@ static int native_build_command(const Options *opt, Machine *m, Diag *diag) {
   const char *saved_def = m->def;
 
   for (i = 0u; i < m->def_count; i++) {
-    if (m->defs[i].origin == ORIGIN_PROGRAM && strcmp(m->defs[i].name, opt->entry) == 0)
+    if (m->defs[i].origin == ORIGIN_PROGRAM && def_visible(&m->defs[i]) && strcmp(m->defs[i].name, opt->entry) == 0)
       break;
   }
   if (i == m->def_count) {
@@ -612,43 +612,46 @@ static void add_fault(FILE *out, const Diag *diag, const char *prefix) {
 typedef struct {
   Arena *arena;
   const char *path;
-  const char *text;
-  size_t len;
+  const DeclList *decls;
   CheckMode mode;
   Machine m2;
   Diag *diag;
 } AddCtx;
 
-/* The re-check hook of store_add: the file text, a newline, then the export
-   print of KEEP, checked again into CTX->m2. A failure prints one fault line
-   and keeps the diag for stderr. */
+/* Reuse the exact parsed file graph. Append only the exported dependents,
+   so rechecking a transaction can never read a changed library from disk. */
 static Machine *add_recheck(void *ctx, sqlite3 *db, const Machine *m, const unsigned char *keep, uint32_t keep_count, FILE *out) {
   AddCtx *c = ctx;
   char *printed = NULL;
   size_t printed_len = 0;
-  DeclList decls;
-  int rc = export_text(db, m, c->arena, keep, keep_count, &printed, &printed_len, out);
+  DeclList decls = *c->decls;
+  TokenList toks;
+  const char **private_names = NULL;
+  int rc = export_text(db, m, c->arena, keep, keep_count, &printed, &printed_len, &private_names, out);
   if (rc == 1) return NULL;
-  char *joined = rc == 0 ? arena_alloc(c->arena, c->len + printed_len + 2u) : NULL;
-  if (joined == NULL) {
-    free(printed);
+  char *copy = rc == 0 ? arena_strndup(c->arena, printed == NULL ? "" : printed, printed_len) : NULL;
+  free(printed);
+  if (copy == NULL) {
     store_fault_line(out, "add", NULL, "", "db", "re-check: no memory", "free memory and retry");
     return NULL;
   }
-  size_t joined_len = c->len + 1u + printed_len;
-  memcpy(joined, c->text, c->len);
-  joined[c->len] = '\n';
-  if (printed_len != 0) memcpy(joined + c->len + 1u, printed, printed_len);
-  joined[joined_len] = '\0';
-  free(printed);
-  if (front_load(c->arena, c->path, joined, joined_len, &decls, c->diag) && check_program(c->arena, &decls, &c->m2, c->diag, c->mode)) return &c->m2;
+  if (lex_source(c->arena, c->path, copy, printed_len, &toks, c->diag)
+      && parse_source(c->arena, c->path, ORIGIN_PROGRAM, &toks, &decls, c->diag)
+      && check_program(c->arena, &decls, &c->m2, c->diag, c->mode)) {
+    /* Temporary names exist only while parsing the database text. */
+    for (uint32_t i = m->def_count; private_names != NULL && i < c->m2.def_count; i++) {
+      for (size_t j = 0; private_names[j] != NULL; j++)
+        if (strcmp(c->m2.defs[i].name, private_names[j]) == 0) c->m2.defs[i].visible_to = ~UINT64_C(1);
+    }
+    return &c->m2;
+  }
   add_fault(out, c->diag, "re-check: ");
   return NULL;
 }
 
 /* notary-lang S3 U3: stores the checked program in the database at
    OPT->db_path. db_open closes the handle itself on a failure. */
-static int add_command(const Options *opt, Arena *arena, const char *text, size_t len, Machine *machine, Diag *diag) {
+static int add_command(const Options *opt, Arena *arena, const DeclList *decls, Machine *machine, Diag *diag) {
   sqlite3 *db = NULL;
   AddCtx ctx;
   DbStatus status = db_open(&db, opt->db_path, DB_OPEN_WRITE);
@@ -656,8 +659,7 @@ static int add_command(const Options *opt, Arena *arena, const char *text, size_
   memset(&ctx, 0, sizeof ctx);
   ctx.arena = arena;
   ctx.path = opt->prog_path;
-  ctx.text = text;
-  ctx.len = len;
+  ctx.decls = decls;
   ctx.mode = opt->mode;
   ctx.diag = diag;
   int rc = store_add(db, machine, add_recheck, &ctx, stdout);
@@ -835,7 +837,7 @@ static int run(const Options *opt_in, Arena *arena, Diag *diag) {
       fflush(stdout);
       return rc;
     }
-    int rc = check_json_run(arena, opt->mode, opt->prog_path, text, len, stdout, diag);
+    int rc = check_json_file(arena, opt->mode, opt->prog_path, text, len, stdout, diag);
     if (fflush(stdout) != 0 && rc == 0) {
       diag_fail(diag, "IO", NULL, "cannot write check json output");
       return 2;
@@ -853,8 +855,13 @@ static int run(const Options *opt_in, Arena *arena, Diag *diag) {
   Machine machine;
   /* S3 U3 (ruling Q-S3-4 (a)): a parse or check failure of add also gives
      one JSON fault line on stdout. The diag stays for stderr. */
-  if (!front_load(arena, opt->prog_path, no_source ? "" : text, len, &decls, diag) || !check_program(arena, &decls, &machine, diag, opt->mode)) {
+  int loaded = no_source || db_mode
+      ? front_load(arena, opt->prog_path, no_source ? "" : text, len, &decls, diag)
+      : front_load_file(arena, opt->prog_path, text, len, &decls, diag);
+  if (!loaded || !check_program(arena, &decls, &machine, diag, opt->mode)) {
     if (opt->command == CMD_ADD) add_fault(stdout, diag, "");
+    if (!loaded && opt->command != CMD_RUN && diag->code != NULL
+        && (strcmp(diag->code, "IO") == 0 || strcmp(diag->code, "IO_SIZE") == 0)) return 2;
     return opt->command == CMD_RUN ? 126 : 1;
   }
   switch (opt->command) {
@@ -869,7 +876,7 @@ static int run(const Options *opt_in, Arena *arena, Diag *diag) {
       if (opt->engine == ENGINE_NATIVE) return native_run_command(opt, &machine);
       return run_command(&machine, opt->entry, opt->args, opt->arg_count, stderr);
     case CMD_ADD:
-      return add_command(opt, arena, text, len, &machine, diag);
+      return add_command(opt, arena, &decls, &machine, diag);
     case CMD_EXPORT:
       return export_command(opt->db_path, opt->prog_path, &machine, arena, diag);
     case CMD_RENAME:

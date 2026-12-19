@@ -939,8 +939,7 @@ static int ex_load_def(sqlite3 *db, Arena *arena, ExDef *d, const char *name, FI
   return d->type == NULL ? ex_fault(out, d->hash, name, "bad defs row") : 0;
 }
 
-/* 1 when each def that N refers to is emitted or has no name (that one
-   refuses when it prints). */
+/* 1 when every referenced definition in the output set is emitted. */
 static int ex_ready(const ExNode *n, const ExDef *defs, uint32_t count) {
   uint32_t i;
   int ready = 1;
@@ -966,6 +965,61 @@ static int ex_emit_name(ExPrinter *p, const ExDef *d, const char *name, FILE *ou
   if (ex_def_line(p, d, name)) return 0;
   snprintf(constraint, sizeof constraint, "no surface form: %s", p->shape == NULL ? "?" : p->shape);
   return ex_fault(out, d->hash, name, constraint);
+}
+
+static const ExDef *ex_named_def(const ExPrinter *p, const ExDef *defs, uint32_t count, const char *name) {
+  for (uint32_t i = 0; i < p->name_count; i++) {
+    if (!ex_same(p->names[i].name, name)) continue;
+    for (uint32_t j = 0; j < count; j++)
+      if (memcmp(p->names[i].hash, defs[j].hash, EX_HASH_BYTES) == 0) return &defs[j];
+    break;
+  }
+  return NULL;
+}
+
+/* A selective import can expose act or outcomeSet without its type slots.
+   Their checked, normalized types still give Group -> (Member -> Choice)
+   -> Member -> Choice and isSet Outcome. Restore missing aliases in the
+   text view only, including when printing the closure of one DB entry. */
+static int ex_slot_types(ExPrinter *p, const ExDef *defs, uint32_t count, const char ***private_names, FILE *out) {
+  const ExDef *act = ex_named_def(p, defs, count, "act");
+  const ExDef *set = ex_named_def(p, defs, count, "outcomeSet");
+  if (act == NULL && set == NULL) return 0;
+  const ExNode *fn = act != NULL && act->type->tag == EX_PI ? act->type->b : NULL;
+  const ExNode *config = fn != NULL && fn->tag == EX_PI ? fn->a : NULL;
+  if (config != NULL && config->tag != EX_PI) config = NULL;
+  const struct { const char *name; const ExNode *type; } slots[] = {
+    {"Group", config == NULL ? NULL : act->type->a},
+    {"Member", config == NULL ? NULL : config->a},
+    {"Choice", config == NULL ? NULL : config->b},
+    {"Outcome", set != NULL && set->type->tag == EX_PI ? set->type->a : NULL}
+  };
+  const size_t n = sizeof slots / sizeof slots[0];
+  const char **hidden = NULL;
+  size_t used = 0;
+  for (size_t i = 0; i < n; i++) {
+    const char *name = slots[i].name;
+    if (slots[i].type == NULL || ex_named_def(p, defs, count, name) != NULL) continue;
+    int bound = 0;
+    for (uint32_t j = 0; j < p->m->def_count && !bound; j++)
+      bound = def_visible(&p->m->defs[j]) && ex_same(p->m->defs[j].name, name);
+    if (bound) continue;
+    static const ExNode type0 = {.tag = EX_UNIV};
+    ExDef alias = {NULL, slots[i].type, &type0, 0};
+    int rc = ex_emit_name(p, &alias, name, out);
+    if (rc != 0) return rc;
+    if (private_names == NULL) continue;
+    if (hidden == NULL) {
+      const char **old = *private_names;
+      while (old != NULL && old[used] != NULL) used++;
+      hidden = arena_alloc(p->arena, sizeof *hidden * (used + n + 1u));
+      if (hidden == NULL) return 2;
+      if (used > 0) memcpy(hidden, old, used * sizeof *hidden);
+      *private_names = hidden;
+    }
+    hidden[used++] = name;
+  }
+  return 0;
 }
 
 static int ex_emit_next(ExPrinter *p, ExDef *defs, uint32_t count, FILE *out) {
@@ -1015,9 +1069,12 @@ static int ex_write(sqlite3 *db, const char *dir, const ExBuf *text, uint32_t na
   return 0;
 }
 
+static int ex_load_closure(sqlite3 *db, ExPrinter *p, ExDef **defs, uint32_t *count,
+                           const char ***private_names, FILE *out);
+
 /* Prints the named defs of DB whose hash is kept (KEEP NULL: all) into TEXT.
    COUNT gets the names, DEF_COUNT the printed defs. */
-static int ex_run(sqlite3 *db, const Machine *m, Arena *arena, const unsigned char *keep, uint32_t keep_count, ExBuf *text, uint32_t *count, uint32_t *def_count, FILE *out) {
+static int ex_run(sqlite3 *db, const Machine *m, Arena *arena, const unsigned char *keep, uint32_t keep_count, ExBuf *text, uint32_t *count, uint32_t *def_count, const char ***private_names, FILE *out) {
   uint32_t i;
   ExName *names = NULL;
   ExDef *defs = NULL;
@@ -1031,13 +1088,14 @@ static int ex_run(sqlite3 *db, const Machine *m, Arena *arena, const unsigned ch
   if (names == NULL || defs == NULL) return 2;
   if (!ex_load_names(db, arena, names, *count)) return ex_fault(out, NULL, "", "names read");
   *def_count = ex_filter(defs, ex_collect(names, *count, defs), keep, keep_count);
-  for (i = 0; i < *def_count && rc == 0; i++) rc = ex_load_def(db, arena, &defs[i], ex_first_name(names, *count, defs[i].hash), out);
   memset(&p, 0, sizeof p);
   p.m = m;
   p.arena = arena;
   p.names = names;
   p.name_count = *count;
   p.out = text;
+  rc = ex_load_closure(db, &p, &defs, def_count, private_names, out);
+  if (rc == 0) rc = ex_slot_types(&p, defs, *def_count, private_names, out);
   for (i = 0; i < *def_count && rc == 0; i++) rc = ex_emit_next(&p, defs, *def_count, out);
   return rc == 0 && text->failed ? 2 : rc;
 }
@@ -1050,7 +1108,7 @@ int export_program(sqlite3 *db, const Machine *m, Arena *arena, const char *dir,
   /* Keep the name count, names and definitions in one read snapshot. */
   if (sqlite3_exec(db, "BEGIN", NULL, NULL, NULL) != SQLITE_OK)
     return ex_fault(out, NULL, "", "begin read");
-  rc = ex_run(db, m, arena, NULL, 0, &text, &count, &def_count, out);
+  rc = ex_run(db, m, arena, NULL, 0, &text, &count, &def_count, NULL, out);
   if (sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL) != SQLITE_OK && rc == 0)
     rc = ex_fault(out, NULL, "", "end read");
   rc = rc == 0 ? ex_write(db, dir, &text, count, def_count, out) : rc;
@@ -1058,11 +1116,11 @@ int export_program(sqlite3 *db, const Machine *m, Arena *arena, const char *dir,
   return rc;
 }
 
-int export_text(sqlite3 *db, const Machine *m, Arena *arena, const unsigned char *keep, uint32_t keep_count, char **text, size_t *len, FILE *out) {
+int export_text(sqlite3 *db, const Machine *m, Arena *arena, const unsigned char *keep, uint32_t keep_count, char **text, size_t *len, const char ***private_names, FILE *out) {
   uint32_t count = 0;
   uint32_t def_count = 0;
   ExBuf buf = {NULL, 0, 0, 0};
-  int rc = ex_run(db, m, arena, keep, keep_count, &buf, &count, &def_count, out);
+  int rc = ex_run(db, m, arena, keep, keep_count, &buf, &count, &def_count, private_names, out);
   *text = rc == 0 ? buf.text : NULL;
   *len = rc == 0 ? buf.len : 0u;
   if (rc != 0) free(buf.text);
@@ -1273,6 +1331,48 @@ static const char *ex_db_fresh(const Machine *m, const ExName *all, uint32_t all
   return taken ? NULL : arena_strndup(arena, text, strlen(text));
 }
 
+/* Include anonymous dependencies without publishing their original file
+   names. Named dependencies outside KEEP already have a binding during an
+   add recheck, so they need neither a new name nor another declaration. */
+static int ex_load_closure(sqlite3 *db, ExPrinter *p, ExDef **defs, uint32_t *count,
+                           const char ***private_names, FILE *out) {
+  ExClosure c = {*defs, *count, *count};
+  uint32_t next = 0, kept = *count;
+  if (private_names != NULL) *private_names = NULL;
+  for (uint32_t i = 0; i < c.count; i++) {
+    const char *name = ex_first_name(p->names, p->name_count, c.defs[i].hash);
+    if (i >= *count && name[0] != '\0') continue;
+    int rc = ex_load_def(db, p->arena, &c.defs[i], name, out);
+    if (rc != 0) return rc;
+    if (!ex_closure_refs(&c, p->arena, c.defs[i].term)
+        || !ex_closure_refs(&c, p->arena, c.defs[i].type)) return 2;
+  }
+  for (uint32_t i = *count; i < c.count; i++)
+    if (c.defs[i].term != NULL) c.defs[kept++] = c.defs[i];
+  *defs = c.defs;
+  if (kept == *count) return 0;
+  uint32_t extra = kept - *count;
+  if (extra > UINT32_MAX - p->name_count) return 2;
+  ExName *names = arena_alloc(p->arena, sizeof *names * ((size_t)p->name_count + extra));
+  if (names == NULL) return 2;
+  memcpy(names, p->names, sizeof *names * p->name_count);
+  if (private_names != NULL) {
+    *private_names = arena_alloc(p->arena, sizeof **private_names * ((size_t)extra + 1u));
+    if (*private_names == NULL) return 2;
+  }
+  for (uint32_t i = 0; i < extra; i++) {
+    ExName *n = &names[p->name_count + i];
+    n->hash = c.defs[*count + i].hash;
+    n->name = ex_db_fresh(p->m, names, p->name_count + i, NULL, 0, &next, p->arena);
+    if (n->name == NULL) return 2;
+    if (private_names != NULL) (*private_names)[i] = n->name;
+  }
+  p->names = names;
+  p->name_count += extra;
+  *count = kept;
+  return 0;
+}
+
 static int ex_hex(int c) {
   static const char digits[] = "0123456789abcdef";
   const char *at = c == 0 ? NULL : strchr(digits, tolower((unsigned char)c));
@@ -1380,6 +1480,7 @@ static int ex_target_run(sqlite3 *db, const Machine *m, Arena *arena, const char
   p.names = cn;
   p.name_count = c.count;
   p.out = buf;
+  rc = ex_slot_types(&p, c.defs, c.count, NULL, mem);
   for (i = 0; i < c.count && rc == 0; i++) rc = ex_emit_next(&p, c.defs, c.count, mem);
   if (rc == 0 && buf->failed) return diag_fail(diag, "DB", arg, "no memory");
   return rc == 0;

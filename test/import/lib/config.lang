@@ -1,0 +1,5 @@
+def configDir : Bytes := b"etc/"
+
+def configPath : Bytes -> Option FsPath := fun (name : Bytes) => fsPath (bytesConcat configDir name)
+
+def successCode : ExitCode := exitCodeOf 0

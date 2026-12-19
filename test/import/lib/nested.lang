@@ -1,0 +1,9 @@
+import "config.lang" (configPath)
+
+def defaultPath : Option FsPath := configPath b"default"
+
+def configDir : Bytes := b"tmp/"
+
+def MaybePath : Type 0 := Option FsPath
+
+def cachePath : MaybePath := fsPath (bytesConcat configDir b"cache")

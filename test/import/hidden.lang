@@ -1,0 +1,3 @@
+import "lib/config.lang" (configPath)
+
+def cannotSeeHelper : Path Bytes configDir b"etc/" := refl

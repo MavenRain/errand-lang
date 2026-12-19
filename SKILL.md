@@ -35,6 +35,8 @@ Build the compiler one time with `make build`. Then do these steps for each edit
 
 ## Commands
 
+For local files, start with `import "lib.lang"` for all definitions or `import "lib.lang" (name, other)` for a selection. Paths are relative to the importing file. Place imports before definitions. Helpers keep their original scope. Only definitions declared in the imported file are available for selection. Inline checks over MCP or HTTP need self-contained source.
+
 All verbs are in `build/langc` (`src/main.c`):
 
 - `langc check [--json] PROG`: checks a guest program. The text form prints one `entry NAME budget=N cleanup=N peak=N` line for each `Entry`, one `serve NAME budget=N cleanup=N statecap=N peak=N` line for each `Serve`, and then `ok`.

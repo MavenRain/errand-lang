@@ -11,9 +11,8 @@ Implementation placement:
   `check-rt-nm`.
 - String escaping uses `json_quote` (`src/front/json.h`).
 - Plain `langc [--kit] check PROG` text output bytes do not change.
-- The MCP `check` tool keeps its plain-text output bytes in S8 (`docs/MCP.md`;
-  Q-S8-8 (a)). `src/check_json.c` exposes one entry function so a later slice
-  can add MCP `check_json`.
+- The CLI uses `check_json_file` to resolve imports. MCP and HTTP use
+  `check_json_run` for self-contained text and never load source files.
 
 ## 1. Command form
 
@@ -72,7 +71,10 @@ counts (`ORIGIN_DOMAIN`).
 
 Counts rule:
 
-- On an I/O fault, a lex refusal, or a parse refusal, `parsed`, `typed`,
+- For a CLI file with imports, counts include each file once in dependency
+  order, including private definitions. Import statements do not count as
+  definitions. Only visible entries appear in `entries`.
+- On an I/O fault, an import resolution failure, a lex refusal, or a parse refusal, `parsed`, `typed`,
   `laws`, `domain.defs`, and `domain.laws` are all `0`. The parser commits
   program declarations only when parsing completes, and `check_program` does
   not run.
@@ -123,8 +125,10 @@ When `ok` is `true`, `diagnostics` is `[]`. When `ok` is `false`,
 - `Diag` carries 1-based `line` and `col` fields (`0` when unset).
 - Lexer and parser failure sites record the 1-based token or character `line`
   and `col` on `Diag`. `errand-check-v1` emits those positive integers.
-- `src/front/check.c` is not modified for position tracking. On a check
-  refusal, the JSON reporter looks up the failing declaration in `decls` whose
+- In a file graph, the diagnostic message includes the source path. Positions
+  refer to that file. A missing selection points at the requested name and
+  a missing file points at the import.
+- For unscoped text, the JSON reporter looks up the failing declaration in `decls` whose
   origin is `ORIGIN_PROGRAM` and whose `name` equals `diag->def` (skipping any
   earlier program definitions or `state` already committed to `machine`), and
   reports that declaration's 1-based `line` and `col`.

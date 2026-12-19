@@ -1,0 +1,6 @@
+import "../skill/g1.lang" (sumSquares, onInt)
+import "report.lang"
+
+def lawReport : Path (Prod Int Text) (pair (sumSquares 3) (report (sumSquares 3))) (pair 14 "Sum of squares = 14") := refl
+
+def main : Entry := entryOf 0 0 (printLine (report (sumSquares 3))) onInt

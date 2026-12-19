@@ -89,9 +89,27 @@ typedef enum {
   ORIGIN_PROGRAM
 } Origin;
 
+/* A generated prelude may draw its slots from different source files. */
+typedef struct {
+  const char *name;
+  uint64_t scope;
+} SlotBinding;
+
+/* A program can span at most 64 files. Each has one bit, with bit zero
+   reserved for the root. A zero visibility mask denotes unscoped text
+   (the prelude, database exports and programs without imports). */
+#define SOURCE_MAX_FILES 64u
+typedef struct {
+  const char *path;
+  uint64_t bit;
+  const SlotBinding *slots; /* NULL for source files */
+} SourceFile;
+
 typedef struct {
   DeclKind kind;
   Origin origin;
+  const SourceFile *file;
+  uint64_t visible_to;
   int is_rec;
   int is_state; /* the state form, a family with the keyword state (slice K3a) */
   int is_sealed; /* `sealed family` (S5): guest elim and fold are law-only */

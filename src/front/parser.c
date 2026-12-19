@@ -1,4 +1,6 @@
 /* Grammar:
+     file    := import* decl*
+     import  := 'import' TEXT ('(' NAME (',' NAME)* ')')?
      decl    := 'def' 'rec'? NAME ':' term ':=' term
               | 'axiom' NAME ':' term
               | 'family' NAME group* ':=' ctor ('|' ctor)*
@@ -780,7 +782,50 @@ static int parse_decl(Parser *p, Decl *d) {
   return fail_at(p, tok, "'def', 'axiom', 'family', 'cofamily', 'state', 'sealed' or 'law'");
 }
 
-int parse_source(Arena *arena, const char *source, Origin origin, const TokenList *toks, DeclList *list, Diag *diag) {
+/* Contextual at the start of a file. Existing terms can still bind and
+   refer to a name spelled "import". */
+static int parse_imports(Parser *p, Import **out) {
+  while (at(p, TOK_IDENT) && cur(p)->len == 6u && memcmp(cur(p)->text, "import", 6u) == 0) {
+    const Token *start = cur(p);
+    const Token *path;
+    size_t cap = 0;
+    Import *item;
+    if (out == NULL)
+      return diag_fail_at(p->diag, "IMPORT_SOURCE", NULL, start->line, start->col,
+                          "%s:%d:%d: imports need a program file", p->source, start->line, start->col);
+    item = arena_alloc(p->arena, sizeof *item);
+    if (item == NULL) return oom(p);
+    item->first_token = p->pos;
+    item->line = start->line;
+    item->col = start->col;
+    bump(p);
+    path = cur(p);
+    if (!expect(p, TOK_TEXT, "a quoted import path")) return 0;
+    if (path->byte_len == 0u || memchr(path->bytes, 0, path->byte_len) != NULL)
+      return diag_fail_at(p->diag, "IMPORT_PATH", NULL, path->line, path->col,
+                          "%s:%d:%d: an import path cannot be empty or contain NUL", p->source, path->line, path->col);
+    item->path = arena_strndup(p->arena, (const char *)path->bytes, path->byte_len);
+    if (item->path == NULL) return oom(p);
+    if (eat(p, TOK_LPAREN)) {
+      do {
+        const Token *tok = cur(p);
+        const char *name = take_name(p, "a definition name");
+        if (name == NULL) return 0;
+        item->names = grow(p, item->names, item->count, &cap, sizeof *item->names);
+        if (item->names == NULL) return 0;
+        item->names[item->count++] = (ImportName){name, tok->line, tok->col};
+      } while (eat(p, TOK_COMMA));
+      if (!expect(p, TOK_RPAREN, "')' after import names")) return 0;
+    }
+    item->end_token = p->pos;
+    *out = item;
+    out = &item->next;
+  }
+  if (out != NULL) *out = NULL;
+  return 1;
+}
+
+int parse_file(Arena *arena, const char *source, Origin origin, const TokenList *toks, Import **imports, DeclList *list, Diag *diag) {
   Parser p = {
     .toks = toks->items, .count = toks->count, .pos = 0, .arena = arena, .diag = diag,
     .source = source, .def = NULL, .origin = origin, .depth = 0, .stop_bracket = 0,
@@ -788,6 +833,7 @@ int parse_source(Arena *arena, const char *source, Origin origin, const TokenLis
   Decl *items = list->items;
   size_t count = list->count;
   size_t cap = list->cap;
+  if (!parse_imports(&p, imports)) return 0;
   while (!at(&p, TOK_EOF)) {
     size_t first = count;
     items = grow(&p, items, count, &cap, sizeof *items);
@@ -807,6 +853,10 @@ int parse_source(Arena *arena, const char *source, Origin origin, const TokenLis
   list->count = count;
   list->cap = cap;
   return 1;
+}
+
+int parse_source(Arena *arena, const char *source, Origin origin, const TokenList *toks, DeclList *list, Diag *diag) {
+  return parse_file(arena, source, origin, toks, NULL, list, diag);
 }
 
 const Term *parse_term_only(Arena *arena, const char *source, const TokenList *toks, Diag *diag) {

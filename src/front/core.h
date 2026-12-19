@@ -520,6 +520,7 @@ typedef struct {
   uint32_t ctor_count;
   uint64_t universe; /* the largest universe of a constructor field */
   Origin origin;     /* ORIGIN_KIT: the kit prelude (empty after S2 C1b) */
+  uint64_t visible_to; /* a generated family follows its defining slot */
   /* The index telescope (S6): index_count cores, index k in the context of
      the parameters and the indices before it. 0 for a uniform family. */
   const Core *const *index_types;
@@ -542,7 +543,12 @@ typedef struct {
      that uses one outside a Trunc1 argument. */
   int law_only;
   int native; /* 1 when the installed native module holds this definition */
+  uint64_t visible_to;
 } DefInfo;
+
+static inline int def_visible(const DefInfo *def) {
+  return def->visible_to == 0 || (def->visible_to & 1u) != 0;
+}
 
 #define FOLD_GC_MIN ((size_t)1u << 20)
 

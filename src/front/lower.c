@@ -1864,7 +1864,7 @@ int lower_program(Machine *m, IrProgram *prog) {
     m->fuel = EVAL_FUEL_STEPS;
     if (m->defs[i].origin == ORIGIN_PROGRAM && script_entry_info(m, i, NULL, NULL))
       return diag_fail(m->diag, "REFUSE_RUNTIME_CLOSURE", m->defs[i].name, "a function value must exist at run time (HOST-LIMIT)");
-    entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e) && !e.result_option;
+    entry = m->defs[i].origin == ORIGIN_PROGRAM && def_visible(&m->defs[i]) && entry_of(m, m->defs[i].type, &e) && !e.result_option;
     if (entry && !lower_entry(m, i, &e, &funcs[n]))
       return 0;
     n += entry ? 1u : 0u;

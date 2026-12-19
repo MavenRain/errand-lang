@@ -1,0 +1,4 @@
+import "lib/nested.lang" (defaultPath, cachePath)
+import "lib/./config.lang" (configPath)
+
+def lawNested : Path (Prod (Option FsPath) (Prod (Option FsPath) (Option FsPath))) (pair defaultPath (pair (configPath b"test") cachePath)) (pair (fsPath b"etc/default") (pair (fsPath b"etc/test") (fsPath b"tmp/cache"))) := refl

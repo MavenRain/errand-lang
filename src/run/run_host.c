@@ -16,7 +16,7 @@ int run_command(Machine *m, const char *name, char *const *args, int arg_count, 
   ServeInfo si;
 
   for (i = 0u; i < m->def_count; i++) {
-    if (m->defs[i].origin == ORIGIN_PROGRAM && strcmp(m->defs[i].name, name) == 0)
+    if (m->defs[i].origin == ORIGIN_PROGRAM && def_visible(&m->defs[i]) && strcmp(m->defs[i].name, name) == 0)
       break;
   }
   /* errand-lang S7 U4 (Q-S7-1 (a)): a program Serve definition runs on the

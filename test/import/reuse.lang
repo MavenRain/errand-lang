@@ -1,0 +1,3 @@
+import "lib/config.lang" (configPath)
+
+def lawReuse : Path (Option FsPath) (configPath b"db") (fsPath b"etc/db") := refl

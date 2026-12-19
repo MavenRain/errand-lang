@@ -185,7 +185,7 @@ static int store_in_machine(const Machine *m, const char *name) {
   uint32_t i;
   int hit = 0;
   for (i = 0; i < m->def_count && !hit; i++)
-    hit = m->defs[i].origin == ORIGIN_PROGRAM && strcmp(m->defs[i].name, name) == 0;
+    hit = m->defs[i].origin == ORIGIN_PROGRAM && def_visible(&m->defs[i]) && strcmp(m->defs[i].name, name) == 0;
   return hit;
 }
 
@@ -251,7 +251,7 @@ static int store_one(StoreRun *run, Machine *m, const P2Params *p, const TreeRef
   ok = ok && store_check(run, hash, name);
   for (j = 0; ok && j < m->def_count; j++)
     ok = !used[j] || store_ref(run, hash, hashes + (size_t)j * TREE_HASH_BYTES, name);
-  ok = ok && store_name(run, m, hash, name);
+  if (def_visible(&m->defs[i])) ok = ok && store_name(run, m, hash, name);
   tree_buf_free(&d.term);
   tree_buf_free(&d.type);
   return ok;
@@ -413,7 +413,7 @@ static int store_scan_one(StoreRun *run, Machine *m, const P2Params *p, const Tr
   int rc;
   tree_buf_free(&d.term);
   tree_buf_free(&d.type);
-  if (!ok) return 0;
+  if (!ok || !def_visible(&m->defs[i])) return ok;
   a[0] = store_text(STORE_NAMESPACE);
   a[1] = store_text(name);
   rc = store_step(run->db, "SELECT hash FROM names WHERE namespace = ?1 AND name = ?2", a, 2, old, NULL);
@@ -429,11 +429,41 @@ static int store_scan_one(StoreRun *run, Machine *m, const P2Params *p, const Tr
   return has_hook ? 1 : store_fault(run, hash, name, "repoint with dependents");
 }
 
-static int store_scan(StoreRun *run, Machine *m, const P2Params *p, const TreeRefs *refs, unsigned char *hashes, unsigned char *known, int has_hook, StoreKeep *keep) {
+static void mark_refs(const Core *c, unsigned char *needed) {
+  if (c == NULL) return;
+  if (c->kind == CORE_GLOBAL) needed[c->index] = 1;
+  mark_refs(c->a, needed);
+  mark_refs(c->b, needed);
+  for (uint32_t i = 0; i < c->argc; i++) mark_refs(c->args[i], needed);
+}
+
+/* Only public definitions get names. Store private dependencies by hash.
+   Quoted types are normalized and contain no CORE_GLOBAL. Bodies refer
+   only to earlier definitions, so one reverse pass closes the set. */
+static int store_needed(StoreRun *run, Machine *m, unsigned char **out) {
+  unsigned char *needed = arena_alloc(m->arena, (size_t)m->def_count + 1u);
+  if (needed == NULL) return store_fault(run, NULL, "", "memory");
+  *out = needed;
+  int has_private = 0;
+  for (uint32_t i = 0; i < m->def_count; i++) {
+    needed[i] = m->defs[i].origin == ORIGIN_PROGRAM && def_visible(&m->defs[i]);
+    if (!def_visible(&m->defs[i])) has_private = 1;
+  }
+  if (has_private) {
+    for (uint32_t end = m->def_count; end != 0u; end--) {
+      uint32_t i = end - 1u;
+      if (m->defs[i].origin != ORIGIN_PROGRAM) needed[i] = 0;
+      if (needed[i]) mark_refs(m->defs[i].body, needed);
+    }
+  }
+  return 1;
+}
+
+static int store_scan(StoreRun *run, Machine *m, const P2Params *p, const TreeRefs *refs, unsigned char *hashes, unsigned char *known, int has_hook, StoreKeep *keep, const unsigned char *needed) {
   uint32_t i;
   int ok = 1;
   for (i = 0; ok && i < m->def_count; i++)
-    ok = m->defs[i].origin != ORIGIN_PROGRAM || store_scan_one(run, m, p, refs, hashes, known, has_hook, keep, i);
+    ok = !needed[i] || store_scan_one(run, m, p, refs, hashes, known, has_hook, keep, i);
   return ok;
 }
 
@@ -494,6 +524,7 @@ static int store_run_end(StoreRun *run, int ok, FILE *out) {
 }
 
 int store_add(sqlite3 *db, Machine *m, StoreRecheck recheck, void *ctx, FILE *out) {
+  unsigned char *needed = NULL;
   unsigned char *hashes = NULL;
   unsigned char *known = NULL;
   unsigned char *used = NULL;
@@ -509,12 +540,14 @@ int store_add(sqlite3 *db, Machine *m, StoreRecheck recheck, void *ctx, FILE *ou
   p2_params(&p);
   ok = store_slots(&run, m, &refs, &hashes, &known, &used);
   ok = ok && store_exec(&run, "BEGIN IMMEDIATE");
-  ok = ok && store_scan(&run, m, &p, &refs, hashes, known, recheck != NULL, &keep);
+  ok = ok && store_needed(&run, m, &needed);
+  ok = ok && store_scan(&run, m, &p, &refs, hashes, known, recheck != NULL, &keep, needed);
   stored = ok && keep.count > 0 && recheck != NULL ? recheck(ctx, db, m, keep.hashes, keep.count, out) : m;
   ok = ok && (stored != NULL || store_hook_refused(&run));
   ok = ok && (stored == m || store_slots(&run, stored, &refs, &hashes, &known, &used));
+  ok = ok && (stored == m || store_needed(&run, stored, &needed));
   for (i = 0; ok && i < stored->def_count; i++)
-    ok = stored->defs[i].origin != ORIGIN_PROGRAM || store_one(&run, stored, &p, &refs, hashes, known, used, i);
+    ok = !needed[i] || store_one(&run, stored, &p, &refs, hashes, known, used, i);
   rc = store_run_end(&run, ok, out);
   free(hashes);
   free(known);

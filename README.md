@@ -94,6 +94,29 @@ build/langc [--db PATH] serve [--port N] [--once] [--preview]
   a database without payment. Only preview accepts `--db PATH`.
   See [the service guide](docs/SERVICE.md) and [OpenAPI](docs/openapi.yaml).
 
+## Importing definitions
+
+Put imports before the first definition. The [runnable example](examples/imports/main.lang)
+uses two definitions from an existing script and every definition from a
+small reporting library.
+
+```errand
+import "../skill/g1.lang" (sumSquares, onInt)
+import "report.lang"
+
+def main : Entry := entryOf 0 0 (printLine (report (sumSquares 3))) onInt
+```
+
+Run `build/langc run examples/imports/main.lang main` to print
+`Sum of squares = 14`. The original script's `main` stays private.
+`sumSquares` can still call its own `step` helper.
+
+Relative paths start in the importing file's directory. Imports only expose
+definitions declared in that file. A name imported from two different files
+is an error. The checker checks each file once, including definitions outside
+the selection. The [program rules](SPEC.md#2-programs) cover nested imports,
+size limits, diagnostics and database storage.
+
 ## Codebase verbs
 
 `build/langc` stores checked definitions in one SQLite database (`--db PATH`,

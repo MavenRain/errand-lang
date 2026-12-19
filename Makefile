@@ -7,7 +7,7 @@ CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CC_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fno-common -Isrc
 CLANG_FLAGS = $(CC_FLAGS) -fsyntax-only
-FRONT = src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/lower.c src/front/gen_lower.c
+FRONT = src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/imports.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/lower.c src/front/gen_lower.c
 RUN = src/run/run.c src/run/world.c src/run/state_copy.c src/run/shim.c src/run/cmd_env.c src/run/cmd_fs.c src/run/cmd_proc.c src/run/cmd_http.c
 TARGET = src/c99.c src/native.c
 SRC = src/main.c src/fmt.c src/check_json.c $(FRONT) $(RUN) src/run/run_host.c $(TARGET) src/mcp_proto.c src/mcp.c src/serve.c src/serve_tools.c
@@ -131,6 +131,14 @@ build/mcp.tcc.o: src/mcp.c $(HEADERS)
 build/fmttool: $(FMT_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/fmttool $(FMT_TOOL)
+
+build/importtool: test/importtool.c
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $<
+
+.PHONY: check-imports
+check-imports: build/langc build/importtool $(RT_LIB)
+	build/importtool
 
 # S8 U3: compile src/fmt.c separately with $(TCC).
 build/fmt.tcc.o: src/fmt.c $(HEADERS)
@@ -256,7 +264,7 @@ probes: probe-sqlite probe-libtcc probe-hash probe-tls
 check-tcc:
 	@$(MAKE) -nB 'CC=$$(error CC is reserved for validation)' build build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe >/dev/null
 
-check: check-tcc check-service
+check: check-tcc check-service check-imports
 
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c
@@ -268,6 +276,7 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SERVICE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(FMT_TOOL)
+	$(CC) $(CLANG_FLAGS) test/importtool.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/bearssl/inc $(CHECK_JSON_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(TOK_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc $(DB_TOOL) build/domain.c

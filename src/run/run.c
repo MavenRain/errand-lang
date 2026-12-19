@@ -157,7 +157,7 @@ static uint32_t scan_def(const Machine *m, const char *name, int program_only) {
   for (i = 0u; i < m->def_count; i++) {
     if (program_only && m->defs[i].origin != ORIGIN_PROGRAM)
       continue;
-    if (strcmp(m->defs[i].name, name) == 0)
+    if (def_visible(&m->defs[i]) && strcmp(m->defs[i].name, name) == 0)
       return i;
   }
   return NO_INDEX;

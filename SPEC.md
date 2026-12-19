@@ -39,11 +39,48 @@ confirmed against the 14,106-script agent corpus in `docs/CORPUS.md` and
 
 ## 2. Programs
 
-Today a program is one file: a sequence of definitions with `--` comments.
+A program starts in one file. Each file can start with imports, followed by
+definitions. A `--` comment extends to the end of the line.
 
 ```
+import "path.lang"
+import "other.lang" (NAME, NAME)
+
 def NAME : TYPE := TERM
 ```
+
+An import uses a nonempty Text literal without interpolation or NUL. Supply
+the path as written, including any extension. Relative paths resolve from
+the directory of the importing file after resolving symlinks. Absolute
+paths are allowed. The word `import` still works as an ordinary identifier
+in definitions. An optional parenthesized list selects one or more names
+separated by commas. Omitting the list brings every definition declared in
+that file into scope.
+
+- Each file sees the prelude, its own direct imports and its earlier
+  declarations. Imports never re-export another file's names. A selected
+  definition keeps its original bindings, including private helpers.
+  Importing an `Entry` or `Serve` never runs it. The kernel supplies
+  `Orbit` where `act` is visible and the DAO prelude where both `act`
+  and `outcomeSet` are visible. These use their original type slots.
+- The CLI parses and checks each canonical file once, dependencies first.
+  A selection controls visibility. The entire library must check under the
+  same rules as the caller. Imported declarations must be definitions.
+  Repeated selections of the same definition are harmless. Different
+  definitions in one scope cannot share a name (`REFUSE_NAME`).
+- A program may span 64 distinct files and 1 MiB of total source, including
+  the root. Imported files must be regular files. Cycles, too many files,
+  invalid paths and unknown selections produce `IMPORT_CYCLE`,
+  `IMPORT_LIMIT`, `IMPORT_PATH` and `IMPORT_NAME`. Missing or unreadable
+  files produce `IO`. The size limit produces `IO_SIZE`.
+- `fmt` formats just the supplied source and never opens dependencies.
+  Inline checks over MCP and HTTP refuse imports with `IMPORT_SOURCE`.
+- `add` names only the definitions visible from the root. It stores
+  referenced private definitions by hash and skips unrelated definitions.
+  An export is self-contained. It assigns fresh `dbHashN` names to
+  anonymous dependencies as needed. For a selected `act` or `outcomeSet`,
+  it also restores missing type slots from the stored signature. Those
+  aliases belong to the exported text and do not add database names.
 
 The compiler refuses these host forms in a program (`formers/tcc-wasm.md`;
 `test/check/expect.txt` gives the codes):
@@ -101,7 +138,8 @@ axiom or general recursion. Recursion comes only from structural `fold` and guar
 The unit is the codebase database (`errand.db` by default, or `--db PATH`;
 `docs/PLAN.md` section 4), not the file. `langc [--kit] [--db PATH] add PROG`
 checks and inserts definitions in one atomic SQLite `BEGIN IMMEDIATE`
-transaction and re-checks outside dependents on a repoint.
+transaction and re-checks outside dependents on a repoint. This includes
+named dependents reached through private helpers in imported files.
 `langc [--db PATH] export DIR` opens the database read-only and writes text
 views in dependency order. `langc [--db PATH] rename OLD NEW` repoints one
 name in constant time without reading the database for validation
@@ -137,8 +175,8 @@ no checker, no Core lowering and no database access.
 
 - Comments (Q-S8-1 (a)): the lexer records each `--` comment (to end of
   line) and each blank line in a side table (line, column, text). The token
-  stream and the parser do not change. `langc fmt` prints each comment block
-  directly before the declaration that follows it. A comment inside a
+  stream excludes comments and blank lines. `langc fmt` prints each comment
+  block before the import or declaration that follows it. A comment inside a
   declaration moves before that declaration with its text and order kept. A
   comment block after the last declaration stays at the end of the file.
 - Blank lines (Q-S8-1 (a), Q-S8-2 (a)): where the source has one or more

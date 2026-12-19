@@ -24,9 +24,11 @@ int export_program(sqlite3 *db, const Machine *m, Arena *arena, const char *dir,
 /* notary-lang S3 U3 (Q-S3-6 (a)): export_program on the defs whose hash is
    one of the KEEP_COUNT hashes at KEEP (32 bytes each), into a malloc buffer
    TEXT of LEN bytes (the caller frees it). A ref to a def that is not kept
-   prints its stored name. Gives 0, 1 (one export fault line on OUT, TEXT
-   NULL) or 2 (no memory, TEXT NULL). */
-int export_text(sqlite3 *db, const Machine *m, Arena *arena, const unsigned char *keep, uint32_t keep_count, char **text, size_t *len, FILE *out);
+   prints its stored name. PRIVATE_NAMES receives a NULL-terminated list of
+   temporary names given to anonymous dependencies, or NULL if none.
+   Gives 0, 1 (one export fault line on OUT, TEXT NULL) or 2 (no memory,
+   TEXT NULL). */
+int export_text(sqlite3 *db, const Machine *m, Arena *arena, const unsigned char *keep, uint32_t keep_count, char **text, size_t *len, const char ***private_names, FILE *out);
 
 /* Prints the 'type' defs row at TYPE_HASH into a malloc buffer TEXT of LEN
    bytes (the caller frees it). Gives 0 on success, 1 after one export fault

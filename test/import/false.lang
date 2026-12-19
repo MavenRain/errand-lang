@@ -1,0 +1,3 @@
+import "lib/config.lang" (successCode)
+
+def falseProof : Path ExitCode successCode (exitCodeOf 1) := refl

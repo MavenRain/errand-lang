@@ -68,13 +68,30 @@ static char *read_all(const char *path, size_t *out_len) {
   return buf;
 }
 
-static int parse_with_trivia(Arena *arena, const char *source, Origin origin, const char *text, size_t len, DeclList *out, TriviaList *trivia, Diag *diag) {
+typedef struct {
+  Import *imports;
+  DeclList decls;
+} ParsedFile;
+
+static int file_equal(const ParsedFile *a, const ParsedFile *b) {
+  const Import *x = a->imports, *y = b->imports;
+  while (x != NULL && y != NULL) {
+    if (strcmp(x->path, y->path) != 0 || x->count != y->count) return 0;
+    for (size_t i = 0; i < x->count; i++)
+      if (strcmp(x->names[i].name, y->names[i].name) != 0) return 0;
+    x = x->next;
+    y = y->next;
+  }
+  return x == y && fmt_decls_equal(&a->decls, &b->decls);
+}
+
+static int parse_with_trivia(Arena *arena, const char *source, Origin origin, const char *text, size_t len, ParsedFile *out, TriviaList *trivia, Diag *diag) {
   TokenList toks = {NULL, 0u};
   memset(out, 0, sizeof *out);
   trivia->items = NULL;
   trivia->count = 0u;
   if (!lex_source_trivia(arena, source, text, len, &toks, trivia, diag)) return 0;
-  return parse_source(arena, source, origin, &toks, out, diag);
+  return parse_file(arena, source, origin, &toks, &out->imports, &out->decls, diag);
 }
 
 /* Verifies that every TRIVIA_COMMENT in A matches B in text and order. */
@@ -114,8 +131,7 @@ static int cmd_fixed(int argc, char **argv) {
     char *text = read_all(path, &len);
     Arena arena;
     Diag diag;
-    DeclList d1;
-    DeclList d2;
+    ParsedFile d1, d2;
     TriviaList tr1;
     TriviaList tr2;
     FmtBuf t1;
@@ -154,7 +170,7 @@ static int cmd_fixed(int argc, char **argv) {
       free(text);
       continue;
     }
-    if (!fmt_decls_equal(&d1, &d2)) {
+    if (!file_equal(&d1, &d2)) {
       fprintf(stderr, "FAIL fixed ast %s: reparsed AST differs\n", path);
       diffs++;
       arena_release(&arena);
@@ -191,8 +207,7 @@ static int cmd_fixed(int argc, char **argv) {
 static void check_fmt_case_origin(const char *name, Origin origin, const char *input, const char *want) {
   Arena arena;
   Diag diag;
-  DeclList d1;
-  DeclList d2;
+  ParsedFile d1, d2;
   TriviaList tr1;
   TriviaList tr2;
   FmtBuf t1;
@@ -228,7 +243,7 @@ static void check_fmt_case_origin(const char *name, Origin origin, const char *i
     arena_release(&arena);
     return;
   }
-  if (!fmt_decls_equal(&d1, &d2)) {
+  if (!file_equal(&d1, &d2)) {
     fail_msg(name, "AST round-trip mismatch");
     arena_release(&arena);
     return;
@@ -258,7 +273,7 @@ static void check_fmt_case(const char *name, const char *input, const char *want
 static void check_fmt_decls_case(const char *name, const char *input, const char *want) {
   Arena arena;
   Diag diag;
-  DeclList d1;
+  ParsedFile d1;
   TriviaList tr;
   FmtBuf out;
   const char *got;
@@ -272,7 +287,7 @@ static void check_fmt_decls_case(const char *name, const char *input, const char
     return;
   }
   fmt_buf_init(&out, &arena);
-  if (!fmt_decls(&d1, &out, &diag)) {
+  if (!fmt_decls(&d1.decls, &out, &diag)) {
     fail_msg(name, diag.msg);
     arena_release(&arena);
     return;
@@ -304,8 +319,7 @@ static void check_fmt_refusal(const char *name, const char *input, size_t len, c
 static void check_eq_case(const char *name, Origin oa, const char *a, Origin ob, const char *b, int want) {
   Arena arena;
   Diag diag;
-  DeclList da;
-  DeclList db;
+  ParsedFile da, db;
   TriviaList ta;
   TriviaList tb;
   int got;
@@ -323,7 +337,7 @@ static void check_eq_case(const char *name, Origin oa, const char *a, Origin ob,
     arena_release(&arena);
     return;
   }
-  got = fmt_decls_equal(&da, &db);
+  got = file_equal(&da, &db);
   if (got != want) {
     fprintf(stderr, "FAIL %s: fmt_decls_equal want %d, got %d\n", name, want, got);
     unit_fails++;
@@ -429,6 +443,10 @@ static void test_precedence_and_parens(void) {
 }
 
 static void test_decls_comments_and_blanks(void) {
+  check_fmt_case("imports",
+                 " -- lib\nimport  \"missing file.lang\" -- whole\n\nimport\"a\\{b.lang\"(x, -- names\n y)\n\ndef z:Nat:=x\n",
+                 "-- lib\n-- whole\nimport \"missing file.lang\"\n\n-- names\nimport \"a\\{b.lang\" (x, y)\n\ndef z : Nat := x\n");
+  check_fmt_case("import_only", "import \"lib.lang\"(foo)", "import \"lib.lang\" (foo)\n");
   /* Empty, blank-only, comment-only, CRLF. */
   check_fmt_case("empty", "", "");
   check_fmt_case("blank_only", "\n\n  \t\n\r\n", "");
@@ -634,8 +652,7 @@ static void test_deep_left_spines(void) {
   size_t pos = 0u;
   Arena arena;
   Diag diag;
-  DeclList d1;
-  DeclList d2;
+  ParsedFile d1, d2;
   TriviaList tr1;
   TriviaList tr2;
   FmtBuf t1;
@@ -664,7 +681,7 @@ static void test_deep_left_spines(void) {
     fail_msg("spine_100k", "formatted output differs from canonical spine");
   } else if (!parse_with_trivia(&arena, "spine_100k", ORIGIN_PROGRAM, t1.data, t1.len, &d2, &tr2, &diag)) {
     fail_msg("spine_100k", "reparse failed");
-  } else if (!fmt_decls_equal(&d1, &d2)) {
+  } else if (!file_equal(&d1, &d2)) {
     fail_msg("spine_100k", "AST mismatch");
   } else if (!fmt_source(&arena, "spine_100k", ORIGIN_PROGRAM, t1.data, t1.len, &t2, &diag)
              || t2.len != t1.len || memcmp(t1.data, t2.data, t1.len) != 0) {

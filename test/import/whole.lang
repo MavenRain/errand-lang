@@ -1,0 +1,3 @@
+import "lib/config.lang"
+
+def lawWhole : Path (Prod Bytes (Prod (Option FsPath) ExitCode)) (pair configDir (pair (configPath b"dev") successCode)) (pair b"etc/" (pair (fsPath b"etc/dev") (exitCodeOf 0))) := refl

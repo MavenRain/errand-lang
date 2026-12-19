@@ -18,13 +18,12 @@
 /* The namespace of the names rows of program definitions. */
 #define STORE_NAMESPACE "program"
 
-/* The outside dependents of the hash ?1: the named defs that reach it over
-   refs, stepping only through named hashes (design u3-recheck `## Rule`).
-   ?2 is the namespace; the columns are name, hash. Shared with query.c
-   (S3 U4, ruling Q-S3-10 (a)). */
+/* Walk reverse refs through private, unnamed imports too. Only report
+   current names in namespace ?2 that transitively reach hash ?1. Shared
+   with query.c so a repoint rechecks the same dependents the query lists. */
 #define STORE_DEPENDENTS_SQL \
-  "WITH RECURSIVE dep(h) AS (SELECT r.from_hash FROM refs r JOIN names n ON n.hash = r.from_hash WHERE r.to_hash = ?1" \
-  " UNION SELECT r.from_hash FROM refs r JOIN dep ON r.to_hash = dep.h JOIN names n ON n.hash = r.from_hash)" \
+  "WITH RECURSIVE dep(h) AS (SELECT r.from_hash FROM refs r WHERE r.to_hash = ?1" \
+  " UNION SELECT r.from_hash FROM refs r JOIN dep ON r.to_hash = dep.h)" \
   " SELECT DISTINCT n.name, n.hash FROM names n JOIN dep ON n.hash = dep.h WHERE n.namespace = ?2"
 
 /* The canonical bytes of one definition and the hash of its type. */

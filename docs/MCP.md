@@ -280,6 +280,10 @@ write no file. Every schema sets `"additionalProperties": false`.
 
 ### 5.9 `check`
 
+Both `check` and `check_json` require self-contained source. They refuse
+file imports with `IMPORT_SOURCE`. Use the CLI to check a local file graph.
+The `fmt` tool formats import statements without opening any files.
+
 - CLI parity: `langc check <file>` (on in-memory source text; guest mode;
   does not open the database)
 - Description: Parse and type-check an errand-lang program and report entry

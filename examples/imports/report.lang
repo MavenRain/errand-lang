@@ -1,0 +1,3 @@
+def report : Int -> Text := fun (total : Int) => "Sum of squares = {intToText total}"
+
+def printLine : Text -> Script ExitCode := fun (line : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes "{line}\n")) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0) r))

@@ -49,6 +49,10 @@ see if the program passed. A type error also gives HTTP 200 with
 
 ## Requests
 
+Inline checks require self-contained source. An import returns the
+`IMPORT_SOURCE` diagnostic without opening a host file. Use
+`langc check --json FILE` for programs with imports.
+
 Send an HTTP/1.1 POST to an exact path in the table. Use the printed
 host and port in `Host`. Send plain UTF-8 text without a NUL byte.
 Do not wrap the text in JSON. Give the byte count in one

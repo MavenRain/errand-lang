@@ -630,19 +630,30 @@ static size_t decl_token(const TokenList *toks, size_t count, size_t from, const
   return from;
 }
 
+static void fmt_import(FmtBuf *out, const Import *item) {
+  fmt_buf_puts(out, "import \"");
+  if (!lit_text_escape((const unsigned char *)item->path, strlen(item->path), fmt_sink, out)) out->bad_text = 1;
+  fmt_buf_puts(out, "\"");
+  for (size_t i = 0; i < item->count; i++) {
+    fmt_buf_puts(out, i == 0 ? " (" : ", ");
+    fmt_buf_puts(out, item->names[i].name);
+  }
+  if (item->count != 0) fmt_buf_puts(out, ")");
+}
+
 /* A comment block before a declaration stays before it. A comment inside a
    declaration, or after its last token on the same line, moves before the
    declaration; a blank line inside a declaration is dropped. The comments
    after the last declaration stay at the end. */
-static void fmt_layout(const DeclList *list, const TokenList *toks, const TriviaList *trivia, FmtBuf *out) {
+static void fmt_layout(const Import *imports, const DeclList *list, const TokenList *toks, const TriviaList *trivia, FmtBuf *out) {
   size_t count = toks->count > 0u ? toks->count - 1u : 0u; /* without TOK_EOF */
   size_t next = list->count > 0u ? decl_token(toks, count, 0u, &list->items[0]) : count;
-  size_t q = 0u;
+  size_t i = 0u, q = 0u;
   Layout l = {out, 1, 0};
-  for (size_t i = 0u; i < list->count && !out->failed; i++) {
-    size_t start = next;
-    size_t end = i + 1u < list->count ? decl_token(toks, count, start, &list->items[i + 1u]) : count;
-    next = end;
+  while ((imports != NULL || i < list->count) && !out->failed) {
+    size_t start = imports != NULL ? imports->first_token : next;
+    size_t end = imports != NULL ? imports->end_token :
+                 i + 1u < list->count ? decl_token(toks, count, start, &list->items[i + 1u]) : count;
     for (; q < trivia->count && trivia->items[q].tok_index <= start; q++) {
       const Trivia *c = &trivia->items[q];
       if (c->kind == TRIVIA_BLANK)
@@ -657,7 +668,14 @@ static void fmt_layout(const DeclList *list, const TokenList *toks, const Trivia
       if (c->kind == TRIVIA_COMMENT) layout_comment(&l, c);
     }
     layout_line(&l);
-    fmt_decl(out, &list->items[i], i);
+    if (imports != NULL) {
+      fmt_import(out, imports);
+      imports = imports->next;
+    } else {
+      fmt_decl(out, &list->items[i], i);
+      next = end;
+      i++;
+    }
     fmt_buf_put(out, "\n", 1u);
   }
   for (; q < trivia->count && !out->failed; q++) {
@@ -673,9 +691,10 @@ int fmt_source(Arena *arena, const char *source, Origin origin, const char *text
   TokenList toks = {NULL, 0u};
   TriviaList trivia = {NULL, 0u};
   DeclList list = {NULL, 0u, 0u};
+  Import *imports;
   fmt_buf_init(out, arena);
   if (!lex_source_trivia(arena, source, text, len, &toks, &trivia, diag)) return 0;
-  if (!parse_source(arena, source, origin, &toks, &list, diag)) return 0;
-  fmt_layout(&list, &toks, &trivia, out);
+  if (!parse_file(arena, source, origin, &toks, &imports, &list, diag)) return 0;
+  fmt_layout(imports, &list, &toks, &trivia, out);
   return fmt_finish(out, source, diag);
 }

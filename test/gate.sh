@@ -506,7 +506,7 @@ ne_ub_flags="-std=c99 -fsanitize=undefined,integer -fno-sanitize=unsigned-intege
 mkdir -p "$tmp/ne_ubobj"
 ne_ub_objs=""
 ne_ub_host_ok=1
-for ne_src in src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/gen_lower.c build/domain.c test/nativeubsan.c; do
+for ne_src in src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/imports.c src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c src/front/check.c src/front/gen_lower.c build/domain.c test/nativeubsan.c; do
   ne_obj="$tmp/ne_ubobj/$(basename "$ne_src" .c).o"
   if ! clang $ne_ub_flags -Isrc -Ivendor/bearssl/inc -c "$ne_src" -o "$ne_obj" 2>"$tmp/ne_ubh.err"; then
     echo "FAIL native ubsan host $ne_src: $(head -n 1 "$tmp/ne_ubh.err")"
@@ -3196,8 +3196,8 @@ for s8u4_tool in build/fmttool "$tmp/fmttool.san"; do
   s8u4_row "fixed examples ($s8u4_tool)" 0 "34 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/*.lang
   s8u4_row "fixed seed ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/seed/inventory.lang
   s8u4_row "fixed domain ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain domain/domain.lang
-  s8u4_row "fixed test ($s8u4_tool)" 0 "352 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
-  s8u4_row "fixed test --domain ($s8u4_tool)" 0 "352 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain $s8u4_tests
+  s8u4_row "fixed test ($s8u4_tool)" 0 "360 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
+  s8u4_row "fixed test --domain ($s8u4_tool)" 0 "360 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain $s8u4_tests
 done
 
 # Each example is a byte fixed point. A copy with one more space at the end of
@@ -3348,7 +3348,7 @@ s8u5_row "checkjsontool unit (tcc)" 0 "checkjsontool unit: ok" empty build/check
 s8u5_row "checkjsontool sanitizer compile" 0 empty empty \
   clang $s8u5_san -Isrc -Ivendor/bearssl/inc test/checkjsontool.c src/check_json.c \
   src/front/base.c src/front/bigint.c src/front/crypto.c src/front/json.c \
-  src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c \
+  src/front/script.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/imports.c \
   src/front/pattern_core.c src/front/pattern.c src/front/eval.c src/front/ops.c \
   src/front/check.c build/domain.c build/bearssl-cc/libbearssl.a -o "$tmp/checkjsontool.san"
 s8u5_row "checkjsontool unit (sanitizer)" 0 "checkjsontool unit: ok" empty "$tmp/checkjsontool.san" unit
@@ -3384,7 +3384,7 @@ FILENAME ~ /src\/main\.c$/ {
   next
 }
 { emit_codes($0) }
-' src/front/check.c src/front/lexer.c src/front/parser.c src/front/eval.c \
+' src/front/check.c src/front/lexer.c src/front/parser.c src/front/imports.c src/front/eval.c \
   src/front/pattern.c src/fmt.c src/main.c | env LC_ALL=C sort -u >"$tmp/s8u5-src.codes"
 s8u5_missing=$(env LC_ALL=C comm -23 "$tmp/s8u5-src.codes" "$tmp/s8u5-tbl.codes")
 if [ -s "$tmp/s8u5-src.codes" ] && [ -z "$s8u5_missing" ]; then
@@ -3398,7 +3398,7 @@ if [ -s "$tmp/s8u5-tbl.codes" ] && [ -z "$s8u5_extra" ]; then
 else
   s8u5_fail "coverage extra" "hint rows without source code: $s8u5_extra"
 fi
-s8u5_ht_want=3b930d9ce87e786eb18422678a5e69692bf5511e5015ff5f84bdd84d99ea359b
+s8u5_ht_want=71fc746ae4aaddd99e34ac84b7251d3e4cc394ebd109877e9ccec7491d6c3a98
 s8u5_ht_rc=0
 build/checkjsontool hints-table >"$tmp/s8u5-hints.tsv" 2>"$tmp/s8u5-hints.err" || s8u5_ht_rc=$?
 s8u5_ht_got=$(shasum -a 256 <"$tmp/s8u5-hints.tsv" | cut -c1-64)

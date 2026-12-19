@@ -42,6 +42,9 @@ int check_json_write(FILE *out, int ok, const CheckCounts *counts, const Machine
    when writing to OUT fails. */
 int check_json_run(Arena *arena, CheckMode mode, const char *source, const char *text, size_t len, FILE *out, Diag *diag);
 
+/* CLI file input only. Resolves file imports and returns 2 on IO faults. */
+int check_json_file(Arena *arena, CheckMode mode, const char *source, const char *text, size_t len, FILE *out, Diag *diag);
+
 /* Same as check_json_run, with extra domain text DOMAIN (for unit tests). */
 int check_json_run_domain(Arena *arena, CheckMode mode, const char *source, const char *domain, const char *text, size_t len, FILE *out, Diag *diag);
 

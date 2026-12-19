@@ -1,0 +1,5 @@
+import "lib/config.lang" (successCode, configPath)
+
+def configDir : Bytes := b"local/"
+
+def lawSelected : Path (Prod (Option FsPath) (Prod ExitCode Bytes)) (pair (configPath b"app") (pair successCode configDir)) (pair (fsPath b"etc/app") (pair (exitCodeOf 0) b"local/")) := refl

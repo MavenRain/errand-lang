@@ -738,19 +738,35 @@ static const Scope *find_local(const Checker *c, const char *name) {
   return NULL;
 }
 
-static uint32_t find_def(const Machine *m, const char *name) {
+static uint32_t find_in_file(const Machine *m, const SourceFile *file, const char *name) {
   uint32_t i;
+  uint64_t scope = file == NULL ? 1u : file->bit;
+  if (file != NULL && file->slots != NULL) {
+    for (const SlotBinding *b = file->slots; b->name != NULL; b++)
+      if (strcmp(b->name, name) == 0) scope = b->scope;
+  }
   for (i = 0; i < m->def_count; i++) {
-    if (strcmp(m->defs[i].name, name) == 0)
+    if ((m->defs[i].visible_to == 0 || (m->defs[i].visible_to & scope) != 0)
+        && strcmp(m->defs[i].name, name) == 0)
       return i;
   }
   return NO_DEF;
 }
 
+static uint32_t find_def(const Checker *c, const char *name) {
+  return find_in_file(c->m, c->decls->items[c->decl_index].file, name);
+}
+
+static int family_visible(const Checker *c, uint32_t family) {
+  uint64_t mask = c->m->families[family].visible_to;
+  const SourceFile *file = c->decls->items[c->decl_index].file;
+  return mask == 0 || (mask & (file == NULL ? 1u : file->bit)) != 0;
+}
+
 /* 1 when ANN is the sort I: the name I, not taken by a local or a
    definition. Only a binder annotation can name I. */
 static int is_interval(const Checker *c, const Term *ann) {
-  return ann != NULL && ann->kind == TERM_VAR && strcmp(ann->name, "I") == 0 && find_local(c, ann->name) == NULL && find_def(c->m, ann->name) == NO_DEF;
+  return ann != NULL && ann->kind == TERM_VAR && strcmp(ann->name, "I") == 0 && find_local(c, ann->name) == NULL && find_def(c, ann->name) == NO_DEF;
 }
 
 /* An environment that binds VALS in order: the last one is index 0. */
@@ -1063,7 +1079,7 @@ static int guest(const Checker *c);
 
 static int is_builtin_var(const Checker *c, const Term *t, const char *name) {
   return t != NULL && t->kind == TERM_VAR && strcmp(t->name, name) == 0 &&
-         find_local(c, name) == NULL && find_def(c->m, name) == NO_DEF;
+         find_local(c, name) == NULL && find_def(c, name) == NO_DEF;
 }
 
 /* Bidirectional pair fallback for first/second when the outer expected type
@@ -2585,7 +2601,7 @@ static int glue_tube(Call *k, const Term *tube) {
 /* Sigma (T : Type 0) (Equiv T A), the type of a Glue branch, for the type
    AV in the current context. Equiv is the domain definition. */
 static const Core *equiv_sigma(Checker *c, const Value *av) {
-  uint32_t d = find_def(c->m, "Equiv");
+  uint32_t d = find_def(c, "Equiv");
   const Core *equiv;
   if (d == NO_DEF)
     return nul(FAIL(c, "NAME_UNKNOWN", "Glue needs the domain definition Equiv, which is not declared"));
@@ -4015,7 +4031,7 @@ static int find_known(Checker *c, const char *name, Head *h) {
   uint32_t i;
   uint32_t j;
   for (i = 0; i < m->family_count; i++) {
-    if (strcmp(m->families[i].name, name) == 0) {
+    if (family_visible(c, i) && strcmp(m->families[i].name, name) == 0) {
       h->kind = HEAD_FAMILY;
       h->index = i;
       c->self_uses += in_block(c, i);
@@ -4024,7 +4040,7 @@ static int find_known(Checker *c, const char *name, Head *h) {
   }
   for (i = 0; i < m->ctor_count; i++) {
     /* A reserved slot of a block has no name yet (S6). */
-    if (m->ctors[i].name != NULL && strcmp(m->ctors[i].name, name) == 0) {
+    if (m->ctors[i].name != NULL && family_visible(c, m->ctors[i].family) && strcmp(m->ctors[i].name, name) == 0) {
       h->kind = HEAD_CTOR;
       h->index = i;
       return 1;
@@ -4033,6 +4049,7 @@ static int find_known(Checker *c, const char *name, Head *h) {
   for (i = 0; i < m->ctor_count; i++) {
     /* Record projections require a point constructor. A path constructor
        can reduce to its boundary before a projection can select a field. */
+    if (!family_visible(c, m->ctors[i].family)) continue;
     for (j = 0; m->families[m->ctors[i].family].ctor_count == 1u && m->ctors[i].interval_count == 0u && j < m->ctors[i].field_count; j++) {
       if (strcmp(m->ctors[i].fields[j].name, name) == 0) {
         h->kind = HEAD_PROJ;
@@ -4093,7 +4110,8 @@ static int unknown_name(Checker *c, const char *name) {
   if (time_word(name))
     return FAIL(c, "REFUSE_TIME", TIME_HINT, name);
   for (i = c->decl_index; i < c->decls->count; i++) {
-    if (strcmp(c->decls->items[i].name, name) == 0)
+    if (c->decls->items[i].file == c->decls->items[c->decl_index].file
+        && strcmp(c->decls->items[i].name, name) == 0)
       return FAIL(c, "REFUSE_REC", "%s is this definition or a later one; a definition can use only earlier ones (rule R3)", name);
   }
   if (hint != NULL)
@@ -4137,7 +4155,7 @@ static int kit_head(const Checker *c, const Head *h) {
 static int resolve_head(Checker *c, const Term *head, Head *h) {
   memset(h, 0, sizeof *h);
   h->kind = HEAD_TERM;
-  if (head->kind != TERM_VAR || find_local(c, head->name) != NULL || find_def(c->m, head->name) != NO_DEF)
+  if (head->kind != TERM_VAR || find_local(c, head->name) != NULL || find_def(c, head->name) != NO_DEF)
     return 1;
   if (!find_known(c, head->name, h))
     return unknown_name(c, head->name);
@@ -4232,7 +4250,7 @@ static const Core *apply_rest(Checker *c, const Core *k, const Value *ty, const 
 
 static const Core *var_core(Checker *c, const char *name, const Value **type) {
   const Scope *s = find_local(c, name);
-  uint32_t d = find_def(c->m, name);
+  uint32_t d = find_def(c, name);
   if (s != NULL) {
     *type = s->type;
     if (s->level >= c->field_base && s->level < c->field_top) {
@@ -4688,10 +4706,11 @@ static const char *name_owner(const Checker *c, const char *name) {
       return "a core name";
   }
   for (i = 0; i < m->family_count; i++) {
-    if (strcmp(m->families[i].name, name) == 0)
+    if (family_visible(c, i) && strcmp(m->families[i].name, name) == 0)
       return "a domain family";
   }
   for (i = 0; i < m->ctor_count; i++) {
+    if (!family_visible(c, m->ctors[i].family)) continue;
     for (j = 0; j < m->ctors[i].field_count; j++) {
       if (strcmp(m->ctors[i].fields[j].name, name) == 0)
         return "a domain field";
@@ -4699,7 +4718,7 @@ static const char *name_owner(const Checker *c, const char *name) {
     if (m->ctors[i].name != NULL && strcmp(m->ctors[i].name, name) == 0)
       return "a domain constructor";
   }
-  i = find_def(m, name);
+  i = find_def(c, name);
   if (i == NO_DEF)
     return NULL;
   return m->defs[i].origin != ORIGIN_PROGRAM ? "a domain definition" : "already defined";
@@ -5295,6 +5314,7 @@ static int check_header(Checker *c, const Decl *d, uint32_t fam, uint32_t first,
   f->ctor_count = (uint32_t)d->ctor_count;
   f->universe = universe;
   f->origin = d->origin;
+  f->visible_to = d->visible_to;
   for (i = 0; i < d->ctor_count; i++) {
     memset(&m->ctors[m->ctor_count + i], 0, sizeof m->ctors[0]);
     m->ctors[m->ctor_count + i].family = fam;
@@ -5605,9 +5625,9 @@ static const char *slot_shown(const SigRow *row) {
   return s == NULL ? "an op slot type" : s->shown;
 }
 
-static int program_def(const Machine *m, const char *name) {
-  uint32_t i = find_def(m, name);
-  return i != NO_DEF && m->defs[i].origin == ORIGIN_PROGRAM;
+static int program_def(const Checker *c, const char *name) {
+  uint32_t i = find_def(c, name);
+  return i != NO_DEF && c->m->defs[i].origin == ORIGIN_PROGRAM;
 }
 
 /* TV is the slot type of ROW: Type 0 for a type slot; for an op slot, the
@@ -5627,10 +5647,10 @@ static int slot_ok(Checker *c, const SigRow *row, const Value *tv) {
   if (s == NULL)
     return 0;
   for (i = 0; i < 3u && s->program[i] != NULL; i++) {
-    if (!program_def(c->m, s->program[i]))
+    if (!program_def(c, s->program[i]))
       return 0;
   }
-  if (s->kernel != NULL && find_def(c->m, s->kernel) == NO_DEF)
+  if (s->kernel != NULL && find_def(c, s->kernel) == NO_DEF)
     return 0;
   t = check_type(c, s->type, &level);
   return t != NULL && conv_values(c->m, c->level, tv, here(c, t));
@@ -5778,6 +5798,7 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
   }
   info->name = d->name;
   info->origin = d->origin;
+  info->visible_to = d->visible_to;
   info->body = body;
   info->type = tv;
   info->value = NULL;
@@ -6287,8 +6308,19 @@ int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, C
   c.mode = mode;
   for (i = 0; i < decls->count; i++) {
     checker_reset(&c, i, decls->items[i].name);
-    if (!check_decl(&c, &decls->items[i]))
+    if (!check_decl(&c, &decls->items[i])) {
+      const Decl *d = &decls->items[i];
+      if (d->file != NULL && diag != NULL && diag->set) {
+        char msg[sizeof diag->msg];
+        memcpy(msg, diag->msg, sizeof msg);
+        if (diag->line <= 0 || diag->col <= 0) {
+          diag->line = d->line;
+          diag->col = d->col;
+        }
+        snprintf(diag->msg, sizeof diag->msg, "%s:%d:%d: %s", d->file->path, diag->line, diag->col, msg);
+      }
       return 0;
+    }
     /* The other sorts of a block are checked with its first sort (S6). */
     i += decls->items[i].kind == DECL_FAMILY && decls->items[i].block_count > 1u ? decls->items[i].block_count - 1u : 0u;
   }
@@ -6491,7 +6523,7 @@ static int refused_call(const Entry *entry, char *const *args) {
 }
 
 int eval_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *out, FILE *err) {
-  uint32_t d = find_def(m, name);
+  uint32_t d = find_in_file(m, NULL, name);
   Entry entry;
   const Value *v;
   char *buf;
@@ -6556,7 +6588,7 @@ int script_entry_info(const Machine *m, uint32_t def_index, uint64_t *budget, ui
   if (m == NULL || def_index >= m->def_count)
     return 0;
   d = &m->defs[def_index];
-  if (d->origin != ORIGIN_PROGRAM || d->type == NULL || d->body == NULL)
+  if (d->origin != ORIGIN_PROGRAM || !def_visible(d) || d->type == NULL || d->body == NULL)
     return 0;
   efam = find_family(m, "Entry");
   if (efam == NO_FAMILY || !is_family(d->type, efam))
@@ -6616,7 +6648,7 @@ int serve_entry_info(const Machine *m, uint32_t def_index, ServeInfo *out) {
   if (m == NULL || def_index >= m->def_count)
     return 0;
   d = &m->defs[def_index];
-  if (d->origin != ORIGIN_PROGRAM || d->type == NULL || d->body == NULL)
+  if (d->origin != ORIGIN_PROGRAM || !def_visible(d) || d->type == NULL || d->body == NULL)
     return 0;
   sfam = find_family(m, "Serve");
   if (sfam == NO_FAMILY || !is_family(d->type, sfam))
