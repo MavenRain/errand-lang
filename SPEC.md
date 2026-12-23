@@ -639,7 +639,7 @@ shapes refuse with `ENTRY_FORM`; budgets above the maximum refuse with
 `peak = budget + RUN_FIXED_BYTES`.
 
 Peak bound constants (`src/run/run.h`, verified in U7 under Q-S5-4 (a) and
-Q-S5-11 (a)):
+Q-S5-11 (a); arena raised to 2 GiB 2026-12-23):
 
 - `RUN_FIXED_BYTES = 2182820994` = `RUN_BASE_BYTES` (33554432) +
   `RUN_ARGS_BYTES` (1048576) + `RUN_ARENA_BYTES` (2147483648) +

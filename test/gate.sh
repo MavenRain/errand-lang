@@ -1676,7 +1676,7 @@ mkdir -p "$tmp/s35dir"
 echo "db rows: $dbrows checked"
 
 # S5 run vectors (design sections 3.2, 3.3, 5.5, 7.1 to 7.4).
-# Check entry lines printed by `langc check` (final peak constants verified in U7).
+# Check entry lines printed by `langc check` (final peak constants verified in U7; arena raised to 2 GiB 2026-12-23).
 run_check_files=0
 for rfile in test/run/*.lang test/run/peak/*.lang; do
   status=0
