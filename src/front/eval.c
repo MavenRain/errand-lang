@@ -32,6 +32,7 @@ static const char *const OP_NAMES[] = {
   [OP_PROJ] = "?", [OP_KMAP] = "Map", [OP_KMAP_OF] = "mapOf",
   [OP_KMAP_GET] = "mapGet", [OP_KMAP_SET] = "mapSet",
   [OP_INTERVAL] = "I", [OP_TRANSP] = "transp",
+  [OP_TRANSP_BACK] = "transpBack",
   [OP_SYSTEM] = "system", [OP_HCOMP] = "hcomp", [OP_FIN] = "Fin",
   [OP_FIN_ADD] = "finAdd", [OP_FIN_NEG] = "finNeg", [OP_FIN_CASE] = "finCase",
   [OP_GLUE] = "Glue", [OP_GLUE_ELEM] = "glue", [OP_UNGLUE] = "unglue",
@@ -160,6 +161,7 @@ static const unsigned char OP_ARITY[] = {
   [OP_NAT_DIV] = 2, [OP_NAT_MOD] = 2, [OP_FM_LEN] = 2,
   [OP_PROJ] = 1, [OP_KMAP] = 2, [OP_KMAP_OF] = VARIES, [OP_KMAP_GET] = 3, [OP_KMAP_SET] = 4,
   [OP_INTERVAL] = 0, [OP_TRANSP] = 3,
+  [OP_TRANSP_BACK] = 3,
   [OP_SYSTEM] = VARIES, [OP_HCOMP] = 4, [OP_FIN] = 1, [OP_FIN_ADD] = 3,
   [OP_FIN_NEG] = 2, [OP_FIN_CASE] = VARIES, [OP_GLUE] = 3, [OP_GLUE_ELEM] = 3,
   [OP_UNGLUE] = 4,
@@ -1050,7 +1052,7 @@ const Value *rt_op(Machine *m, uint32_t op, uint32_t inst, uint32_t field, const
     if (args[i] == NULL)
       return NULL;
   }
-  if (op > (uint32_t)OP_BYTES_DOT_I16)
+  if (op > (uint32_t)OP_TRANSP_BACK)
     return internal(m, "an unknown native operation");
   return reduce_op(m, (Op)op, inst, field, args, argc);
 }
@@ -4380,17 +4382,24 @@ static const Value *kan_closure(Machine *m, ValKind kind, ClosTag tag, uint32_t 
   return kan_closure4(m, kind, tag, field, argc, x, y, z, NULL);
 }
 
+/* The direction of a transport: FORWARD from L(i0) to L(i1), BACK from
+   L(i1) to L(i0). A closure of the Pi and Sigma rules holds it in FIELD. */
+typedef enum { KAN_FORWARD, KAN_BACK } KanDir;
+
+static const Value *transport(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base);
 static const Value *transp(Machine *m, const Value *line, const Value *phi, const Value *base);
 static const Value *hcomp(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base);
 static const Value *hcomp_stuck(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base);
+static const Value *comp_turn(Machine *m, const Value *tube, const Value *line, const Value *r);
+static const Value *comp_dir(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *sys, const Value *base);
 static const Value *comp(Machine *m, const Value *line, const Value *phi, const Value *sys, const Value *base);
 static const Value *hfill(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base, const Value *r);
 static const Value *sys_map(Machine *m, const Value *sys, ClosTag tag, uint32_t field, uint32_t extra, const Value *x, const Value *y, const Value *z);
 static const Value *hcomp_pathp_at(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base, const Value *j);
-static const Value *transp_pathp_at(Machine *m, const Value *line, const Value *phi, const Value *base, const Value *r);
+static const Value *transp_pathp_at(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base, const Value *r);
 static const Value *glue_at(Machine *m, const Value *line, const Value *r);
 static const Value *glue_branch_at(Machine *m, const Value *line, const Value *keyf, uint32_t level, const Value *s);
-static const Value *transp_glue(Machine *m, const Value *line, const Value *psi, const Value *u0);
+static const Value *transp_glue(Machine *m, KanDir d, const Value *line, const Value *psi, const Value *u0);
 static const Value *unglue_value(Machine *m, const Value *ty, const Value *g);
 static const Value *glue_restrict(Machine *m, const Value *x, const Value *key);
 static const Value *hcomp_glue(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base);
@@ -4521,29 +4530,70 @@ static const Value *sigma_part(Machine *m, const Value *u, uint32_t field) {
   return u == NULL ? NULL : reduce_part(m, field == 0u ? OP_WITNESS : OP_PAYLOAD, one, 1, OP_PACK, field);
 }
 
-static const Value *transp_stuck(Machine *m, const Value *line, const Value *phi, const Value *base) {
-  return make(m, VAL_STUCK, OP_TRANSP, 0, 3, line, phi, base);
+static KanDir dir_opp(KanDir d) {
+  return d == KAN_FORWARD ? KAN_BACK : KAN_FORWARD;
+}
+
+/* The direction in the FIELD of the closure K. */
+static KanDir dir_of(const Value *k) {
+  return k->field == (uint32_t)KAN_BACK ? KAN_BACK : KAN_FORWARD;
+}
+
+/* The end where a transport in direction D starts. */
+static const Value *dir_source(Machine *m, KanDir d) {
+  return val_iend(m, d == KAN_BACK);
+}
+
+/* The direction with the source end END, for a closure whose field is an
+   index and that holds its direction as an argument. */
+static KanDir dir_from(const Value *end) {
+  return ival_is_end(end, 1) ? KAN_BACK : KAN_FORWARD;
+}
+
+/* The point S on the line of the fill at R in direction D: r /\ s forward,
+   r \/ s back. */
+static const Value *fill_point(Machine *m, KanDir d, const Value *r, const Value *s) {
+  return d == KAN_FORWARD ? ival_meet(m, r, s) : ival_join(m, r, s);
+}
+
+/* The face where the fill at R in direction D is its base: phi, or r at
+   the source end. The ival_neg makes a face, not a point of a line. */
+static const Value *fill_face(Machine *m, KanDir d, const Value *phi, const Value *r) {
+  return ival_join(m, phi, d == KAN_FORWARD ? ival_neg(m, r) : r);
+}
+
+/* The line of the fill at R along L in direction D: fun s => L (r /\ s)
+   forward, fun s => L (r \/ s) back. */
+static const Value *fill_line(Machine *m, KanDir d, const Value *line, const Value *r) {
+  return kan_closure(m, VAL_PLAM, d == KAN_FORWARD ? CLOS_LINE_MEET : CLOS_LINE_JOIN, 0, 2, line, r, NULL);
+}
+
+static const Value *transp_stuck(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base) {
+  return make(m, VAL_STUCK, d == KAN_FORWARD ? OP_TRANSP : OP_TRANSP_BACK, 0, 3, line, phi, base);
 }
 
 static const Value *not_typed(Machine *m) {
   return internal(m, "a transport of a value of the wrong type");
 }
 
-/* transp along the type argument FIELD of the data line L. */
-static const Value *transp_part(Machine *m, const Value *line, uint32_t field, const Value *phi, const Value *x) {
-  return transp(m, kan_closure(m, VAL_PLAM, CLOS_LINE_PART, field, 1, line, NULL, NULL), phi, x);
+/* The transport in direction D along the type argument FIELD of the data
+   line L. */
+static const Value *transp_part(Machine *m, KanDir d, const Value *line, uint32_t field, const Value *phi, const Value *x) {
+  return transport(m, d, kan_closure(m, VAL_PLAM, CLOS_LINE_PART, field, 1, line, NULL, NULL), phi, x);
 }
 
-/* x'(r) = transp (fun j => A (r \/ ~j)) (phi \/ r) x: X in A(i1), moved
-   back to A(r). */
-static const Value *pi_back(Machine *m, const Value *line, const Value *phi, const Value *x, const Value *r) {
-  return transp(m, kan_closure(m, VAL_PLAM, CLOS_PI_DOM, 0, 2, line, r, NULL), ival_join(m, phi, r), x);
+/* The fill at R along the domain A of a Pi line, in direction D: X in A at
+   the source end of D, moved to A(r). The domain of a Pi moves in the
+   direction opposite to the Pi. */
+static const Value *pi_dom_fill(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *x, const Value *r) {
+  return transport(m, d, kan_closure(m, VAL_PLAM, CLOS_PI_DOM, d, 2, line, r, NULL), fill_face(m, d, phi, r), x);
 }
 
-/* a'(r) = transp (fun j => A (r /\ j)) (phi \/ ~r) u: U in A(i0), moved
-   up to A(r). */
-static const Value *sigma_up(Machine *m, const Value *line, const Value *phi, const Value *u, const Value *r) {
-  return transp(m, kan_closure(m, VAL_PLAM, CLOS_SIGMA_DOM, 0, 2, line, r, NULL), ival_join(m, phi, ival_neg(m, r)), u);
+/* The fill at R along the domain A of a Sigma line, in direction D: U in A
+   at the source end of D, moved to A(r). The two parts of a Sigma move in
+   the direction of the Sigma. */
+static const Value *sigma_dom_fill(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *u, const Value *r) {
+  return transport(m, d, kan_closure(m, VAL_PLAM, CLOS_SIGMA_DOM, d, 2, line, r, NULL), fill_face(m, d, phi, r), u);
 }
 
 /* The type of the point field FIELD of the constructor INST at the
@@ -4565,19 +4615,22 @@ static const Value *field_type_at(Machine *m, uint32_t inst, uint32_t field, con
   return eval_core(m, env, m->ctors[inst].fields[field].type);
 }
 
-/* The line of the point field FIELD of the constructor value V under
-   transp L phi: L itself for a recursive field. */
-static const Value *field_line(Machine *m, const Value *line, const Value *phi, const Value *v, uint32_t field) {
-  return m->ctors[v->inst].fields[field].recursive ? line : kan_closure(m, VAL_PLAM, CLOS_FAMILY_FIELD, field, 3, line, v, phi);
+/* The line of the point field FIELD of the constructor value V under the
+   transport in direction D along L at phi: L itself for a recursive field.
+   The closure field is FIELD, so the source end of D is an argument. */
+static const Value *field_line(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *v, uint32_t field) {
+  return m->ctors[v->inst].fields[field].recursive ? line : kan_closure4(m, VAL_PLAM, CLOS_FAMILY_FIELD, field, 4, line, v, phi, dir_source(m, d));
 }
 
 /* The type at R of the point field FIELD of the constructor value V under
-   transp L phi (S4 item 13): the field type at the parameters of L(r) and
-   at the fills at R of the earlier fields. The fill of field k is
-   transp (fun j => line_k (r /\ j)) (phi \/ ~r) (field k of V), as
-   transp_sigma moves the first part. A field type that uses no earlier
+   the transport in direction D along L at phi (S4 item 13): the field type
+   at the parameters of L(r) and at the fills at R of the earlier fields.
+   The fill of field k is
+     forward: transp (fun j => line_k (r /\ j)) (phi \/ ~r) (field k of V),
+     back: transpBack (fun j => line_k (r \/ j)) (phi \/ r) (field k of V),
+   as transp_sigma moves the first part. A field type that uses no earlier
    field gets the fields of V, which it does not read. */
-static const Value *family_field_at(Machine *m, const Value *line, const Value *phi, const Value *v, uint32_t field, const Value *r) {
+static const Value *family_field_at(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *v, uint32_t field, const Value *r) {
   const Value *t = line_former(m, line_at(m, line, r), VAL_OP);
   const Value **fills;
   uint32_t p;
@@ -4593,7 +4646,7 @@ static const Value *family_field_at(Machine *m, const Value *line, const Value *
   if (fills == NULL)
     return oom(m);
   for (k = 0; k < field; k++) {
-    fills[k] = transp(m, kan_closure(m, VAL_PLAM, CLOS_LINE_MEET, 0, 2, field_line(m, line, phi, v, k), r, NULL), ival_join(m, phi, ival_neg(m, r)), v->args[p + k]);
+    fills[k] = transport(m, d, fill_line(m, d, field_line(m, d, line, phi, v, k), r), fill_face(m, d, phi, r), v->args[p + k]);
     if (fills[k] == NULL)
       return NULL;
   }
@@ -4610,17 +4663,17 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
       return internal(m, "a line that changes its type former");
     return t == NULL ? NULL : t->args[k->field];
   case CLOS_PI_DOM:
-    t = line_former(m, line_at(m, a[0], ival_join(m, a[1], ival_neg(m, r))), VAL_PI);
+    t = line_former(m, line_at(m, a[0], fill_point(m, dir_of(k), a[1], r)), VAL_PI);
     return t == NULL ? NULL : t->dom;
   case CLOS_SIGMA_DOM:
-    t = line_former(m, line_at(m, a[0], ival_meet(m, a[1], r)), VAL_SIGMA);
+    t = line_former(m, line_at(m, a[0], fill_point(m, dir_of(k), a[1], r)), VAL_SIGMA);
     return t == NULL ? NULL : t->dom;
   case CLOS_PI_COD:
-    return closure_apply(m, line_former(m, line_at(m, a[0], r), VAL_PI), pi_back(m, a[0], a[1], a[2], r));
+    return closure_apply(m, line_former(m, line_at(m, a[0], r), VAL_PI), pi_dom_fill(m, dir_opp(dir_of(k)), a[0], a[1], a[2], r));
   case CLOS_SIGMA_COD:
-    return closure_apply(m, line_former(m, line_at(m, a[0], r), VAL_SIGMA), sigma_up(m, a[0], a[1], a[2], r));
+    return closure_apply(m, line_former(m, line_at(m, a[0], r), VAL_SIGMA), sigma_dom_fill(m, dir_of(k), a[0], a[1], a[2], r));
   case CLOS_TRANSP_PI:
-    return transp(m, kan_closure(m, VAL_PLAM, CLOS_PI_COD, 0, 3, a[0], a[1], r), a[1], apply_value(m, a[2], pi_back(m, a[0], a[1], r, val_iend(m, 0))));
+    return transport(m, dir_of(k), kan_closure(m, VAL_PLAM, CLOS_PI_COD, k->field, 3, a[0], a[1], r), a[1], apply_value(m, a[2], pi_dom_fill(m, dir_opp(dir_of(k)), a[0], a[1], r, dir_source(m, dir_of(k)))));
   case CLOS_CONST:
     return a[0];
   case CLOS_SYS_APP:
@@ -4637,7 +4690,9 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
   case CLOS_SYS_MEET:
     return closure_apply(m, a[0], ival_meet(m, a[1], r));
   case CLOS_COMP_BRANCH:
-    return transp(m, kan_closure(m, VAL_PLAM, CLOS_LINE_JOIN, 0, 2, a[1], r, NULL), r, closure_apply(m, a[0], r));
+    return transport(m, dir_of(k), fill_line(m, dir_opp(dir_of(k)), a[1], r), fill_face(m, dir_opp(dir_of(k)), val_iend(m, 0), r), closure_apply(m, a[0], r));
+  case CLOS_COMP_TURN:
+    return comp_turn(m, a[0], a[1], r);
   case CLOS_LINE_JOIN:
     return line_at(m, a[0], ival_join(m, a[1], r));
   case CLOS_HCOMP_PI:
@@ -4652,7 +4707,7 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
   case CLOS_SIGMA_FILL_COD:
     return closure_apply(m, a[0], hfill(m, a[0]->dom, a[1], a[2], a[3], r));
   case CLOS_TRANSP_PATHP:
-    return transp_pathp_at(m, a[0], a[1], a[2], r);
+    return transp_pathp_at(m, dir_of(k), a[0], a[1], a[2], r);
   case CLOS_PATHP_LINE:
     return closure_apply(m, line_former(m, line_at(m, a[0], r), VAL_PATHP), a[1]);
   case CLOS_PATHP_END:
@@ -4663,9 +4718,9 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
       return internal(m, "a fold branch without its cases");
     return fold_family(m, k->field, a[1]->args, a[1]->argc - 2u, closure_apply(m, a[0], r));
   case CLOS_FAMILY_FIELD:
-    return family_field_at(m, a[0], a[2], a[1], k->field, r);
+    return family_field_at(m, dir_from(a[3]), a[0], a[2], a[1], k->field, r);
   case CLOS_SYS_TRANSP:
-    return transp(m, a[1], a[2], closure_apply(m, a[0], r));
+    return transport(m, dir_of(k), a[1], a[2], closure_apply(m, a[0], r));
   case CLOS_LINE_MEET:
     return line_at(m, a[0], ival_meet(m, a[1], r));
   case CLOS_FOLD_PATH:
@@ -4685,14 +4740,14 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
     t = glue_at(m, a[0], r);
     return t == NULL ? NULL : t->args[0];
   case CLOS_GLUE_T:
-    return sigma_part(m, glue_branch_at(m, a[0], a[1], k->field, ival_meet(m, a[2], r)), 0);
+    return sigma_part(m, glue_branch_at(m, a[0], a[1], k->field, r), 0);
   case CLOS_GLUE_FILL:
-    t = sigma_part(m, sigma_part(m, glue_branch_at(m, a[0], a[1], k->field, r), 1), 0);
-    return apply_value(m, t, transp(m, kan_closure(m, VAL_PLAM, CLOS_GLUE_T, k->field, 3, a[0], a[1], r), ival_join(m, a[2], ival_neg(m, r)), a[3]));
+    t = sigma_part(m, sigma_part(m, glue_branch_at(m, a[0]->args[0], a[0]->args[1], a[0]->field, r), 1), 0);
+    return apply_value(m, t, transport(m, dir_of(k), fill_line(m, dir_of(k), a[0], r), fill_face(m, dir_of(k), a[1], r), a[2]));
   case CLOS_CONTR_AT:
     return path_apply(m, apply_value(m, a[0], a[1]), r, a[2], a[1]);
-  case CLOS_PATH_REV:
-    return path_apply(m, a[0], ival_neg(m, r), a[1], a[2]);
+  case CLOS_PATH_AT:
+    return path_apply(m, a[0], r, a[1], a[2]);
   case CLOS_SYS_UNGLUE:
     return unglue_value(m, a[1], closure_apply(m, a[0], r));
   case CLOS_GLUE_HFILL:
@@ -4700,7 +4755,7 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
   case CLOS_SYS_RESTRICT:
     return glue_restrict(m, closure_apply(m, a[0], r), a[1]);
   case CLOS_EQUIV_LINE:
-    return apply_value(m, apply_value(m, domain_def(m, "Equiv"), a[1]), closure_apply(m, a[0], ival_neg(m, r)));
+    return apply_value(m, apply_value(m, domain_def(m, "Equiv"), a[1]), closure_apply(m, a[0], r));
   case CLOS_SCRIPT_BIND:
     return script_bind_apply(m, a[0], a[1], a[2], r);
   case CLOS_NATIVE:
@@ -4710,7 +4765,7 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
   return internal(m, "a closure with an unknown tag");
 }
 
-static const Value *transp_list(Machine *m, const Value *line, const Value *phi, const Value *base) {
+static const Value *transp_list(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base) {
   Spine sp;
   const Value **items;
   const Value *tail;
@@ -4721,11 +4776,11 @@ static const Value *transp_list(Machine *m, const Value *line, const Value *phi,
   if (items == NULL)
     return oom(m);
   for (i = 0; i < sp.count; i++) {
-    items[i] = transp_part(m, line, 0, phi, sp.cells[i]->args[0]);
+    items[i] = transp_part(m, d, line, 0, phi, sp.cells[i]->args[0]);
     if (items[i] == NULL)
       return NULL;
   }
-  tail = scrut_of(sp.tail) == SCRUT_NEUTRAL ? transp_stuck(m, line, phi, sp.tail) : sp.tail;
+  tail = scrut_of(sp.tail) == SCRUT_NEUTRAL ? transp_stuck(m, d, line, phi, sp.tail) : sp.tail;
   return build_list(m, items, sp.count, tail);
 }
 
@@ -4769,15 +4824,16 @@ static int field_transport_boundary(const CtorInfo *ctor) {
   return 1;
 }
 
-/* S4 item 11 (R7 (a)): L(i) = F (p i), a family with parameters. A
-   constructor goes into its point fields, each along its field type at the
-   parameters of L (a recursive field along L itself); the interval fields
-   do not change, and the parameters are those of L(i1). A formal hcomp
-   goes into its tubes and its base (CCHM):
-   transp L phi (hcomp F(p i0) psi u u0)
-     = hcomp F(p i1) psi (fun j => [ k -> transp L phi (u j) ]) (transp L phi u0). */
-static const Value *transp_family(Machine *m, const Value *line, const Value *phi, const Value *base) {
-  const Value *end = line_former(m, line_at(m, line, val_iend(m, 1)), VAL_OP);
+/* S4 item 11 (R7 (a)): L(i) = F (p i), a family with parameters. T is the
+   transport in direction D along L at phi, S its source end and E its
+   target end. A constructor goes into its point fields, each along its
+   field type at the parameters of L (a recursive field along L itself);
+   the interval fields do not change, and the parameters are those of L(E).
+   A formal hcomp goes into its tubes and its base (CCHM):
+   T (hcomp F(p S) psi u u0)
+     = hcomp F(p E) psi (fun j => [ k -> T (u j) ]) (T u0). */
+static const Value *transp_family(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base) {
+  const Value *end = line_former(m, line_at(m, line, dir_source(m, dir_opp(d))), VAL_OP);
   const CtorInfo *ctor;
   const Value **args;
   const Value *sys;
@@ -4786,8 +4842,8 @@ static const Value *transp_family(Machine *m, const Value *line, const Value *ph
   if (end == NULL)
     return NULL;
   if (val_is(base, OP_HCOMP) && base->argc == 4u) {
-    sys = sys_map(m, base->args[2], CLOS_SYS_TRANSP, 0, 2, line, phi, NULL);
-    return sys == NULL ? NULL : hcomp(m, end, base->args[1], sys, transp(m, line, phi, base->args[3]));
+    sys = sys_map(m, base->args[2], CLOS_SYS_TRANSP, d, 2, line, phi, NULL);
+    return sys == NULL ? NULL : hcomp(m, end, base->args[1], sys, transport(m, d, line, phi, base->args[3]));
   }
   if (!val_is(base, OP_CTOR) || base->inst >= m->ctor_count || !val_is(end, OP_FAMILY))
     return not_typed(m);
@@ -4796,14 +4852,14 @@ static const Value *transp_family(Machine *m, const Value *line, const Value *ph
   if (end->inst != ctor->family || base->argc != q + ctor->interval_count)
     return not_typed(m);
   if (!field_transport_boundary(ctor))
-    return transp_stuck(m, line, phi, base);
+    return transp_stuck(m, d, line, phi, base); /* no boundary correction */
   args = arena_alloc(m->arena, ((size_t)base->argc + 1u) * sizeof *args);
   if (args == NULL)
     return oom(m);
   for (i = 0; i < end->argc; i++)
     args[i] = end->args[i];
   for (i = end->argc; i < q; i++) {
-    args[i] = transp(m, field_line(m, line, phi, base, i - end->argc), phi, base->args[i]);
+    args[i] = transport(m, d, field_line(m, d, line, phi, base, i - end->argc), phi, base->args[i]);
     if (args[i] == NULL)
       return NULL;
   }
@@ -4815,7 +4871,7 @@ static const Value *transp_family(Machine *m, const Value *line, const Value *ph
 /* Rules 3, 4 and 8 (R4 (a)): L(i) is the data type FORMER at a fresh i. A
    closed type gives the base; a constructor base goes into its arguments;
    a neutral base and a domain family are stuck. */
-static const Value *transp_data(Machine *m, const Value *head, const Value *line, const Value *phi, const Value *base) {
+static const Value *transp_data(Machine *m, KanDir d, const Value *head, const Value *line, const Value *phi, const Value *base) {
   int neutral = scrut_of(base) == SCRUT_NEUTRAL;
   switch (head->op) {
   case OP_NAT: /* R27: a 0-ary base former has no path structure */
@@ -4862,13 +4918,13 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
       break;
     if (!val_is(base, OP_PAIR))
       return not_typed(m);
-    return make(m, VAL_OP, OP_PAIR, 0, 2, transp_part(m, line, 0, phi, base->args[0]), transp_part(m, line, 1, phi, base->args[1]), NULL);
+    return make(m, VAL_OP, OP_PAIR, 0, 2, transp_part(m, d, line, 0, phi, base->args[0]), transp_part(m, d, line, 1, phi, base->args[1]), NULL);
   case OP_SUM:
     if (neutral)
       break;
     if (!val_is(base, OP_INL) && !val_is(base, OP_INR))
       return not_typed(m);
-    return make(m, VAL_OP, base->op, 0, 1, transp_part(m, line, val_is(base, OP_INL) ? 0u : 1u, phi, base->args[0]), NULL, NULL);
+    return make(m, VAL_OP, base->op, 0, 1, transp_part(m, d, line, val_is(base, OP_INL) ? 0u : 1u, phi, base->args[0]), NULL, NULL);
   case OP_OPTION:
     if (neutral)
       break;
@@ -4876,11 +4932,11 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
       return base;
     if (!val_is(base, OP_SOME))
       return not_typed(m);
-    return make(m, VAL_OP, OP_SOME, 0, 1, transp_part(m, line, 0, phi, base->args[0]), NULL, NULL);
+    return make(m, VAL_OP, OP_SOME, 0, 1, transp_part(m, d, line, 0, phi, base->args[0]), NULL, NULL);
   case OP_LIST:
     if (neutral)
       break;
-    return transp_list(m, line, phi, base);
+    return transp_list(m, d, line, phi, base);
   case OP_FAMILY:
     /* Indexed fibres and sibling sorts need their own field lines. Keep
        the transport neutral until those reductions are implemented. */
@@ -4893,9 +4949,9 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
       return base;
     if (neutral)
       break;
-    return transp_family(m, line, phi, base);
+    return transp_family(m, d, line, phi, base);
   case OP_GLUE:
-    return transp_glue(m, line, phi, base);
+    return transp_glue(m, d, line, phi, base);
   case OP_INTERVAL:
   case OP_UNIT_VAL:
   case OP_FLAG_YES:
@@ -4937,6 +4993,7 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_KMAP_GET:
   case OP_KMAP_SET:
   case OP_TRANSP:
+  case OP_TRANSP_BACK:
   case OP_SYSTEM:
   case OP_HCOMP:
   case OP_FIN_ADD:
@@ -5133,23 +5190,25 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_BYTES_DOT_I16:
     return internal(m, "a transport along a line that is not a type");
   }
-  return transp_stuck(m, line, phi, base);
+  return transp_stuck(m, d, line, phi, base);
 }
 
 /* Rule 6: L(i) = Sigma (x : A i) (B i x). The base goes through its
-   projections, so a neutral base moves too. */
-static const Value *transp_sigma(Machine *m, const Value *line, const Value *phi, const Value *base) {
+   projections, so a neutral base moves too. The first part is the fill at
+   the end where D stops. */
+static const Value *transp_sigma(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base) {
   const Value *one[1];
   const Value *u;
   const Value *v;
   one[0] = base;
   u = reduce_part(m, OP_WITNESS, one, 1, OP_PACK, 0);
   v = reduce_part(m, OP_PAYLOAD, one, 1, OP_PACK, 1);
-  return make(m, VAL_OP, OP_PACK, 0, 2, sigma_up(m, line, phi, u, val_iend(m, 1)), transp(m, kan_closure(m, VAL_PLAM, CLOS_SIGMA_COD, 0, 3, line, phi, u), phi, v), NULL);
+  return make(m, VAL_OP, OP_PACK, 0, 2, sigma_dom_fill(m, d, line, phi, u, dir_source(m, dir_opp(d))), transport(m, d, kan_closure(m, VAL_PLAM, CLOS_SIGMA_COD, d, 3, line, phi, u), phi, v), NULL);
 }
 
-/* transp L phi a, the rules in order. */
-static const Value *transp(Machine *m, const Value *line, const Value *phi, const Value *base) {
+/* transp L phi a (FORWARD) and transpBack L phi a (BACK), the rules in
+   order. */
+static const Value *transport(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base) {
   const Value *face;
   const Value *head;
   if (line == NULL || phi == NULL || base == NULL || !spend(m, 1))
@@ -5167,11 +5226,11 @@ static const Value *transp(Machine *m, const Value *line, const Value *phi, cons
   case VAL_UNIV: /* rule 2 */
     return base;
   case VAL_OP: /* rules 3, 4, 8 */
-    return transp_data(m, head, line, face, base);
+    return transp_data(m, d, head, line, face, base);
   case VAL_PI: /* rule 5 */
-    return kan_closure(m, VAL_LAM, CLOS_TRANSP_PI, 0, 3, line, face, base);
+    return kan_closure(m, VAL_LAM, CLOS_TRANSP_PI, d, 3, line, face, base);
   case VAL_SIGMA: /* rule 6 */
-    return transp_sigma(m, line, face, base);
+    return transp_sigma(m, d, line, face, base);
   case VAL_NAT:
   case VAL_INT:
   case VAL_TEXT:
@@ -5181,7 +5240,7 @@ static const Value *transp(Machine *m, const Value *line, const Value *phi, cons
   case VAL_IVAL:
     return internal(m, "a transport along a line that is not a type");
   case VAL_PATHP: /* rule 7 */
-    return kan_closure(m, VAL_PLAM, CLOS_TRANSP_PATHP, 0, 3, line, face, base);
+    return kan_closure(m, VAL_PLAM, CLOS_TRANSP_PATHP, d, 3, line, face, base);
   case VAL_VAR:
   case VAL_APP:
   case VAL_STUCK:
@@ -5189,7 +5248,11 @@ static const Value *transp(Machine *m, const Value *line, const Value *phi, cons
     break;
   }
   /* Rule 9: a neutral line. */
-  return transp_stuck(m, line, face, base);
+  return transp_stuck(m, d, line, face, base);
+}
+
+static const Value *transp(Machine *m, const Value *line, const Value *phi, const Value *base) {
+  return transport(m, KAN_FORWARD, line, phi, base);
 }
 
 const Value *val_transp(Machine *m, const Value *line, const Value *phi, const Value *base) {
@@ -5421,12 +5484,14 @@ static const Value *hcomp_pathp_at(Machine *m, const Value *ty, const Value *phi
   return hcomp(m, at, ival_join(m, phi, ival_join(m, nj, j)), s, path_apply(m, base, j, a, b));
 }
 
-/* Rule 7 of transp at r: comp (fun i => L(i) at r) (phi \/ ~r \/ r)
+/* Rule 7 at r, D the direction of the transport and of the comp:
+   comp_D (fun i => L(i) at r) (phi \/ ~r \/ r)
    [phi -> p0 @ r, ~r -> the i0 end of L(i), r -> the i1 end of L(i)]
-   (p0 @ r). */
-static const Value *transp_pathp_at(Machine *m, const Value *line, const Value *phi, const Value *base, const Value *r) {
-  const Value *t = line_former(m, line_at(m, line, val_iend(m, 0)), VAL_PATHP);
-  const Value *end = line_former(m, line_at(m, line, val_iend(m, 1)), VAL_PATHP);
+   (p0 @ r). The type of p0 is L at the source end of D. The ival_neg makes
+   a key of the system, not a point of a line. */
+static const Value *transp_pathp_at(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base, const Value *r) {
+  const Value *t = line_former(m, line_at(m, line, dir_source(m, d)), VAL_PATHP);
+  const Value *end = line_former(m, line_at(m, line, dir_source(m, dir_opp(d))), VAL_PATHP);
   const Value *at = end == NULL ? NULL : closure_apply(m, end, r);
   const Value *nr = ival_neg(m, r);
   const Value *p = t == NULL ? NULL : path_apply(m, base, r, t->args[0], t->args[1]);
@@ -5435,9 +5500,9 @@ static const Value *transp_pathp_at(Machine *m, const Value *line, const Value *
   if (at == NULL)
     return NULL;
   if (at->kind == VAL_UNIV)
-    return path_apply(m, transp_stuck(m, line, phi, base), r, end->args[0], end->args[1]);
+    return path_apply(m, transp_stuck(m, d, line, phi, base), r, end->args[0], end->args[1]);
   s = sys_add(m, sys_add(m, sys_add(m, empty, phi, constant_line(m, p)), nr, kan_closure(m, VAL_PLAM, CLOS_PATHP_END, 0, 1, line, NULL, NULL)), r, kan_closure(m, VAL_PLAM, CLOS_PATHP_END, 1, 1, line, NULL, NULL));
-  return comp(m, kan_closure(m, VAL_PLAM, CLOS_PATHP_LINE, 0, 2, line, r, NULL), ival_join(m, phi, ival_join(m, nr, r)), s, p);
+  return comp_dir(m, d, kan_closure(m, VAL_PLAM, CLOS_PATHP_LINE, 0, 2, line, r, NULL), ival_join(m, phi, ival_join(m, nr, r)), s, p);
 }
 
 /* hfill A phi sys u0 r = hcomp A (phi \/ ~r) [j |-> sys (r /\ j),
@@ -5447,10 +5512,39 @@ static const Value *hfill(Machine *m, const Value *ty, const Value *phi, const V
   return hcomp(m, ty, ival_join(m, phi, nr), sys_add(m, sys_map(m, sys, CLOS_SYS_MEET, 0, 1, r, NULL, NULL), nr, constant_line(m, base)), base);
 }
 
-/* comp L phi sys u0 = hcomp L(i1) phi [i |-> transp (fun j => L (i \/ j))
-   i (sys i)] (transp L i0 u0). */
+/* The tube TUBE of a comp in direction BACK along L, at r:
+   pathSym (L i0) (w i0) (w i1) w @ r, where
+   w i = transpBack (fun k => L (i /\ k)) (~i) (TUBE i) is in L(i0).
+   The hcomp starts at i0 and TUBE starts at i1, so w is turned. The end i1
+   has a rule: there the hcomp of pathSym is its true branch w i0. The rule
+   comes before w i1, which is a full transport of TUBE i1. In U the hcomp
+   makes a Glue, so there i1 also goes through pathSym. */
+static const Value *comp_turn(Machine *m, const Value *tube, const Value *line, const Value *r) {
+  const Value *w = kan_closure(m, VAL_PLAM, CLOS_COMP_BRANCH, KAN_BACK, 2, tube, line, NULL);
+  const Value *w0 = w == NULL ? NULL : line_at(m, w, val_iend(m, 0));
+  const Value *l0 = line_at(m, line, val_iend(m, 0));
+  const Value *w1;
+  const Value *p;
+  if (r == NULL || w0 == NULL || l0 == NULL)
+    return NULL;
+  if (ival_is_end(r, 1) && l0->kind != VAL_UNIV)
+    return w0;
+  w1 = line_at(m, w, val_iend(m, 1));
+  if (w1 == NULL)
+    return NULL;
+  p = apply_value(m, apply_value(m, apply_value(m, apply_value(m, domain_def(m, "pathSym"), l0), w0), w1), w);
+  return p == NULL ? NULL : path_apply(m, p, r, w1, w0);
+}
+
+/* comp_D L phi sys u = hcomp L(t) phi [tubes] (T_D L i0 u), with t the
+   target end of D and T_D the transport in direction D. A tube forward is
+   i |-> transp (fun j => L (i \/ j)) i (sys i), back it is comp_turn. */
+static const Value *comp_dir(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *sys, const Value *base) {
+  return hcomp(m, line_at(m, line, dir_source(m, dir_opp(d))), phi, sys_map(m, sys, d == KAN_FORWARD ? CLOS_COMP_BRANCH : CLOS_COMP_TURN, 0, 1, line, NULL, NULL), transport(m, d, line, val_iend(m, 0), base));
+}
+
 static const Value *comp(Machine *m, const Value *line, const Value *phi, const Value *sys, const Value *base) {
-  return hcomp(m, line_at(m, line, val_iend(m, 1)), phi, sys_map(m, sys, CLOS_COMP_BRANCH, 0, 1, line, NULL, NULL), transp(m, line, val_iend(m, 0), base));
+  return comp_dir(m, KAN_FORWARD, line, phi, sys, base);
 }
 
 /* hcomp A phi sys u0, the rules in order. */
@@ -5858,9 +5952,9 @@ static const Value *fiber_type(Machine *m, const Value *t, const Value *a, const
 }
 
 /* hcomp in the universe (S3c item 12, CCHM): hcomp (Type 0) psi [k -> A j]
-   A0 = Glue A0 psi [k -> pack (A i1) e], with e = lineToEquiv (fun j => A
-   (~j)) = transp (fun j => Equiv (A i1) (A (~j))) i0 (idEquiv (A i1)). A
-   key that is i0 has no branch. */
+   A0 = Glue A0 psi [k -> pack (A i1) e], with e = transpBack (fun j =>
+   Equiv (A i1) (A j)) i0 (idEquiv (A i1)), from the end of the tube to its
+   base (Dedekind D2: no reversed line). A key that is i0 has no branch. */
 static const Value *hcomp_univ(Machine *m, const Value *phi, const Value *sys, const Value *base) {
   const Value **sg;
   const Value *t1;
@@ -5874,7 +5968,7 @@ static const Value *hcomp_univ(Machine *m, const Value *phi, const Value *sys, c
   for (k = 0; k + 1u < sys->argc; k += 2u)
     if (!ival_is_end(face_norm(m, sys->args[k]), 0)) {
       t1 = closure_apply(m, sys->args[k + 1u], val_iend(m, 1));
-      e = t1 == NULL ? NULL : transp(m, kan_closure(m, VAL_PLAM, CLOS_EQUIV_LINE, 0, 2, sys->args[k + 1u], t1, NULL), val_iend(m, 0), apply_value(m, domain_def(m, "idEquiv"), t1));
+      e = t1 == NULL ? NULL : transport(m, KAN_BACK, kan_closure(m, VAL_PLAM, CLOS_EQUIV_LINE, 0, 2, sys->args[k + 1u], t1, NULL), val_iend(m, 0), apply_value(m, domain_def(m, "idEquiv"), t1));
       sg[n] = sys->args[k];
       sg[n + 1u] = e == NULL ? NULL : constant_line(m, make(m, VAL_OP, OP_PACK, 0, 2, t1, e, NULL));
       if (sg[n + 1u] == NULL)
@@ -5892,9 +5986,9 @@ static const Value *hcomp_univ(Machine *m, const Value *phi, const Value *sys, c
 /* transp L psi u0 with L(i) = Glue (A i) (phi i) sys(i). Branch k has the
    key key_k and delta_k = forall i. key_k. The result is glue [key_l(i1)
    -> t1_l] a1, with t1_l and w_l from the fiber extension of branch l at
-   i1, and a1 = hcomp (A i1) (phi i1 \/ psi) [key_l(i1) -> w_l @ ~j, psi ->
-   a1'] a1'. */
-static const Value *transp_glue(Machine *m, const Value *line, const Value *psi, const Value *u0) {
+   i1, and a1 = hcomp (A i1) (phi i1 \/ psi) [key_l(i1) -> w_l @ j, psi ->
+   a1'] a1'. The fiber path w_l goes from a1' to witness e_l t1_l. */
+static const Value *transp_glue(Machine *m, KanDir d, const Value *line, const Value *psi, const Value *u0) {
   const Value *fv = fresh_ivar(m);
   const Value *gf;
   const Value *g0;
@@ -5931,8 +6025,9 @@ static const Value *transp_glue(Machine *m, const Value *line, const Value *psi,
     return NULL;
   level = fv->conj[0].lits[0] >> 1u;
   gf = glue_at(m, line, fv);
-  g0 = gf == NULL ? NULL : glue_at(m, line, val_iend(m, 0));
-  g1 = g0 == NULL ? NULL : glue_at(m, line, val_iend(m, 1));
+  /* g0 is the Glue type at the source end of D, g1 at the target end. */
+  g0 = gf == NULL ? NULL : glue_at(m, line, dir_source(m, d));
+  g1 = g0 == NULL ? NULL : glue_at(m, line, dir_source(m, dir_opp(d)));
   if (g1 == NULL)
     return NULL;
   gs = gf->args[2];
@@ -5941,7 +6036,7 @@ static const Value *transp_glue(Machine *m, const Value *line, const Value *psi,
   sg = arena_alloc(m->arena, ((size_t)s1->argc + 1u) * sizeof *sg);
   if (dks == NULL || sg == NULL)
     return oom(m);
-  /* a0 = unglue u0 at i0. */
+  /* a0 = unglue u0 at the source end. */
   ua[0] = g0->args[0];
   ua[1] = g0->args[1];
   ua[2] = g0->args[2];
@@ -5957,14 +6052,16 @@ static const Value *transp_glue(Machine *m, const Value *line, const Value *psi,
       return NULL;
     delta = face_join(m, delta, dks[k]);
     if (!ival_is_end(dks[k], 0))
-      sys_a = sys_add(m, sys_a, dks[k], kan_closure4(m, VAL_PLAM, CLOS_GLUE_FILL, level, 4, line, gs->args[k], psi, glue_restrict(m, u0, dks[k])));
+      sys_a = sys_add(m, sys_a, dks[k], kan_closure(m, VAL_PLAM, CLOS_GLUE_FILL, d, 3, kan_closure(m, VAL_PLAM, CLOS_GLUE_T, level, 2, line, gs->args[k], NULL), psi, glue_restrict(m, u0, dks[k])));
   }
   cover = face_join(m, psi, delta);
-  a1p = comp(m, kan_closure(m, VAL_PLAM, CLOS_GLUE_BASE, 0, 1, line, NULL, NULL), cover, sys_a, a0);
+  a1p = comp_dir(m, d, kan_closure(m, VAL_PLAM, CLOS_GLUE_BASE, 0, 1, line, NULL, NULL), cover, sys_a, a0);
   if (a1p == NULL || cover == NULL)
     return NULL;
   refl = constant_line(m, a1p);
-  /* One fiber extension for each branch l at i1. */
+  /* One fiber extension for each branch l at the target end. The fiber does
+     not go along the line, so its hcomp and the last hcomp are forward for
+     each D. */
   sys_r = sys_add(m, empty, psi, refl);
   for (l = 0; l + 1u < s1->argc; l += 2u) {
     b = line_at(m, s1->args[l + 1u], val_iend(m, 1));
@@ -5976,12 +6073,12 @@ static const Value *transp_glue(Machine *m, const Value *line, const Value *psi,
     sys_f = sys_add(m, empty, psi, kan_closure(m, VAL_PLAM, CLOS_CONTR_AT, 0, 3, contr, make(m, VAL_OP, OP_PACK, 0, 2, glue_restrict(m, u0, face_meet(m, psi, s1->args[l])), refl, NULL), center));
     for (k = 0; k + 1u < gs->argc; k += 2u)
       if (!ival_is_end(dks[k], 0)) {
-        fill = transp(m, kan_closure(m, VAL_PLAM, CLOS_GLUE_T, level, 3, line, gs->args[k], val_iend(m, 1)), psi, glue_restrict(m, u0, dks[k]));
+        fill = transport(m, d, kan_closure(m, VAL_PLAM, CLOS_GLUE_T, level, 2, line, gs->args[k], NULL), psi, glue_restrict(m, u0, dks[k]));
         sys_f = sys_add(m, sys_f, dks[k], kan_closure(m, VAL_PLAM, CLOS_CONTR_AT, 0, 3, contr, make(m, VAL_OP, OP_PACK, 0, 2, fill, refl, NULL), center));
       }
     ext = hcomp(m, fiber_type(m, sigma_part(m, b, 0), g1->args[0], f, a1p), cover, sys_f, center);
     t1 = sigma_part(m, ext, 0);
-    sys_r = sys_add(m, sys_r, s1->args[l], kan_closure(m, VAL_PLAM, CLOS_PATH_REV, 0, 3, sigma_part(m, ext, 1), apply_value(m, f, t1), a1p));
+    sys_r = sys_add(m, sys_r, s1->args[l], kan_closure(m, VAL_PLAM, CLOS_PATH_AT, 0, 3, sigma_part(m, ext, 1), a1p, apply_value(m, f, t1)));
     sg[l] = s1->args[l];
     sg[l + 1u] = constant_line(m, t1);
     if (sg[l + 1u] == NULL || sys_r == NULL)
@@ -6184,6 +6281,8 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return reduce_proj(m, inst, field, a, n);
   case OP_TRANSP:
     return transp(m, a[0], a[1], a[2]);
+  case OP_TRANSP_BACK:
+    return transport(m, KAN_BACK, a[0], a[1], a[2]);
   case OP_HCOMP:
     return hcomp(m, a[0], a[1], a[2], a[3]);
   case OP_GLUE:

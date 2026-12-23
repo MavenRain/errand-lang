@@ -3131,7 +3131,7 @@ if [ "$s7u7_mcp_rc" -ne 0 ] || [ -s "$tmp/s7u7.err" ] || [ "$s7u7_mcp_line" != "
 fi
 
 # S8 U4: fmt (errand-lang S8). fmttool unit under TinyCC and under clang
-# UBSan/ASan, the fmttool fixed sets, the byte fixed point of the 34 examples,
+# UBSan/ASan, the fmttool fixed sets, the byte fixed point of the 43 examples,
 # the same Core hashes before and after fmt, and the `langc fmt` CLI contract.
 s8u4_ok=0
 s8u4_total=0
@@ -3193,7 +3193,7 @@ s8u4_row "fmttool unit (sanitizer)" 0 "fmttool unit: ok" empty "$tmp/fmttool.san
 # second format gives the same bytes. A file that does not parse is skipped.
 s8u4_tests=$(rg --files -g '*.lang' test | rg -v '^test/tokens/' | sort)
 for s8u4_tool in build/fmttool "$tmp/fmttool.san"; do
-  s8u4_row "fixed examples ($s8u4_tool)" 0 "34 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/*.lang
+  s8u4_row "fixed examples ($s8u4_tool)" 0 "43 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/*.lang
   s8u4_row "fixed seed ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/seed/inventory.lang
   s8u4_row "fixed domain ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain domain/domain.lang
   s8u4_row "fixed test ($s8u4_tool)" 0 "360 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
@@ -3256,13 +3256,13 @@ s8u4_row "usage --db" 2 empty "langc: USAGE:" build/langc --db "$tmp/s8u4-x.db" 
 s8u4_row "usage --db makes no file" 0 empty empty test ! -e "$tmp/s8u4-x.db"
 s8u4_row "usage --engine" 2 empty "langc: USAGE:" build/langc --engine eval fmt "$s8u4_f"
 
-s8u4_want=176
+s8u4_want=212
 echo "fmt (S8 U4): $s8u4_ok/$s8u4_total checks passed"
 [ "$s8u4_total" -eq "$s8u4_want" ] && [ "$s8u4_ok" -eq "$s8u4_want" ] || { echo "FAIL fmt: want ${s8u4_want}/${s8u4_want}, got $s8u4_ok/$s8u4_total"; fail=$((fail + 1)); }
 
 # S8 U5: check --json (errand-lang S8, Q-S8-4 to Q-S8-8 (a), docs/CHECK-JSON.md).
 # checkjsontool unit under TinyCC and clang UBSan/ASan, source-derived hint
-# table coverage, schema rows for ok/lex/parse/check/IO, 34 examples + Entry/
+# table coverage, schema rows for ok/lex/parse/check/IO, 43 examples + Entry/
 # Serve parity, plain text and stderr byte parity, and CLI usage rows.
 s8u5_ok=0
 s8u5_total=0
@@ -3398,7 +3398,7 @@ if [ -s "$tmp/s8u5-tbl.codes" ] && [ -z "$s8u5_extra" ]; then
 else
   s8u5_fail "coverage extra" "hint rows without source code: $s8u5_extra"
 fi
-s8u5_ht_want=71fc746ae4aaddd99e34ac84b7251d3e4cc394ebd109877e9ccec7491d6c3a98
+s8u5_ht_want=6c17a900c192fa56e20b0377eee25f83c3d34cbc086e0febd868dc4a374a55e5
 s8u5_ht_rc=0
 build/checkjsontool hints-table >"$tmp/s8u5-hints.tsv" 2>"$tmp/s8u5-hints.err" || s8u5_ht_rc=$?
 s8u5_ht_got=$(shasum -a 256 <"$tmp/s8u5-hints.tsv" | cut -c1-64)
@@ -3429,19 +3429,19 @@ printf 'def dup : Nat := 1\n\ndef dup : Nat := 2\n' >"$tmp/s8u5-dup.lang"
 dd if=/dev/zero bs=1048577 count=1 2>/dev/null | tr '\000' ' ' >"$tmp/s8u5-big.lang"
 
 s8u5_json "ok empty" 0 exact \
-  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":0,"typed":0,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":0,"typed":0,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[]}' \
   empty build/langc check --json "$tmp/s8u5-empty.lang"
 s8u5_json "ok guest simple" 0 exact \
-  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[]}' \
   empty build/langc check --json "$tmp/s8u5-ok.lang"
 s8u5_json "ok entries and serve" 0 exact \
-  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":2182821122},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":2182825090}],"diagnostics":[]}' \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":2182821122},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":2182825090}],"diagnostics":[]}' \
   empty build/langc check --json "$tmp/s8u5-entries.lang"
 s8u5_json "ok entry cleanup cap" 0 exact \
-  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":1,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"capEntry","budget":128,"cleanup":256,"statecap":null,"peak":2182821122}],"diagnostics":[]}' \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":1,"typed":1,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[{"kind":"entry","name":"capEntry","budget":128,"cleanup":256,"statecap":null,"peak":2182821122}],"diagnostics":[]}' \
   empty build/langc check --json "$tmp/s8u5-cap.lang"
 s8u5_json "ok kit" 0 exact \
-  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":8,"typed":8,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":8,"typed":8,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[]}' \
   empty build/langc --kit check --json examples/functions.lang
 s8u5_json "refuse lex char" 1 exact \
   "{\"schema\":\"errand-check-v1\",\"ok\":false,\"counts\":{\"parsed\":0,\"typed\":0,\"laws\":0,\"domain\":{\"defs\":0,\"laws\":0}},\"entries\":[],\"diagnostics\":[{\"code\":\"LEX_CHAR\",\"def\":\"\",\"line\":2,\"col\":16,\"message\":\"$tmp/s8u5-lex-char.lang:2:16: unexpected byte 0x3f\",\"hint\":\"Remove the unexpected character or separate the number literal from the following identifier.\"}]}" \
@@ -3465,16 +3465,16 @@ s8u5_json "refuse parse depth" 1 sub \
   '"code":"PARSE_DEPTH","def":"d","line":1,' \
   "langc: PARSE_DEPTH: d:" build/langc check --json "$tmp/s8u5-parse-depth.lang"
 s8u5_json "refuse check rec" 1 exact \
-  '{"schema":"errand-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_REC","def":"loop","line":1,"col":1,"message":"def rec is refused (rule R3); use fold or unfold","hint":"Remove rec and rewrite the loop with structural fold or guarded unfold."}]}' \
+  '{"schema":"errand-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_REC","def":"loop","line":1,"col":1,"message":"def rec is refused (rule R3); use fold or unfold","hint":"Remove rec and rewrite the loop with structural fold or guarded unfold."}]}' \
   "langc: REFUSE_REC: loop:" build/langc check --json test/check/rec.lang
 s8u5_json "refuse check prefix" 1 sub \
-  '"counts":{"parsed":3,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"TYPE_MISMATCH","def":"bad","line":4,"col":1,' \
+  '"counts":{"parsed":3,"typed":2,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[{"code":"TYPE_MISMATCH","def":"bad","line":4,"col":1,' \
   "langc: TYPE_MISMATCH: bad:" build/langc check --json "$tmp/s8u5-prefix.lang"
 s8u5_json "refuse check dup name" 1 sub \
-  '"counts":{"parsed":2,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_NAME","def":"dup","line":3,"col":1,' \
+  '"counts":{"parsed":2,"typed":1,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_NAME","def":"dup","line":3,"col":1,' \
   "langc: REFUSE_NAME: dup:" build/langc check --json "$tmp/s8u5-dup.lang"
 s8u5_json "refuse check guest kit" 1 sub \
-  '"counts":{"parsed":8,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_KIT","def":"next","line":3,"col":1,' \
+  '"counts":{"parsed":8,"typed":1,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_KIT","def":"next","line":3,"col":1,' \
   "langc: REFUSE_KIT: next:" build/langc check --json examples/functions.lang
 s8u5_json "fault io missing" 2 exact \
   "{\"schema\":\"errand-check-v1\",\"ok\":false,\"counts\":{\"parsed\":0,\"typed\":0,\"laws\":0,\"domain\":{\"defs\":0,\"laws\":0}},\"entries\":[],\"diagnostics\":[{\"code\":\"IO\",\"def\":\"\",\"line\":null,\"col\":null,\"message\":\"cannot open $tmp/s8u5-none.lang\",\"hint\":\"Verify that the file path exists and is readable.\"}]}" \
@@ -3486,7 +3486,7 @@ s8u5_json "fault io escaping" 2 sub \
   '\"q\"\\s.lang' \
   "langc: IO: -:" build/langc check --json "$tmp/no-such-\"q\"\\s.lang"
 
-# All 34 examples plus multi-Entry (test/run/fs.lang) and multi-Serve
+# All 43 examples plus multi-Entry (test/run/fs.lang) and multi-Serve
 # (test/run/serve.lang): valid schema and exact entries parity with text check.
 s8u5_check_entries_parity() {
   s8u5_p_prog=$1
@@ -3602,7 +3602,7 @@ s8u5_row "usage json on eval" 2 empty "langc: USAGE:" build/langc eval --json "$
 s8u5_row "usage json on add" 2 empty "langc: USAGE:" build/langc add --json "$s8u5_f"
 s8u5_row "usage native on check json" 2 empty "langc: USAGE:" build/langc --engine native check --json "$s8u5_f"
 
-s8u5_want=83
+s8u5_want=92
 echo "check --json (S8 U5): $s8u5_ok/$s8u5_total checks passed"
 [ "$s8u5_total" -eq "$s8u5_want" ] && [ "$s8u5_ok" -eq "$s8u5_want" ] || { echo "FAIL check-json: want ${s8u5_want}/${s8u5_want}, got $s8u5_ok/$s8u5_total"; fail=$((fail + 1)); }
 

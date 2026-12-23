@@ -619,6 +619,7 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_SYSTEM:
     return give(l, out, 0);
   case OP_TRANSP:
+  case OP_TRANSP_BACK:
   case OP_HCOMP:
     return internal(l, "a stuck cubical operation");
   case OP_FLAG_YES:
@@ -1420,6 +1421,7 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_SYSTEM:
     return internal(l, "a stuck canonical value");
   case OP_TRANSP:
+  case OP_TRANSP_BACK:
   case OP_HCOMP:
     return internal(l, "a stuck cubical operation");
   case OP_FIRST:

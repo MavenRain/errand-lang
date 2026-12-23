@@ -59,11 +59,11 @@ TCC_LIB ?= $(TCC_HOME)/lib/libtcc-tiny.a
 TCC_INPUTS = $(TCC_LIB) $(TCC_HOME)/include/libtcc.h Makefile
 TCC_FLAGS = -I"$(TCC_HOME)/include" -DTCC_LIB_DIR='"$(TCC_HOME)/lib/tcc"'
 
-.PHONY: build check check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins ports-diff
+.PHONY: build check check-required check-clang check-bearssl-nm check-rt-nm clean probe-sqlite probe-libtcc probe-hash probe-tls probes tokens-twins ports-diff
 
 build: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool build/dbtool build/mcptool build/servicetool build/mcp.tcc.o build/fmttool build/fmt.tcc.o build/checkjsontool build/check_json.tcc.o build/toktool $(RT_LIB) $(RT_FAULT_LIB)
 
-build/domain.c: domain/domain.lang gen/embed.c
+build/domain.c: domain/domain.lang gen/embed.c Makefile
 	mkdir -p build
 	$(TCC) -run gen/embed.c domain/domain.lang build/domain.c
 
@@ -72,9 +72,17 @@ $(TCC_LIB):
 	$(error Missing $@. See README.md for the TinyCC archive build or set TCC_LIB)
 endif
 
+# A wildcard drops removed headers. Keep its expansion from the last
+# successful link so make -q also notices additions with old timestamps.
+LANGC_HEADERS := headers $(sort $(HEADERS))
+ifneq ($(LANGC_HEADERS),$(shell cat build/langc.headers 2>/dev/null))
+.PHONY: build/langc
+endif
+
 build/langc: $(SRC) $(DB) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB) $(TCC_INPUTS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc -o build/langc $(SRC) $(DB) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB) "$(TCC_LIB)"
+	@printf '%s\n' '$(subst ','"'"',$(LANGC_HEADERS))' > $@.headers
 
 # The same source list with the fault shim (design section 6.1). Only this
 # binary reads ERRAND_FAULT.
@@ -162,7 +170,7 @@ build/dbtool: $(DB_TOOL) $(HEADERS) build/domain.c build/probe/sqlite3.o $(BEARS
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ivendor/bearssl/inc -o build/dbtool $(DB_TOOL) build/domain.c build/probe/sqlite3.o $(BEARSSL_RUN_LIB)
 
-build/probe/sqlite3.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h
+build/probe/sqlite3.o: vendor/sqlite/sqlite3.c vendor/sqlite/sqlite3.h Makefile
 	mkdir -p build/probe
 	$(TCC) $(SQLITE_FLAGS) -c -o build/probe/sqlite3.o vendor/sqlite/sqlite3.c
 
@@ -188,14 +196,26 @@ build/probe/libbearssl.a: $(BEARSSL_OBJ)
 	rm -f build/probe/libbearssl.a
 	$(TCC) -ar rcs build/probe/libbearssl.a $(BEARSSL_OBJ)
 
-build/bearssl-run/%.o: vendor/bearssl/src/%.c $(BEARSSL_HDR)
+# A different source set must recreate the archive. A different header
+# set must recompile its members as well, even after a header disappears.
+BEARSSL_INPUTS := bearssl $(sort $(BEARSSL_SRC) $(BEARSSL_HDR))
+ifneq ($(BEARSSL_INPUTS),$(shell cat $(BEARSSL_RUN_LIB).inputs 2>/dev/null))
+.PHONY: bearssl-inputs-changed
+# A partial rebuild can change objects without reaching the archive recipe.
+bearssl-inputs-changed:
+	@rm -f $(BEARSSL_RUN_LIB).inputs
+$(BEARSSL_RUN_OBJ) $(BEARSSL_RUN_LIB): bearssl-inputs-changed
+endif
+
+build/bearssl-run/%.o: vendor/bearssl/src/%.c $(BEARSSL_HDR) Makefile
 	@mkdir -p $(dir $@)
 	@$(TCC) -std=c99 -Wall -Werror $(BEARSSL_RUN_FLAGS) -Ivendor/bearssl/inc -Ivendor/bearssl/src -c -o $@ $<
 
-$(BEARSSL_RUN_LIB): $(BEARSSL_RUN_OBJ)
+$(BEARSSL_RUN_LIB): $(BEARSSL_RUN_OBJ) Makefile
 	mkdir -p build/bearssl-run
 	rm -f $(BEARSSL_RUN_LIB)
 	$(TCC) -ar rcs $(BEARSSL_RUN_LIB) $(BEARSSL_RUN_OBJ)
+	@printf '%s\n' '$(subst ','"'"',$(BEARSSL_INPUTS))' > $@.inputs
 
 build/bearssl-cc/%.o: vendor/bearssl/src/%.c $(BEARSSL_HDR)
 	@mkdir -p $(dir $@)
@@ -394,6 +414,12 @@ check: build/langc build/langc-fault build/fronttool build/pathtool build/ubtool
 	sh test/review.sh
 	build/fronttool
 	build/pathtool
+	@-$(if $(shell /usr/bin/which ../warrant-gate/build/warrant-advisory),\
+		../warrant-gate/build/warrant-advisory errand,\
+		echo 'WARNING Warrant errand advisory UNAVAILABLE (build ../warrant-gate first).')
+
+check-required: check
+	@build/langc run ../warrant-gate/required.lang enforce errand
 
 tokens-twins: build/langc
 	sh test/tokens-twins.sh

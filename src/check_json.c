@@ -81,7 +81,7 @@ static const HintRow HINT_TABLE[] = {
   {"SERVE_FORM", "Write the Serve definition as serveOf BUDGET FUEL (frameLines CAP | frameChunks CAP) STATECAP SEED HANDLER with Nat numerals."},
   {"SYSTEM_COVER", "Add system branches so the join of the face keys covers the required face."},
   {"SYSTEM_OVERLAP", "Make overlapping system branches agree wherever their face keys both hold."},
-  {"TRANSP_LINE", "Ensure the type line passed to transp is constant on the face where phi holds."},
+  {"TRANSP_LINE", "Ensure the type line passed to transp or transpBack is constant on the face where phi holds."},
   {"TYPE_ARITY", "Pass the exact number of arguments required by the primitive or constructor."},
   {"TYPE_INFER", "Add an explicit type annotation so the bidirectional checker can infer the term type."},
   {"TYPE_MISMATCH", "Change the term or its declared type annotation so both normalize to the same type."},

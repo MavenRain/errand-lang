@@ -224,7 +224,7 @@ seeds from the tcc-wasm column of the realization matrix.
 | F15 | PARTIAL: only the domain file declares a family (kit rule R1); a family can have indices, and each constructor gives its result index (`family Pos : Size -> Type 0`); the index erases at lowering | Base types and `Script` are core in C or domain families; a domain family can have strict W-type function fields (RULED Q-S2-1; section 3.3) | none (O14 RULED) |
 | F6 | DONE in Value-model C99 (Q-S6-6 (a): folds and unfold compile to loops with an arena post-order stack for trees and mutual blocks); first-order IR (`langc ir`, 2-arg `langc build`) still refuses a run-time tree with `REFUSE_RUNTIME_TREE` | `Script` trees run natively in `langc run` and `langc build` (`scriptBind` is C op `OP_SCRIPT_BIND`, Q-S5-9 (a)); pure folds compile to loops with static C stack depth (E-9) | none (O14 RULED) |
 | F9 | DONE in Value-model C99 (Q-S6-1 (a): defunctionalized closures with one `apply` switch, no function pointers); first-order IR (`langc ir`, 2-arg `langc build`) still refuses a run-time closure with `REFUSE_RUNTIME_CLOSURE` | `Script` continuations (`Resp c -> Script A`) and W-type function fields check, fold, eliminate and run natively in `langc eval`, `langc run` and single-entry `langc build`; `langc ir` and 2-arg `langc build` keep `REFUSE_RUNTIME_CLOSURE` (Q-S2-1, Q-S6-9 (a)) | none (O18 RULED) |
-| F12, F13 | DONE on `Path`: the S2 kernel has `I`, `Path`, `PathP`, `hcomp`, `transp` and `Glue`; `Path` replaces `Eq` (RULED Q-S2-3) | `refl`, `sym`, `cong` and `funExt` are builtins; `trans` and `transport` are guest definitions of `domain/domain.lang`; a path erases at lowering and a residual Kan operation on run-time data gives `NATIVE_REFUSE_KAN` (Q-S6-11 (a)) | none (O19 RULED) |
+| F12, F13 | DONE on `Path`: the S2 kernel has `I`, `Path`, `PathP`, `hcomp`, `transp` and `Glue`, and D2 adds `transpBack` (section 3.1); `Path` replaces `Eq` (RULED Q-S2-3) | `refl`, `sym`, `cong` and `funExt` are builtins; `trans` and `transport` are guest definitions of `domain/domain.lang`; a path erases at lowering and a residual Kan operation on run-time data gives `NATIVE_REFUSE_KAN` (Q-S6-11 (a)) | none (O19 RULED) |
 
 PLAN R4 reads the formers as cell monads and their duals (`docs/PLAN.md`
 section 3). Q-S1-3 (b) extends cell families beyond first-order
@@ -245,6 +245,50 @@ The three fixes:
    expected component type when the argument has no inferable type.
 3. `either` and `option` check a scrutinee that has no inferable type
    against the domains of the two branches (`examples/s4-elab.lang`).
+
+#### Transport from `i1` to `i0` (D2)
+
+`transp L phi x` goes from `i0` to `i1`. `transpBack L phi x` goes from `i1`
+to `i0`. It is a builtin, and a guest file can use it like `transp`.
+
+- `L : I -> Type` is the line, and `x` has the type `L i1`. The result has the
+  type `L i0`.
+- The line must be constant where `phi` holds. There the result is `x`. The
+  checker makes the same checks as for `transp`, with the two ends exchanged.
+- If a type former has no rule for the line, `transpBack` stays stuck. Fix 1
+  above also applies to `transpBack`.
+
+The kernel has one set of rules for the two directions. No transport rule
+reverses a line: a reversed variable occurs only in a face. The builtin `sym`
+and a `~` in a program can still reverse a path.
+
+| Type former | Result of `transpBack` |
+|---|---|
+| `Pi` | The argument goes forward with `transp`, and the function result goes back. |
+| `Sigma` | The first part goes back. The second part goes back along its type at the fill of the first part. |
+| `Prod`, `Sum`, `Option`, `List` | The constructor stays the same, and each part goes back. |
+| A family with parameters | For a supported constructor, the point fields go back and the interval fields stay fixed. Each dependent field uses the fills of its predecessors. |
+| `Path`, `PathP` | Each point goes back by composition. The ends are the ends of the type at `i0`. At a universe the interior stays stuck. |
+| `Glue` | The base goes back. The equivalence at `i0` then gives the part on the face. |
+| A base type such as `Nat` or `Text`, or a universe | The value stays the same, as with `transp`. |
+
+Outside the face, both transports stay stuck on indexed families and
+mutually defined families. Other families with no parameters return the
+input. For a family with parameters, a path constructor reduces only when
+its boundary branches select recursive fields. A formal `hcomp` transports
+its tubes and base.
+
+A constant line can still have an abstract type. For a variable
+`A : Type 0` and `x : A`, `transpBack (fun (_ : I) => A) i0 x` stays stuck.
+At `i1` in place of `i0`, the face rule returns `x`.
+
+The fill of `transpBack` at `r` is
+`transpBack (fun j => L (r \/ j)) (phi \/ r) x`. At `r = i1` it is `x`, and at
+`r = i0` it is `transpBack L phi x`.
+
+`hcomp` in a universe uses `transpBack` to make an equivalence from each tube
+`A`. It moves `idEquiv (A i1)` from `i1` to `i0` along the line
+`fun j => Equiv (A i1) (A j)`.
 
 ### 3.2 R1 checker (S2)
 
@@ -294,8 +338,8 @@ the branching through `B` can be infinite.
 
 The induction hypothesis of a function field `f` is
 `(b1 : B1) -> ... -> (bn : Bn) -> P idx (f b1 .. bn)`. `fold`, `elim`,
-conversion with Pi eta, `transp` and `hcomp` work on these families in the
-checker and in `langc eval` (`examples/wtype.lang`,
+conversion with Pi eta, `transp`, `transpBack` and `hcomp` work on these
+families in the checker and in `langc eval` (`examples/wtype.lang`,
 `examples/wtype-kit.lang`). `langc ir` and `langc build` refuse a family
 that has a function field with `REFUSE_RUNTIME_CLOSURE` (HOST-LIMIT) until
 S6 gives closures. The `Script` continuation `Resp c -> Script A` of S5

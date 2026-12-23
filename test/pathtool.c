@@ -4,6 +4,7 @@
  * (582ecef) onto this kit's harness shape (test/fronttool.c): the source is
  * parsed as a domain, so a row that needs a family or a domain definition
  * carries it in a prelude that both programs share. */
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -30,14 +31,21 @@ static const char PARAM_HIT[] =
   "family ParamHit (a : Trunc1 Nat) := paramPoint (paramValue : Trunc1 Nat) |\n"
   "  paramLoop (i : I) [ ~i -> paramPoint a a, i -> paramPoint a a ]\n";
 
+/* pathSym of the domain library. The rules of transpBack at a line of paths
+   and at a Glue line take it by name, and pathtool has no domain, so a
+   prelude gives it. */
+#define PATH_SYM \
+  "def pathSym : (A : Type 0) -> (x : A) -> (y : A) -> Path A x y -> Path A y x := fun (A : Type 0) => fun (x : A) => fun (y : A) => fun (p : Path A x y) => " \
+  "fun (i : I) => hcomp A (~i \\/ i) (fun (j : I) => [ ~i -> p @ j, i -> x ]) x\n"
 /* The domain defs that the Glue rows use (S5, coin-lang 91d7091): the
    tool embeds no domain, so the rows take them as a prelude. */
 static const char EQUIV[] =
   TRANSPORT_DEF
+  PATH_SYM
   "def isContr : (A : Type 0) -> Type 0 :=\n"
   "  fun (A : Type 0) => Sigma (c : A) ((x : A) -> Path A c x)\n"
   "def fiber : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (y : B) -> Type 0 :=\n"
-  "  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (y : B) => Sigma (x : A) (Path B (f x) y)\n"
+  "  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (y : B) => Sigma (x : A) (Path B y (f x))\n"
   "def isEquiv : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> Type 0 :=\n"
   "  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => (y : B) -> isContr (fiber A B f y)\n"
   "def Equiv : (A : Type 0) -> (B : Type 0) -> Type 0 :=\n"
@@ -45,15 +53,94 @@ static const char EQUIV[] =
   "def idEquiv : (A : Type 0) -> Equiv A A :=\n"
   "  fun (A : Type 0) => pack (fun (x : A) => x) (fun (y : A) =>\n"
   "    pack (pack y refl) (fun (z : fiber A A (fun (x : A) => x) y) =>\n"
-  "      fun (i : I) => pack (payload z @ ~i) (fun (j : I) => payload z @ (~i \\/ j))))\n"
+  "      fun (i : I) => pack (payload z @ i) (fun (j : I) => payload z @ (i /\\ j))))\n"
   "def ua : (A : Type 0) -> (B : Type 0) -> (e : Equiv A B) -> Path (Type 0) A B :=\n"
   "  fun (A : Type 0) => fun (B : Type 0) => fun (e : Equiv A B) =>\n"
   "    fun (i : I) => Glue B (~i \\/ i) (fun (_ : I) => [ ~i -> pack A e, i -> pack B (idEquiv B) ])\n";
+
+/* The transpBack rows (Dedekind D2): P and Q are variables, so no line of
+   these rows is constant and a stuck transport shows its direction. */
+#define LINES_TYPE \
+  "(A : Type 0) -> (B : Type 0) -> (C : Type 0) -> (D : Type 0) -> (P : Path (Type 0) A B) -> (Q : Path (Type 0) C D) -> "
+#define LINES_FUN \
+  "fun (A : Type 0) => fun (B : Type 0) => fun (C : Type 0) => fun (D : Type 0) => fun (P : Path (Type 0) A B) => fun (Q : Path (Type 0) C D) => "
+#define DATA_LINE "fun (i : I) => Prod (Option (P @ i)) (Sum (P @ i) (Q @ i))"
+#define DEP_TYPE \
+  "(R : (X : Type 0) -> X -> Type 0) -> (A : Type 0) -> (B : Type 0) -> (P : Path (Type 0) A B) -> "
+#define DEP_FUN \
+  "fun (R : (X : Type 0) -> X -> Type 0) => fun (A : Type 0) => fun (B : Type 0) => fun (P : Path (Type 0) A B) => "
+#define DEP_LINE "fun (i : I) => Sigma (x : P @ i) (R (P @ i) x)"
+#define ONE_TYPE "(A : Type 0) -> (B : Type 0) -> (P : Path (Type 0) A B) -> "
+#define ONE_FUN "fun (A : Type 0) => fun (B : Type 0) => fun (P : Path (Type 0) A B) => "
+#define BOX_LINE "(fun (i : I) => Box (P @ i))"
+#define DEP_BOX_LINE "(fun (i : I) => Dep (P @ i))"
+#define TRUNC0_LINE "(fun (i : I) => Trunc0 (P @ i))"
+#define TRUNC1_LINE "(fun (i : I) => Trunc1 (P @ i))"
+#define PATHS_TYPE ONE_TYPE \
+  "(x0 : A) -> (x1 : B) -> (x : PathP (fun (i : I) => P @ i) x0 x1) -> (y0 : A) -> (y1 : B) -> (y : PathP (fun (i : I) => P @ i) y0 y1) -> "
+#define PATHS_FUN ONE_FUN \
+  "fun (x0 : A) => fun (x1 : B) => fun (x : PathP (fun (i : I) => P @ i) x0 x1) => fun (y0 : A) => fun (y1 : B) => fun (y : PathP (fun (i : I) => P @ i) y0 y1) => "
+#define PATHS_LINE "(fun (i : I) => Path (P @ i) (x @ i) (y @ i))"
+#define SQUARE_TYPE \
+  "(A0 : Type 0) -> (A1 : Type 0) -> (B0 : Type 0) -> (B1 : Type 0) -> (P0 : Path (Type 0) A0 B0) -> (P1 : Path (Type 0) A1 B1) -> (S0 : Path (Type 0) A0 A1) -> (S1 : Path (Type 0) B0 B1) -> " \
+  "(S : PathP (fun (i : I) => Path (Type 0) (P0 @ i) (P1 @ i)) S0 S1) -> (x0 : A0) -> (x1 : B0) -> (x : PathP (fun (i : I) => P0 @ i) x0 x1) -> " \
+  "(y0 : A1) -> (y1 : B1) -> (y : PathP (fun (i : I) => P1 @ i) y0 y1) -> (u : PathP (fun (j : I) => S1 @ j) x1 y1) -> "
+#define SQUARE_FUN \
+  "fun (A0 : Type 0) => fun (A1 : Type 0) => fun (B0 : Type 0) => fun (B1 : Type 0) => fun (P0 : Path (Type 0) A0 B0) => fun (P1 : Path (Type 0) A1 B1) => fun (S0 : Path (Type 0) A0 A1) => fun (S1 : Path (Type 0) B0 B1) => " \
+  "fun (S : PathP (fun (i : I) => Path (Type 0) (P0 @ i) (P1 @ i)) S0 S1) => fun (x0 : A0) => fun (x1 : B0) => fun (x : PathP (fun (i : I) => P0 @ i) x0 x1) => " \
+  "fun (y0 : A1) => fun (y1 : B1) => fun (y : PathP (fun (i : I) => P1 @ i) y0 y1) => fun (u : PathP (fun (j : I) => S1 @ j) x1 y1) => "
+#define SQUARE_LINE "(fun (i : I) => PathP (fun (j : I) => (S @ i) @ j) (x @ i) (y @ i))"
+static const char PATHS[] = PATH_SYM;
+static const char PATHS_BACK[] =
+  "def moved : " PATHS_TYPE "(u : Path B x1 y1) -> PathP " PATHS_LINE " (transpBack " PATHS_LINE " i0 u) u := " PATHS_FUN
+  "fun (u : Path B x1 y1) => fun (r : I) => transpBack (fun (i : I) => Path (P @ (i \\/ r)) (x @ (i \\/ r)) (y @ (i \\/ r))) r u\n";
+static const char BOX[] = "family Box (A : Type 0) := box (boxed : A)\n";
+/* A cell signature has only type parameters, and a field of parameter type
+   is alone in its constructor (rule R1). So the dependent field is a path
+   at an earlier recursive field. */
+static const char DEP_BOX[] = PATH_SYM
+  "family Dep (A : Type 0) := depPoint (depOf : A) | dep (depFst : Dep A) (depSnd : Path (Dep A) depFst depFst)\n";
+static const char DEP_BOX_FORWARD[] =
+  "def moved : " ONE_TYPE "(x : Dep A) -> (u : Path (Dep A) x x) -> PathP " DEP_BOX_LINE " (dep A x u) (transp " DEP_BOX_LINE " i0 (dep A x u)) := " ONE_FUN
+  "fun (x : Dep A) => fun (u : Path (Dep A) x x) => fun (r : I) => transp (fun (i : I) => Dep (P @ (i /\\ r))) (~r) (dep A x u)\n";
+static const char DEP_BOX_BACK[] =
+  "def moved : " ONE_TYPE "(y : Dep B) -> (v : Path (Dep B) y y) -> PathP " DEP_BOX_LINE " (transpBack " DEP_BOX_LINE " i0 (dep B y v)) (dep B y v) := " ONE_FUN
+  "fun (y : Dep B) => fun (v : Path (Dep B) y y) => fun (r : I) => transpBack (fun (i : I) => Dep (P @ (i \\/ r))) r (dep B y v)\n";
+
+static const char GLUE_BACK[] =
+  "def original : (A : Type 0) -> (B : Type 0) -> (C : Type 0) -> (D : Type 0) -> (P : Path (Type 0) A B) -> (Q : Path (Type 0) C D) -> (e0 : Equiv A C) -> (e1 : Equiv B D) ->\n"
+  "  (e : PathP (fun (i : I) => Equiv (P @ i) (Q @ i)) e0 e1) -> (y : B) -> PathP (fun (j : I) => Glue C j (fun (_ : I) => [ j -> pack A e0 ]))\n"
+  "  (transpBack (fun (i : I) => Glue (Q @ i) i0 (fun (_ : I) => [ ])) i0 (glue (fun (_ : I) => [ ]) (witness e1 y))) (transpBack (fun (i : I) => P @ i) i0 y) :=\n"
+  "  fun (A : Type 0) => fun (B : Type 0) => fun (C : Type 0) => fun (D : Type 0) => fun (P : Path (Type 0) A B) => fun (Q : Path (Type 0) C D) => fun (e0 : Equiv A C) => fun (e1 : Equiv B D) =>\n"
+  "  fun (e : PathP (fun (i : I) => Equiv (P @ i) (Q @ i)) e0 e1) => fun (y : B) => fun (j : I) =>\n"
+  "    transpBack (fun (i : I) => Glue (Q @ i) j (fun (_ : I) => [ j -> pack (P @ i) (e @ i) ])) i0 (glue (fun (_ : I) => [ j -> y ]) (witness e1 y))\n";
+
+/* A printed type and value can each be larger than the input program.
+   Measure the complete text before passing it to the lexer. */
+static const char *program_text(Arena *arena, const char *format, ...) {
+  va_list args;
+  char *text;
+  int len, written;
+  va_start(args, format);
+  len = vsnprintf(NULL, 0, format, args);
+  va_end(args);
+  if (len < 0)
+    return NULL;
+  text = arena_alloc(arena, (size_t)len + 1u);
+  if (text == NULL)
+    return NULL;
+  va_start(args, format);
+  written = vsnprintf(text, (size_t)len + 1u, format, args);
+  va_end(args);
+  return written == len ? text : NULL;
+}
 
 static int checked(Arena *arena, Machine *m, Diag *diag, const char *source) {
   TokenList tokens = {0};
   DeclList decls = {0};
   diag_init(diag);
+  if (source == NULL)
+    return diag_fail(diag, "INTERNAL", NULL, "could not assemble the path regression program");
   return lex_source(arena, "path-regression", source, strlen(source), &tokens, diag)
       && parse_source(arena, "path-regression", ORIGIN_DOMAIN, &tokens, &decls, diag)
       && check_program(arena, &decls, m, diag, CHECK_KIT);
@@ -63,20 +150,19 @@ static int roundtrip(const char *label, const char *prelude, const char *source)
   Arena arena;
   Machine m, replay;
   Diag diag;
-  char type[8192], value[8192], program[32768];
+  char type[131072], value[131072];
   int ok;
   uint32_t index;
   arena_init(&arena, (size_t)128 << 20);
-  snprintf(program, sizeof program, "%s%s", prelude, source);
-  ok = checked(&arena, &m, &diag, program);
+  ok = checked(&arena, &m, &diag, program_text(&arena, "%s%s", prelude, source));
   index = ok ? m.def_count - 1u : 0u;
   if (ok)
     ok = value_print(&m, NULL, 0, m.defs[index].type, type, sizeof type)
       && value_print(&m, NULL, 0, def_value(&m, index), value, sizeof value);
   if (ok) {
-    snprintf(program, sizeof program, "%sdef replay : %s := %s\n", prelude, type, value);
+    const char *program = program_text(&arena, "%sdef replay : %s := %s\n", prelude, type, value);
     ok = checked(&arena, &replay, &diag, program);
-    if (!ok) fprintf(stderr, "%s\n", program);
+    if (!ok && program != NULL) fprintf(stderr, "%s\n", program);
   }
   if (ok)
     ok = conv_values(&m, 0, m.defs[index].type, replay.defs[replay.def_count - 1u].type)
@@ -89,17 +175,55 @@ static int roundtrip(const char *label, const char *prelude, const char *source)
   return ok;
 }
 
+/* The last definition of SOURCE is a path below ARGC arguments. Its normal
+   form at an open interval variable, restricted to each end, must be its
+   value at that end. A check of the ends alone does not see a wrong tube,
+   as the Glue type reduces there first. */
+static int restricts(const char *label, const char *prelude, const char *source, uint32_t argc) {
+  Arena arena;
+  Machine m;
+  Diag diag;
+  const Value *path;
+  const Core *normal;
+  const Env *env;
+  int ok;
+  int side;
+  uint32_t k;
+  arena_init(&arena, (size_t)128 << 20);
+  ok = checked(&arena, &m, &diag, program_text(&arena, "%s%s", prelude, source));
+  path = ok ? def_value(&m, m.def_count - 1u) : NULL;
+  for (k = 0; path != NULL && k < argc; k++)
+    path = apply_value(&m, path, val_var(&m, k));
+  normal = path == NULL ? NULL
+    : quote_value(&m, argc + 1u, path_apply(&m, path, val_ivar(&m, argc), NULL, NULL));
+  ok = normal != NULL;
+  for (side = 0; ok && side < 2; side++) {
+    env = NULL;
+    for (k = 0; k < argc; k++)
+      env = env_push(&m, env, val_var(&m, k));
+    env = env_push(&m, env, val_iend(&m, side));
+    ok = conv_values(&m, argc, eval_core(&m, env, normal),
+      path_apply(&m, path, val_iend(&m, side), NULL, NULL)) && !diag.set;
+    if (!ok) fprintf(stderr, "%s: the restriction to i%d differs\n", label, side);
+  }
+  if (!ok) {
+    fprintf(stderr, "FAIL %s\n", label);
+    if (diag.set) diag_print(&diag, stderr);
+  }
+  arena_release(&arena);
+  return ok;
+}
+
 /* A stuck internal finite case has no surface syntax: the printer refuses
    it (S5, ported from coin-lang 44c917f). */
 static int print_refused(const char *label, const char *prelude, const char *source) {
   Arena arena;
   Machine m;
   Diag diag;
-  char value[8192], program[32768];
+  char value[8192];
   int ok;
   arena_init(&arena, (size_t)128 << 20);
-  snprintf(program, sizeof program, "%s%s", prelude, source);
-  ok = checked(&arena, &m, &diag, program);
+  ok = checked(&arena, &m, &diag, program_text(&arena, "%s%s", prelude, source));
   if (ok)
     ok = !value_print(&m, NULL, 0, def_value(&m, m.def_count - 1u), value, sizeof value)
       && !diag.set;
@@ -118,11 +242,9 @@ static int accepts(const char *label, const char *prelude, const char *source) {
   Arena arena;
   Machine m;
   Diag diag;
-  char program[32768];
   int ok;
   arena_init(&arena, (size_t)128 << 20);
-  snprintf(program, sizeof program, "%s%s", prelude, source);
-  ok = checked(&arena, &m, &diag, program);
+  ok = checked(&arena, &m, &diag, program_text(&arena, "%s%s", prelude, source));
   if (!ok) {
     fprintf(stderr, "FAIL %s\n", label);
     diag_print(&diag, stderr);
@@ -191,6 +313,12 @@ static int system_conversion(void) {
 
 int main(void) {
   int failed = 0;
+  /* The two endpoints alone print more than 32 KiB. */
+  failed += !roundtrip("large backward transport proof", "",
+    "def twiceText : Text -> Text := fun (x : Text) => textConcat x x\n"
+    "def expandedText : Text := twiceText (twiceText (twiceText (twiceText (twiceText "
+    "(twiceText (twiceText (twiceText (twiceText (twiceText \"0123456789abcdef\")))))))))\n"
+    "def lawLongReplay : Path Text (transpBack (fun (_ : I) => Text) i0 expandedText) expandedText := refl\n");
   failed += !roundtrip("PathP binder capture", "",
     "def original : Sigma (PathP : Nat) (Path Nat PathP PathP) := pack 0 refl\n");
   failed += !roundtrip("anonymous funExt argument", "",
@@ -296,6 +424,159 @@ int main(void) {
     "def G : Path (Type 0) (Fin 3) (Fin 3) := fun (r : I) => Glue (Fin 3) (~r \\/ r) (fun (_ : I) => [ ~r -> pack (Fin 3) (idEquiv (Fin 3)), r -> pack (Fin 3) (idEquiv (Fin 3)) ])\n"
     "def g : PathP (fun (r : I) => G @ r) 0 0 := fun (r : I) => glue (fun (_ : I) => [ ~r -> 0, r -> 0 ]) 0\n"
     "def same : PathP (fun (r : I) => Path (Fin 3) (unglue (transp (fun (_ : I) => G @ r) r (g @ r))) 0) refl refl := fun (r : I) => refl\n");
+  failed += !roundtrip("transp along a neutral Pi line", "",
+    "def moved : " LINES_TYPE "(f : A -> C) -> B -> D := " LINES_FUN
+    "fun (f : A -> C) => transp (fun (i : I) => (P @ i) -> (Q @ i)) i0 f\n");
+  failed += !roundtrip("transpBack along a neutral Pi line", "",
+    "def moved : " LINES_TYPE "(f : B -> D) -> A -> C := " LINES_FUN
+    "fun (f : B -> D) => transpBack (fun (i : I) => (P @ i) -> (Q @ i)) i0 f\n");
+  failed += !restricts("transp along a Pi line that is constant on a face", "",
+    "def moved : " LINES_TYPE "(f : A -> C) -> PathP (fun (r : I) => (P @ r) -> (Q @ r)) f (transp (fun (i : I) => (P @ i) -> (Q @ i)) i0 f) := " LINES_FUN
+    "fun (f : A -> C) => fun (r : I) => transp (fun (i : I) => (P @ (i /\\ r)) -> (Q @ (i /\\ r))) (~r) f\n", 7);
+  /* A program cannot declare a family (rule R1), so the laws of transpBack
+     at a family are rows. */
+  failed += !accepts("law: transpBack at a field of a family", BOX,
+    "def lawFamilyBack : " ONE_TYPE "(b : B) ->\n"
+    "  Path (Box A) (transpBack " BOX_LINE " i0 (box B b)) (box A (transpBack (fun (i : I) => P @ i) i0 b)) :=\n"
+    "  " ONE_FUN "fun (b : B) => refl\n");
+  failed += !accepts("law: transpBack at a dependent field of a family", DEP_BOX,
+    "def lawFamilyBackDep : " ONE_TYPE "(x : Dep B) -> (y : Path (Dep B) x x) ->\n"
+    "  Path (Dep A) (transpBack " DEP_BOX_LINE " i0 (dep B x y))\n"
+    "    (dep A (transpBack " DEP_BOX_LINE " i0 x)\n"
+    "      (transpBack (fun (i : I) => Path (Dep (P @ i)) (transpBack (fun (j : I) => Dep (P @ (i \\/ j))) i x) (transpBack (fun (j : I) => Dep (P @ (i \\/ j))) i x)) i0 y)) :=\n"
+    "  " ONE_FUN "fun (x : Dep B) => fun (y : Path (Dep B) x x) => refl\n");
+  failed += !accepts("law: transpBack at a path constructor", TRUNC1,
+    "def lawPathCtorBack : " ONE_TYPE "(x : Trunc1 B) -> (y : Trunc1 B) ->\n"
+    "  Path (Path (Trunc1 A) (transpBack " TRUNC1_LINE " i0 x) (transpBack " TRUNC1_LINE " i0 y))\n"
+    "    (fun (j : I) => transpBack " TRUNC1_LINE " i0 (squash1 B x y j))\n"
+    "    (fun (j : I) => squash1 A (transpBack " TRUNC1_LINE " i0 x) (transpBack " TRUNC1_LINE " i0 y) j) :=\n"
+    "  " ONE_FUN "fun (x : Trunc1 B) => fun (y : Trunc1 B) => refl\n");
+  failed += !accepts("law: transpBack at a formal hcomp of a family", TRUNC1,
+    "def lawHcompBack : " ONE_TYPE "(a : B) -> (b : B) ->\n"
+    "  Path (Path (Trunc1 A) (transpBack " TRUNC1_LINE " i0 (trunc1 B a)) (transpBack " TRUNC1_LINE " i0 (trunc1 B a)))\n"
+    "    (fun (j : I) => transpBack " TRUNC1_LINE " i0 (hcomp (Trunc1 B) (~j \\/ j) (fun (i : I) => [ ~j -> trunc1 B a, j -> squash1 B (trunc1 B b) (trunc1 B a) i ]) (squash1 B (trunc1 B a) (trunc1 B b) j)))\n"
+    "    (fun (j : I) => hcomp (Trunc1 A) (~j \\/ j)\n"
+    "      (fun (k : I) => [ ~j -> transpBack " TRUNC1_LINE " i0 (trunc1 B a), j -> transpBack " TRUNC1_LINE " i0 (squash1 B (trunc1 B b) (trunc1 B a) k) ])\n"
+    "      (transpBack " TRUNC1_LINE " i0 (squash1 B (trunc1 B a) (trunc1 B b) j))) :=\n"
+    "  " ONE_FUN "fun (a : B) => fun (b : B) => refl\n");
+  failed += !roundtrip("transpBack and transp at a family with a parameter", BOX,
+    "def original : " ONE_TYPE "(a : A) -> (b : B) -> Prod (Box A) (Box B) := " ONE_FUN
+    "fun (a : A) => fun (b : B) => pair (transpBack " BOX_LINE " i0 (box B b)) (transp " BOX_LINE " i0 (box A a))\n");
+  failed += !roundtrip("transpBack and transp at a dependent field", DEP_BOX,
+    "def original : " ONE_TYPE "(x : Dep A) -> (u : Path (Dep A) x x) -> (y : Dep B) -> (v : Path (Dep B) y y) -> Prod (Dep A) (Dep B) := " ONE_FUN
+    "fun (x : Dep A) => fun (u : Path (Dep A) x x) => fun (y : Dep B) => fun (v : Path (Dep B) y y) => pair (transpBack " DEP_BOX_LINE " i0 (dep B y v)) (transp " DEP_BOX_LINE " i0 (dep A x u))\n");
+  failed += !roundtrip("transpBack at a path constructor", TRUNC1,
+    "def original : " ONE_TYPE "(x : Trunc1 B) -> (y : Trunc1 B) -> Path (Trunc1 A) (transpBack " TRUNC1_LINE " i0 x) (transpBack " TRUNC1_LINE " i0 y) := " ONE_FUN
+    "fun (x : Trunc1 B) => fun (y : Trunc1 B) => fun (j : I) => transpBack " TRUNC1_LINE " i0 (squash1 B x y j)\n");
+  /* The boundary of squash0 is not a recursive field: transpBack stays
+     stuck there, in its own direction. */
+  failed += !roundtrip("stuck transpBack at a boundary with a path field", TRUNC0,
+    "def original : " ONE_TYPE "(x : Trunc0 B) -> (y : Trunc0 B) -> (p : Path (Trunc0 B) x y) -> (q : Path (Trunc0 B) x y) ->\n"
+    "  Path (Path (Trunc0 A) (transpBack " TRUNC0_LINE " i0 x) (transpBack " TRUNC0_LINE " i0 y)) (fun (j : I) => transpBack " TRUNC0_LINE " i0 (p @ j)) (fun (j : I) => transpBack " TRUNC0_LINE " i0 (q @ j)) := " ONE_FUN "\n"
+    "  fun (x : Trunc0 B) => fun (y : Trunc0 B) => fun (p : Path (Trunc0 B) x y) => fun (q : Path (Trunc0 B) x y) => fun (i : I) => fun (j : I) => transpBack " TRUNC0_LINE " i0 (squash0 B x y p q i j)\n");
+  failed += !restricts("transp along a family line that is constant on a face", BOX,
+    "def moved : " ONE_TYPE "(a : A) -> PathP " BOX_LINE " (box A a) (transp " BOX_LINE " i0 (box A a)) := " ONE_FUN
+    "fun (a : A) => fun (r : I) => transp (fun (i : I) => Box (P @ (i /\\ r))) (~r) (box A a)\n", 4);
+  failed += !restricts("transpBack along a family line that is constant on a face", BOX,
+    "def moved : " ONE_TYPE "(b : B) -> PathP " BOX_LINE " (transpBack " BOX_LINE " i0 (box B b)) (box B b) := " ONE_FUN
+    "fun (b : B) => fun (r : I) => transpBack (fun (i : I) => Box (P @ (i \\/ r))) r (box B b)\n", 4);
+  /* A transport returns its base on its face, so RESTRICTS does not see the
+     line of a field there. The check of the printed line in ROUNDTRIP does. */
+  failed += !restricts("transp at a dependent field, constant on a face", DEP_BOX, DEP_BOX_FORWARD, 5);
+  failed += !restricts("transpBack at a dependent field, constant on a face", DEP_BOX, DEP_BOX_BACK, 5);
+  failed += !roundtrip("transp at a dependent field, printed line on a face", DEP_BOX, DEP_BOX_FORWARD);
+  failed += !roundtrip("transpBack at a dependent field, printed line on a face", DEP_BOX, DEP_BOX_BACK);
+  failed += !restricts("transpBack at a path constructor, constant on a face", TRUNC1,
+    "def moved : " ONE_TYPE "(x : Trunc1 B) -> (y : Trunc1 B) ->\n"
+    "  PathP (fun (r : I) => Path (Trunc1 (P @ r)) (transpBack (fun (i : I) => Trunc1 (P @ (i \\/ r))) r x) (transpBack (fun (i : I) => Trunc1 (P @ (i \\/ r))) r y))\n"
+    "    (fun (j : I) => transpBack " TRUNC1_LINE " i0 (squash1 B x y j)) (fun (j : I) => squash1 B x y j) :=\n"
+    "  " ONE_FUN "fun (x : Trunc1 B) => fun (y : Trunc1 B) => fun (r : I) => fun (j : I) => transpBack (fun (i : I) => Trunc1 (P @ (i \\/ r))) r (squash1 B x y j)\n", 5);
+  failed += !restricts("transpBack along a Pi line that is constant on a face", "",
+    "def moved : " LINES_TYPE "(f : B -> D) -> PathP (fun (r : I) => (P @ r) -> (Q @ r)) (transpBack (fun (i : I) => (P @ i) -> (Q @ i)) i0 f) f := " LINES_FUN
+    "fun (f : B -> D) => fun (r : I) => transpBack (fun (i : I) => (P @ (i \\/ r)) -> (Q @ (i \\/ r))) r f\n", 7);
+  failed += !roundtrip("transp along a neutral Sigma line", "",
+    "def moved : " DEP_TYPE "(z : Sigma (x : A) (R A x)) -> Sigma (x : B) (R B x) := " DEP_FUN
+    "fun (z : Sigma (x : A) (R A x)) => transp (" DEP_LINE ") i0 z\n");
+  failed += !roundtrip("transpBack along a neutral Sigma line", "",
+    "def moved : " DEP_TYPE "(z : Sigma (x : B) (R B x)) -> Sigma (x : A) (R A x) := " DEP_FUN
+    "fun (z : Sigma (x : B) (R B x)) => transpBack (" DEP_LINE ") i0 z\n");
+  failed += !restricts("transp along a Sigma line that is constant on a face", "",
+    "def moved : " DEP_TYPE "(z : Sigma (x : A) (R A x)) -> PathP (" DEP_LINE ") z (transp (" DEP_LINE ") i0 z) := " DEP_FUN
+    "fun (z : Sigma (x : A) (R A x)) => fun (r : I) => transp (fun (i : I) => Sigma (x : P @ (i /\\ r)) (R (P @ (i /\\ r)) x)) (~r) z\n", 5);
+  failed += !restricts("transpBack along a Sigma line that is constant on a face", "",
+    "def moved : " DEP_TYPE "(z : Sigma (x : B) (R B x)) -> PathP (" DEP_LINE ") (transpBack (" DEP_LINE ") i0 z) z := " DEP_FUN
+    "fun (z : Sigma (x : B) (R B x)) => fun (r : I) => transpBack (fun (i : I) => Sigma (x : P @ (i \\/ r)) (R (P @ (i \\/ r)) x)) r z\n", 5);
+  failed += !roundtrip("transp into the parts of data types", "",
+    "def moved : " LINES_TYPE "(a : A) -> (c : C) -> Prod (Option B) (Sum B D) := " LINES_FUN
+    "fun (a : A) => fun (c : C) => transp (" DATA_LINE ") i0 (pair (some a) (inr c))\n");
+  failed += !roundtrip("transpBack into the parts of data types", "",
+    "def moved : " LINES_TYPE "(b : B) -> (e : D) -> Prod (Option A) (Sum A C) := " LINES_FUN
+    "fun (b : B) => fun (e : D) => transpBack (" DATA_LINE ") i0 (pair (some b) (inr e))\n");
+  failed += !roundtrip("transpBack along a list line at a neutral tail", "",
+    "def moved : " LINES_TYPE "(b : B) -> (t : List B) -> List A := " LINES_FUN
+    "fun (b : B) => fun (t : List B) => transpBack (fun (i : I) => List (P @ i)) i0 (cons b t)\n");
+  failed += !restricts("transpBack into data types on a line that is constant on a face", "",
+    "def moved : " LINES_TYPE "(b : B) -> (e : D) -> PathP (" DATA_LINE ") (transpBack (" DATA_LINE ") i0 (pair (some b) (inr e))) (pair (some b) (inr e)) := " LINES_FUN
+    "fun (b : B) => fun (e : D) => fun (r : I) => transpBack (fun (i : I) => Prod (Option (P @ (i \\/ r))) (Sum (P @ (i \\/ r)) (Q @ (i \\/ r)))) r (pair (some b) (inr e))\n", 8);
+  failed += !restricts("transp along a list line that is constant on a face", "",
+    "def moved : " LINES_TYPE "(a : A) -> (t : List A) -> PathP (fun (r : I) => List (P @ r)) (cons a t) (transp (fun (i : I) => List (P @ i)) i0 (cons a t)) := " LINES_FUN
+    "fun (a : A) => fun (t : List A) => fun (r : I) => transp (fun (i : I) => List (P @ (i /\\ r))) (~r) (cons a t)\n", 8);
+  failed += !restricts("transpBack along a list line that is constant on a face", "",
+    "def moved : " LINES_TYPE "(b : B) -> (t : List B) -> PathP (fun (r : I) => List (P @ r)) (transpBack (fun (i : I) => List (P @ i)) i0 (cons b t)) (cons b t) := " LINES_FUN
+    "fun (b : B) => fun (t : List B) => fun (r : I) => transpBack (fun (i : I) => List (P @ (i \\/ r))) r (cons b t)\n", 8);
+  /* A line of paths: the comp of transpBack turns each tube with pathSym.
+     The type and the two ends move along the line. */
+  failed += !roundtrip("transpBack along a line of paths", PATHS,
+    "def original : " PATHS_TYPE "(u : Path B x1 y1) -> Path A x0 y0 := " PATHS_FUN
+    "fun (u : Path B x1 y1) => transpBack " PATHS_LINE " i0 u\n");
+  failed += !roundtrip("transpBack along a line of paths, printed line on a face", PATHS, PATHS_BACK);
+  failed += !restricts("transpBack along a line of paths that is constant on a face", PATHS, PATHS_BACK, 10);
+  failed += !restricts("transp along a line of paths that is constant on a face", PATHS,
+    "def moved : " PATHS_TYPE "(u : Path A x0 y0) -> PathP " PATHS_LINE " u (transp " PATHS_LINE " i0 u) := " PATHS_FUN
+    "fun (u : Path A x0 y0) => fun (r : I) => transp (fun (i : I) => Path (P @ (i /\\ r)) (x @ (i /\\ r)) (y @ (i /\\ r))) (~r) u\n", 10);
+  failed += !roundtrip("transpBack turns a path", PATHS,
+    "def turned : (A : Type 0) -> (X : Type 0) -> (f : X -> A) -> (x : X) -> (y : A) -> (p : Path A y (f x)) -> Path A (f x) y := "
+    "fun (A : Type 0) => fun (X : Type 0) => fun (f : X -> A) => fun (x : X) => fun (y : A) => fun (p : Path A y (f x)) => transpBack (fun (k : I) => Path A (f x) (p @ k)) i0 refl\n");
+  failed += !roundtrip("transpBack along a square of types", PATHS,
+    "def original : " SQUARE_TYPE "PathP (fun (j : I) => S0 @ j) x0 y0 := " SQUARE_FUN "transpBack " SQUARE_LINE " i0 u\n");
+  failed += !restricts("transpBack along a square of types that is constant on a face", PATHS,
+    "def moved : " SQUARE_TYPE "PathP " SQUARE_LINE " (transpBack " SQUARE_LINE " i0 u) u := " SQUARE_FUN
+    "fun (r : I) => transpBack (fun (i : I) => PathP (fun (j : I) => (S @ (i \\/ r)) @ j) (x @ (i \\/ r)) (y @ (i \\/ r))) r u\n", 16);
+  /* The key of e holds only at the end of the line, so the tube of
+     transp_glue is the path of the center of a fiber of e. */
+  failed += !restricts("transport into the equivalence of a Glue type", EQUIV,
+    "def unglued : (A : Type 0) -> (B : Type 0) -> (e : Equiv A B) -> (y : B) -> Path B (transp (fun (_ : I) => B) i0 y) (witness e (transp (fun (i : I) => ua A B e @ ~i) i0 y)) := fun (A : Type 0) (B : Type 0) (e : Equiv A B) (y : B) (r : I) => unglue (transp (fun (i : I) => ua A B e @ (~i \\/ ~r)) i0 y)\n", 4);
+  /* transpBack at Glue. In the ua rows no face of the Glue holds on the full
+     line, but in the row with phi = r the face r does. In the other rows the
+     face j is stable, and the base and the equivalence go along the line. */
+  failed += !accepts("law: transpBack at a Glue line with no face", EQUIV,
+    "def glueLaw : (C : Type 0) -> (D : Type 0) -> (Q : Path (Type 0) C D) -> (u : Glue D i0 (fun (_ : I) => [ ])) ->\n"
+    "  Path C (unglue (transpBack (fun (i : I) => Glue (Q @ i) i0 (fun (_ : I) => [ ])) i0 u))\n"
+    "    (hcomp C i0 (fun (_ : I) => [ ]) (hcomp C i0 (fun (_ : I) => [ ]) (transpBack (fun (i : I) => Q @ i) i0 (unglue u)))) :=\n"
+    "  fun (C : Type 0) => fun (D : Type 0) => fun (Q : Path (Type 0) C D) => fun (u : Glue D i0 (fun (_ : I) => [ ])) => refl\n");
+  failed += !roundtrip("transpBack along ua of a neutral equivalence", EQUIV,
+    "def original : (A : Type 0) -> (B : Type 0) -> (e : Equiv A B) -> (y : B) -> A := fun (A : Type 0) => fun (B : Type 0) => fun (e : Equiv A B) => fun (y : B) =>\n"
+    "  transpBack (fun (i : I) => ua A B e @ i) i0 y\n");
+  failed += !restricts("transpBack along ua that is constant on a face", EQUIV,
+    "def moved : (A : Type 0) -> (B : Type 0) -> (e : Equiv A B) -> (y : B) -> PathP (fun (i : I) => ua A B e @ i) (transpBack (fun (i : I) => ua A B e @ i) i0 y) y :=\n"
+    "  fun (A : Type 0) => fun (B : Type 0) => fun (e : Equiv A B) => fun (y : B) => fun (r : I) => transpBack (fun (i : I) => ua A B e @ (i \\/ r)) r y\n", 4);
+  failed += !roundtrip("transpBack along a Glue line with a stable face", EQUIV,
+    "def original : " ONE_TYPE "(y : B) -> PathP (fun (j : I) => Glue A j (fun (_ : I) => [ j -> pack A (idEquiv A) ]))\n"
+    "  (transpBack (fun (i : I) => Glue (P @ i) i0 (fun (_ : I) => [ ])) i0 (glue (fun (_ : I) => [ ]) y)) (transpBack (fun (i : I) => P @ i) i0 y) := " ONE_FUN
+    "fun (y : B) => fun (j : I) => transpBack (fun (i : I) => Glue (P @ i) j (fun (_ : I) => [ j -> pack (P @ i) (idEquiv (P @ i)) ])) i0 (glue (fun (_ : I) => [ j -> y ]) y)\n");
+  failed += !restricts("transpBack along a Glue line with a line of equivalences", EQUIV, GLUE_BACK, 10);
+  /* Checking the printed term also checks the fill against the other faces. */
+  failed += !roundtrip("fill of transpBack at Glue with a line of equivalences", EQUIV, GLUE_BACK);
+  /* The fill keeps phi (r) on the stable face j. unglue shows the tube of the
+     base: at j = i1 its normal form must be the image of transpBack at phi. */
+  failed += !restricts("unglue of transpBack at a constant Glue with phi and a stable face", EQUIV,
+    "def moved : (A : Type 0) -> (C : Type 0) -> (e : Equiv A C) -> (y : A) -> PathP (fun (j : I) => Path C (unglue (transpBack (fun (_ : I) => Glue C j (fun (_ : I) => [ j -> pack A e ])) i0 (glue (fun (_ : I) => [ j -> y ]) (witness e y)))) (witness e y))\n"
+    "  (fun (r : I) => unglue (transpBack (fun (_ : I) => Glue C i0 (fun (_ : I) => [ ])) r (glue (fun (_ : I) => [ ]) (witness e y)))) (fun (r : I) => witness e (transpBack (fun (_ : I) => A) r y)) :=\n"
+    "  fun (A : Type 0) => fun (C : Type 0) => fun (e : Equiv A C) => fun (y : A) => fun (j : I) => fun (r : I) => unglue (transpBack (fun (_ : I) => Glue C j (fun (_ : I) => [ j -> pack A e ])) r (glue (fun (_ : I) => [ j -> y ]) (witness e y)))\n", 4);
+  failed += !restricts("transpBack along a Glue line with no face and phi", EQUIV,
+    "def moved : " ONE_TYPE "(y : B) -> PathP (fun (r : I) => Glue (P @ r) i0 (fun (_ : I) => [ ]))\n"
+    "  (transpBack (fun (i : I) => Glue (P @ i) i0 (fun (_ : I) => [ ])) i0 (glue (fun (_ : I) => [ ]) y)) (glue (fun (_ : I) => [ ]) y) := " ONE_FUN
+    "fun (y : B) => fun (r : I) => transpBack (fun (i : I) => Glue (P @ (i \\/ r)) i0 (fun (_ : I) => [ ])) r (glue (fun (_ : I) => [ ]) y)\n", 4);
   failed += !accepts("Glue composition with reordered faces", EQUIV,
     "def G : Path (Type 0) (Fin 3) (Fin 3) := fun (j : I) => Glue (Fin 3) (~j \\/ j) (fun (_ : I) => [ ~j -> pack (Fin 3) (idEquiv (Fin 3)), j -> pack (Fin 3) (idEquiv (Fin 3)) ])\n"
     "def g : PathP (fun (j : I) => G @ j) 0 0 := fun (j : I) => glue (fun (_ : I) => [ ~j \\/ j -> 0 ]) 0\n"
@@ -313,10 +594,10 @@ int main(void) {
   /* General W-type Kan operations and neutral fold/elim roundtrips (Q-S2-1). */
   failed += !roundtrip("transport of parameterized W-type along ua",
     "def isContr : (A : Type 0) -> Type 0 := fun (A : Type 0) => Sigma (c : A) ((x : A) -> Path A c x)\n"
-    "def fiber : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (y : B) -> Type 0 := fun A B f y => Sigma (x : A) (Path B (f x) y)\n"
+    "def fiber : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (y : B) -> Type 0 := fun A B f y => Sigma (x : A) (Path B y (f x))\n"
     "def isEquiv : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> Type 0 := fun A B f => (y : B) -> isContr (fiber A B f y)\n"
     "def Equiv : (A : Type 0) -> (B : Type 0) -> Type 0 := fun A B => Sigma (f : A -> B) (isEquiv A B f)\n"
-    "def idEquiv : (A : Type 0) -> Equiv A A := fun A => pack (fun (x : A) => x) (fun (y : A) => pack (pack y refl) (fun (z : fiber A A (fun (x : A) => x) y) => fun (i : I) => pack (payload z @ ~i) (fun (j : I) => payload z @ (~i \\/ j))))\n"
+    "def idEquiv : (A : Type 0) -> Equiv A A := fun A => pack (fun (x : A) => x) (fun (y : A) => pack (pack y refl) (fun (z : fiber A A (fun (x : A) => x) y) => fun (i : I) => pack (payload z @ i) (fun (j : I) => payload z @ (i /\\ j))))\n"
     "def ua : (A : Type 0) -> (B : Type 0) -> (e : Equiv A B) -> Path (Type 0) A B := fun A B e => fun (i : I) => Glue B (~i \\/ i) (fun (_ : I) => [ ~i -> pack A e, i -> pack B (idEquiv B) ])\n"
     "family Sc (A : Type 0) := scPure (scVal : A) | scAsk (scNext : Flag -> Sc A)\n",
     "def original : Sc (Fin 3) := transp (fun (i : I) => Sc (ua (Fin 3) (Fin 3) (idEquiv (Fin 3)) @ i)) i0 (scAsk (Fin 3) (fun (b : Flag) => scPure (Fin 3) 2))\n");

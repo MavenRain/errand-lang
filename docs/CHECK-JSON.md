@@ -173,19 +173,19 @@ All JSON strings are valid UTF-8 encoded through `json_quote`
 ## 7. Examples
 
 `counts.domain` values below match the current embedded `domain/domain.lang`
-(`defs: 91`, `laws: 0`); actual values reflect the embedded domain checked at
+(`defs: 93`, `laws: 0`); actual values reflect the embedded domain checked at
 run time.
 
 Accepted program with one `Entry` and one `Serve` (exit `0`):
 
 ```json
-{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":2182821122},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":2182825090}],"diagnostics":[]}
+{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":2182821122},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":2182825090}],"diagnostics":[]}
 ```
 
 Check refusal (`test/check/rec.lang`, exit `1`; declaration position `1:1`):
 
 ```json
-{"schema":"errand-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_REC","def":"loop","line":1,"col":1,"message":"def rec is refused (rule R3); use fold or unfold","hint":"Remove rec and rewrite the loop with structural fold or guarded unfold."}]}
+{"schema":"errand-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws":0,"domain":{"defs":93,"laws":0}},"entries":[],"diagnostics":[{"code":"REFUSE_REC","def":"loop","line":1,"col":1,"message":"def rec is refused (rule R3); use fold or unfold","hint":"Remove rec and rewrite the loop with structural fold or guarded unfold."}]}
 ```
 
 Parse refusal (`test/parse/unclosed.lang`, exit `1`; token position `2:1`,

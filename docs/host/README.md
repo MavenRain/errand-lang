@@ -82,6 +82,10 @@ the fit types `AddFits MulFits` with the evidence `fits` and the tests
 the divisor type `NonZero Nat` with `nonZero` and `nonZeroValue`, and the
 Flag eliminator `flagIf b yes no`. `Type 0 : Type 1` is the universe
 chain. `Sigma (x : A) B` and `(x : A) * B` are dependent pairs.
+The cubical operations are `hcomp`, `transp` and `transpBack`.
+`transp L phi x` moves `x : L i0` to `L i1`, and `transpBack L phi x` moves
+`x : L i1` to `L i0`. The line `L` must be constant where `phi` holds, and
+there the result is `x`. A guest file can use the two transports.
 `FORMERS.md` gives the status of each former.
 
 The compiler enforces these rules:
@@ -296,8 +300,8 @@ how to replace the sample domain.
 | `serve (S7 U4/U5): 27/27 checks passed` | `Serve` streaming frames, per-step reclaim, flat RSS and refusals |
 | `mcptool: 294/294 checks passed` | MCP JSON-RPC 2.0 protocol, source tools and framing checks |
 | `mcp (S7 U7): 42/42 checks passed` | end-to-end `langc mcp` stdio session, tool parity and fault checks |
-| `fmt (S8 U4): 176/176 checks passed` | Canonical text, syntax and Core hashes |
-| `check --json (S8 U5): 83/83 checks passed` | Structured diagnostics |
+| `fmt (S8 U4): 212/212 checks passed` | Canonical text, syntax and Core hashes |
+| `check --json (S8 U5): 92/92 checks passed` | Structured diagnostics |
 | `skill (S8 U6): 40/40 checks passed` | Agent skill and examples |
 | `tokens (S8 U7): 62/62 checks passed` | Piece counts and table checks |
 | `ports (S9 U2): 176/176 checks passed` | Saved port results, shadow observer, weekly counts, installers and Write reminder |

@@ -1,0 +1,13 @@
+-- Moving the doubling tube changes the order of operations on Fin 5.
+def addEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r 1) (fun (r : Fin 5) => finAdd 5 r 4) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def dblEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r r) (fun (r : Fin 5) => finAdd 5 r (finAdd 5 r r)) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def addLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) addEquiv
+def dblLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) dblEquiv
+-- The images of 0, 1 and 2, in this order.
+def Images5 : Type 0 := Prod (Fin 5) (Prod (Fin 5) (Fin 5))
+def images5 : (Fin 5 -> Fin 5) -> Images5 := fun (f : Fin 5 -> Fin 5) => pair (f 0) (pair (f 1) (f 2))
+-- A tube at the source end gives the map 3x+1, a tube at each end gives x+2.
+def lawUnivTubeMap : Path (Prod Images5 Images5) (pair (images5 (fun (x : Fin 5) => transp (fun (i : I) => hcomp Type 0 (~i \/ i) (fun (j : I) => [ ~i -> dblLine @ j, i -> Fin 5 ]) (addLine @ i)) i0 x)) (images5 (fun (x : Fin 5) => transp (fun (i : I) => hcomp Type 0 (~i \/ i) (fun (j : I) => [ ~i -> dblLine @ j, i -> dblLine @ j ]) (addLine @ i)) i0 x))) (pair (pair 1 (pair 4 2)) (pair 2 (pair 3 4))) := refl
+-- hcomp in the universe, into the tube p: the branch is B, with the
+-- equivalence from B to p @ j that starts as the identity of B.
+def lawUnivThereNeutral : (A B : Type 0) -> (p : Path Type 0 A B) -> (x : A) -> Path B (transp (fun (i : I) => hcomp Type 0 i (fun (j : I) => [ i -> p @ j ]) A) i0 (glue (fun (_ : I) => [ ]) x)) (transp (fun (i : I) => Glue A i (fun (_ : I) => [ i -> pack B (transpBack (fun (j : I) => Equiv B (p @ j)) i0 (idEquiv B)) ])) i0 (glue (fun (_ : I) => [ ]) x)) := fun (A B : Type 0) (p : Path Type 0 A B) (x : A) => refl

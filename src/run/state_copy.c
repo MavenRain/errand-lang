@@ -378,6 +378,7 @@ static int fill_closure(StateCopy *c, const Value *src, Value *dst) {
   case CLOS_HCOMP_PATHP:
   case CLOS_SIGMA_FILL_COD:
   case CLOS_TRANSP_PATHP:
+  case CLOS_COMP_TURN:
   case CLOS_PATHP_LINE:
   case CLOS_PATHP_END:
   case CLOS_SYS_FOLD:
@@ -390,7 +391,7 @@ static int fill_closure(StateCopy *c, const Value *src, Value *dst) {
   case CLOS_GLUE_T:
   case CLOS_GLUE_FILL:
   case CLOS_CONTR_AT:
-  case CLOS_PATH_REV:
+  case CLOS_PATH_AT:
   case CLOS_SYS_UNGLUE:
   case CLOS_GLUE_HFILL:
   case CLOS_SYS_RESTRICT:

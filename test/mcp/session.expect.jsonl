@@ -30,8 +30,8 @@
 {"jsonrpc":"2.0","id":32,"error":{"code":-32601,"message":"Method not found"}}
 {"jsonrpc":"2.0","id":33,"error":{"code":-32602,"message":"Invalid params"}}
 {"jsonrpc":"2.0","id":34,"error":{"code":-32602,"message":"Invalid params"}}
-{"jsonrpc":"2.0","id":35,"result":{"content":[{"type":"text","text":"{\"schema\":\"errand-check-v1\",\"ok\":true,\"counts\":{\"parsed\":1,\"typed\":1,\"laws\":0,\"domain\":{\"defs\":91,\"laws\":0}},\"entries\":[],\"diagnostics\":[]}\n"}]}}
-{"jsonrpc":"2.0","id":36,"result":{"content":[{"type":"text","text":"{\"schema\":\"errand-check-v1\",\"ok\":false,\"counts\":{\"parsed\":1,\"typed\":0,\"laws\":0,\"domain\":{\"defs\":91,\"laws\":0}},\"entries\":[],\"diagnostics\":[{\"code\":\"NAME_UNKNOWN\",\"def\":\"x\",\"line\":1,\"col\":1,\"message\":\"unknown name absent\",\"hint\":\"Declare the referenced name earlier in the file or correct its spelling.\"}]}\n"}],"isError":true}}
+{"jsonrpc":"2.0","id":35,"result":{"content":[{"type":"text","text":"{\"schema\":\"errand-check-v1\",\"ok\":true,\"counts\":{\"parsed\":1,\"typed\":1,\"laws\":0,\"domain\":{\"defs\":93,\"laws\":0}},\"entries\":[],\"diagnostics\":[]}\n"}]}}
+{"jsonrpc":"2.0","id":36,"result":{"content":[{"type":"text","text":"{\"schema\":\"errand-check-v1\",\"ok\":false,\"counts\":{\"parsed\":1,\"typed\":0,\"laws\":0,\"domain\":{\"defs\":93,\"laws\":0}},\"entries\":[],\"diagnostics\":[{\"code\":\"NAME_UNKNOWN\",\"def\":\"x\",\"line\":1,\"col\":1,\"message\":\"unknown name absent\",\"hint\":\"Declare the referenced name earlier in the file or correct its spelling.\"}]}\n"}],"isError":true}}
 {"jsonrpc":"2.0","id":37,"result":{"content":[{"type":"text","text":"def x : Nat := 1\n"}]}}
 {"jsonrpc":"2.0","id":38,"result":{"content":[{"type":"text","text":"langc: PARSE_EXPECT: x: source.lang:2:1: expected a term, found end of input\n"}],"isError":true}}
 {"jsonrpc":"2.0","id":39,"error":{"code":-32602,"message":"Invalid params"}}

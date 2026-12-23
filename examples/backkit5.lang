@@ -1,0 +1,14 @@
+-- hcomp in the universe. On Fin 5, x+1 and 2x do not commute, and 2x+2 is
+-- not its own inverse.
+def addEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r 1) (fun (r : Fin 5) => finAdd 5 r 4) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def dblEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r r) (fun (r : Fin 5) => finAdd 5 r (finAdd 5 r r)) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def addLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) addEquiv
+def dblLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) dblEquiv
+-- addLine, then dblLine: the map is 2x+2 and the inverse is 3x+4.
+def bothLine : Path Type 0 (Fin 5) (Fin 5) := fun (i : I) => hcomp Type 0 (~i \/ i) (fun (j : I) => [ ~i -> Fin 5, i -> dblLine @ j ]) (addLine @ i)
+-- The images of 0, 1 and 2, in this order.
+def Images5 : Type 0 := Prod (Fin 5) (Prod (Fin 5) (Fin 5))
+def images5 : (Fin 5 -> Fin 5) -> Images5 := fun (f : Fin 5 -> Fin 5) => pair (f 0) (pair (f 1) (f 2))
+-- Along the inverse of bothLine, transp gives the inverse and transpBack the
+-- map.
+def lawUnivCompSym : Path (Prod Images5 Images5) (pair (images5 (fun (x : Fin 5) => transp (fun (i : I) => bothLine @ ~i) i0 x)) (images5 (fun (x : Fin 5) => transpBack (fun (i : I) => bothLine @ ~i) i0 x))) (pair (pair 4 (pair 2 0)) (pair 2 (pair 4 1))) := refl

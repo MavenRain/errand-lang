@@ -8,8 +8,23 @@ See [PLAN](PLAN.md) for the result of each unit.
 
 - Cubical TT kernel and R1 checker (S2): dependent functions and pairs (`Pi`,
   `Sigma`), universes, inductive families (F1 to F15, general W-types),
-  paths, `hcomp`, `transp`, `Glue`, `unglue`, and totality checks (`def rec`
-  is refused).
+  paths, `hcomp`, `transp`, `transpBack`, `Glue`, `unglue`, and totality
+  checks (`def rec` is refused).
+- Transport in two directions (D2): `transpBack L phi x` moves `x : L i1` to
+  `L i0`. No transport rule of the kernel reverses a line. The
+  [specification](../SPEC.md) gives the rule for each type former
+  (section 3.1). Existing programs may need the following changes.
+  - Transport of a function now has `transpBack` on the argument when `transp`
+    is on the result. The old form had `transp` along a reversed line. The
+    checker refuses a program that states the old form by `refl`. Write
+    `transpBack` in such a statement.
+  - The second component of `fiber A B f y` now has type `Path B y (f x)`.
+    For an existing proof `p : Path B (f x) y`, pass `sym p` when building
+    the fiber or calling `isoCap` or `isoPath`. The section argument of
+    `isoToEquiv` keeps its original direction.
+  - Transport of paths in a universe still leaves the interior stuck.
+    A closed `Text` value also stays stuck on an abstract line of types.
+    On the constant line `fun (_ : I) => Text`, both transports return it.
 - Content-addressed SQLite codebase (S3): Poseidon2 over BN254 Fr, atomic
   `add`, read-only `export`, constant-time `rename`, and 8 `query` forms
   (`name`, `hash`, `refs`, `callers`, `type`, `dependents`,

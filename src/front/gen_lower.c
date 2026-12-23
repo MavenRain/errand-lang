@@ -190,6 +190,7 @@ static GlOpClass classify_op(const Machine *m, Op op, uint32_t inst) {
   switch (op) {
   case OP_INTERVAL:
   case OP_TRANSP:
+  case OP_TRANSP_BACK:
   case OP_SYSTEM:
   case OP_HCOMP:
   case OP_GLUE:
