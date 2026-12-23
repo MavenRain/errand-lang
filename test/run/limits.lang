@@ -71,7 +71,8 @@ def growChunk : Nat -> Bytes -> Bytes :=
   fun (n : Nat) (b : Bytes) => fold dupBytes b n
 
 -- Each step allocates 126 MiB in ~8.2M steps (< EVAL_FUEL_STEPS = 20M);
--- 10 steps fill RUN_ARENA_BYTES and hit RUN_OOM before EVAL_FUEL.
+-- 17 steps fill RUN_ARENA_BYTES (2 GiB since 2026-12-23) and hit RUN_OOM
+-- before EVAL_FUEL; 34 keeps the 2x margin the 512 MiB setting had.
 def oomSteps : Nat -> Script ExitCode :=
   fun (n : Nat) =>
     fold
@@ -84,5 +85,5 @@ def oomSteps : Nat -> Script ExitCode :=
 def runOom : Entry :=
   entryOf 0 0
     (scriptBind (List Bytes) ExitCode argv (fun (xs : List Bytes) =>
-      oomSteps (boolIf (intEq (natToInt (listLen xs)) 0) 10 0)))
+      oomSteps (boolIf (intEq (natToInt (listLen xs)) 0) 34 0)))
     limOnInt
