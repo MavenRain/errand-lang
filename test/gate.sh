@@ -1695,8 +1695,8 @@ for rfile in test/run/*.lang test/run/peak/*.lang; do
 done
 # Verify cleanup cap (500 -> 256) and entry line format on test/run/env.lang.
 build/langc check test/run/env.lang >"$tmp/envcheck.out" 2>/dev/null || true
-if ! rg -q '^entry hello budget=0 cleanup=0 peak=572208258$' "$tmp/envcheck.out" ||
-   ! rg -q '^entry stderrClosed budget=0 cleanup=256 peak=572208258$' "$tmp/envcheck.out"; then
+if ! rg -q '^entry hello budget=0 cleanup=0 peak=2182820994$' "$tmp/envcheck.out" ||
+   ! rg -q '^entry stderrClosed budget=0 cleanup=256 peak=2182820994$' "$tmp/envcheck.out"; then
   echo "FAIL run check entry lines on test/run/env.lang"
   fail=$((fail + 1))
 fi
@@ -1706,18 +1706,18 @@ fi
 status=0
 build/langc check test/check/serve-lines.lang >"$tmp/servecheck.out" 2>"$tmp/servecheck.err" || status=$?
 serve_want=$(cat <<'EOF'
-entry firstEntry budget=128 cleanup=0 peak=572208386
-serve lineServe budget=4096 cleanup=8 statecap=512 peak=572212354
-entry midEntry budget=0 cleanup=256 peak=572208258
-serve chunkServe budget=64 cleanup=256 statecap=32 peak=572208322
-serve minServe budget=2 cleanup=0 statecap=0 peak=572208260
-serve maxServe budget=1073741824 cleanup=256 statecap=0 peak=1645950082
+entry firstEntry budget=128 cleanup=0 peak=2182821122
+serve lineServe budget=4096 cleanup=8 statecap=512 peak=2182825090
+entry midEntry budget=0 cleanup=256 peak=2182820994
+serve chunkServe budget=64 cleanup=256 statecap=32 peak=2182821058
+serve minServe budget=2 cleanup=0 statecap=0 peak=2182820996
+serve maxServe budget=1073741824 cleanup=256 statecap=0 peak=3256562818
 ok
 EOF
 )
 if [ "$status" -ne 0 ] ||
-   ! rg -q '^serve lineServe budget=4096 cleanup=8 statecap=512 peak=572212354$' "$tmp/servecheck.out" ||
-   ! rg -q '^serve chunkServe budget=64 cleanup=256 statecap=32 peak=572208322$' "$tmp/servecheck.out" ||
+   ! rg -q '^serve lineServe budget=4096 cleanup=8 statecap=512 peak=2182825090$' "$tmp/servecheck.out" ||
+   ! rg -q '^serve chunkServe budget=64 cleanup=256 statecap=32 peak=2182821058$' "$tmp/servecheck.out" ||
    [ "$(cat "$tmp/servecheck.out")" != "$serve_want" ]; then
   echo "FAIL check serve lines on test/check/serve-lines.lang (exit $status): $(tr '\n' '|' <"$tmp/servecheck.out") $(head -n 1 "$tmp/servecheck.err")"
   fail=$((fail + 1))
@@ -3435,10 +3435,10 @@ s8u5_json "ok guest simple" 0 exact \
   '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
   empty build/langc check --json "$tmp/s8u5-ok.lang"
 s8u5_json "ok entries and serve" 0 exact \
-  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":572208386},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":572212354}],"diagnostics":[]}' \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":2182821122},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":2182825090}],"diagnostics":[]}' \
   empty build/langc check --json "$tmp/s8u5-entries.lang"
 s8u5_json "ok entry cleanup cap" 0 exact \
-  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":1,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"capEntry","budget":128,"cleanup":256,"statecap":null,"peak":572208386}],"diagnostics":[]}' \
+  '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":1,"typed":1,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"capEntry","budget":128,"cleanup":256,"statecap":null,"peak":2182821122}],"diagnostics":[]}' \
   empty build/langc check --json "$tmp/s8u5-cap.lang"
 s8u5_json "ok kit" 0 exact \
   '{"schema":"errand-check-v1","ok":true,"counts":{"parsed":8,"typed":8,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[],"diagnostics":[]}' \
@@ -3534,7 +3534,7 @@ s8u5_check_entries_parity test/run/fs.lang ""
 s8u5_check_entries_parity test/run/serve.lang ""
 
 # Plain text mode byte parity and stderr parity between text and JSON modes.
-printf 'entry firstEntry budget=128 cleanup=0 peak=572208386\nserve lineServe budget=4096 cleanup=8 statecap=512 peak=572212354\nok\n' >"$tmp/s8u5-want-text.out"
+printf 'entry firstEntry budget=128 cleanup=0 peak=2182821122\nserve lineServe budget=4096 cleanup=8 statecap=512 peak=2182825090\nok\n' >"$tmp/s8u5-want-text.out"
 build/langc check "$tmp/s8u5-entries.lang" >"$tmp/s8u5-got-text.out" 2>"$tmp/s8u5-got-text.err" && [ ! -s "$tmp/s8u5-got-text.err" ] && cmp -s "$tmp/s8u5-got-text.out" "$tmp/s8u5-want-text.out" && s8u5_pass || s8u5_fail "text parity entries" "plain check output changed"
 s8u5_row "text parity kit" 0 "ok" empty build/langc --kit check examples/functions.lang
 s8u5_stderr_parity() {

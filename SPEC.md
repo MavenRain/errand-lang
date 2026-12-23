@@ -597,8 +597,8 @@ shapes refuse with `ENTRY_FORM`; budgets above the maximum refuse with
 Peak bound constants (`src/run/run.h`, verified in U7 under Q-S5-4 (a) and
 Q-S5-11 (a)):
 
-- `RUN_FIXED_BYTES = 572208258` = `RUN_BASE_BYTES` (33554432) +
-  `RUN_ARGS_BYTES` (1048576) + `RUN_ARENA_BYTES` (536870912) +
+- `RUN_FIXED_BYTES = 2182820994` = `RUN_BASE_BYTES` (33554432) +
+  `RUN_ARGS_BYTES` (1048576) + `RUN_ARENA_BYTES` (2147483648) +
   `RUN_STATIC_BYTES` (734338).
 - `RUN_STATIC_BYTES` = `RUN_TLS_BYTES` (40066) + `TRUST_SCRATCH_BYTES`
   (262144) + `TRUST_TABLE_BYTES` (16384) + `RUN_IO_SCRATCH_BYTES` (65536) +
@@ -622,7 +622,7 @@ Darwin anonymous `mmap` reservation limit: on Darwin, anonymous `mmap`
 reserves virtual address space and the OS faults physical pages on first
 write. The reservation enforces `peak` as a hard upper bound on what the
 runner can allocate, bounds peak RSS below
-`budget + RUN_FIXED_BYTES = budget + 572208258`, and refuses a run when
+`budget + RUN_FIXED_BYTES = budget + 2182820994`, and refuses a run when
 address space or a resource limit cannot hold the bound. It is not an OS
 promise that every physical page stays available later. S5 does not touch
 the pages at start, because touching them would make the resident set equal
@@ -662,13 +662,13 @@ to Q-S7-6 (a), Q-S7-11 (a)):
   `serve NAME budget=N cleanup=N statecap=N peak=N` for each `Serve`
   definition in source order (interleaved with `entry` lines) before `ok`,
   with `cleanup = min(FUEL, RUN_CLEANUP_FUEL_MAX)` and
-  `peak = budget + RUN_FIXED_BYTES` (`budget + 572208258`).
+  `peak = budget + RUN_FIXED_BYTES` (`budget + 2182820994`).
 - Frame and state buffers in the world budget: the runner allocates the
   frame buffer (`CAP` bytes), the carry-over buffer (`CAP` bytes) and the
   state copy region (`STATECAP` bytes) inside the declared world `budget`
   within the single `sh_mmap` reservation. Commands inside a step debit
   against the remaining world ledger (`budget - 2 * CAP - STATECAP`).
-  `RUN_FIXED_BYTES` (`572208258`) and every existing `Entry` `peak=` line do
+  `RUN_FIXED_BYTES` (`2182820994`) and every existing `Entry` `peak=` line do
   not change.
 - Per-step memory reclaim and `RUN_STATE`: before the first step, the runner
   marks the arena and the world ledger one time. After a step returns
@@ -1030,7 +1030,7 @@ carriers, 52 C-core ops (including `OP_SCRIPT_BIND` per Q-S5-9 (a)), 11
 domain families (including 26-constructor `Script A` and `Entry`), 17
 decode defs, the `langc run` evaluator runner (`src/run/`, 34-call OS shim
 table, `build/langc-fault` with `-DERRAND_FAULT_SHIM=1`, `sh_mmap` peak
-reservation with `RUN_FIXED_BYTES = 572208258`, world ledger, `SIGINT` and
+reservation with `RUN_FIXED_BYTES = 2182820994`, world ledger, `SIGINT` and
 `SIGTERM` handler dispatch, tempdir sweep), and loopback HTTP/TLS fixture
 `build/test/http-fixture`. Recorded U8 choices R-U8-1 to R-U8-15 are built
 as (a), with R-U8-15 (fixture route `/redirect`) awaiting USER

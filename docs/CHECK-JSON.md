@@ -179,7 +179,7 @@ run time.
 Accepted program with one `Entry` and one `Serve` (exit `0`):
 
 ```json
-{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":572208386},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":572212354}],"diagnostics":[]}
+{"schema":"errand-check-v1","ok":true,"counts":{"parsed":2,"typed":2,"laws":0,"domain":{"defs":91,"laws":0}},"entries":[{"kind":"entry","name":"firstEntry","budget":128,"cleanup":0,"statecap":null,"peak":2182821122},{"kind":"serve","name":"lineServe","budget":4096,"cleanup":8,"statecap":512,"peak":2182825090}],"diagnostics":[]}
 ```
 
 Check refusal (`test/check/rec.lang`, exit `1`; declaration position `1:1`):

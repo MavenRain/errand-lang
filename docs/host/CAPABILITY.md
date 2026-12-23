@@ -81,7 +81,7 @@ UB-free C99 and libtcc native execution.
   (`src/main.c`). A run that reaches it stops with `OOM`.
   `langc eval test/ir/spine.lang foldOnes 4294967296` stops with `OOM`.
 - `langc run` reserves `budget + (RUN_ARENA_BYTES - A0)` bytes before the
-  first effect (`RUN_FIXED_BYTES = 572208258`, `RUN_TCC_BYTES = 4194304`
+  first effect (`RUN_FIXED_BYTES = 2182820994`, `RUN_TCC_BYTES = 4194304`
   inside `RUN_BASE_BYTES`, `src/run/run.h`).
 - First-order IR C99 uses a static fixed-size array `static uint64_t
   nl_heap[W]` where `W` is the largest static heap bound of an entry, at

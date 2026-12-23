@@ -69,7 +69,7 @@ build/langc [--db PATH] serve [--port N] [--once] [--preview]
   definition before `ok`.
 - `run`: compiles and relocates the C99 module in memory with libtcc
   (`RUN_TCC_BYTES` fits inside `RUN_BASE_BYTES`, so `RUN_FIXED_BYTES` =
-  572208258 and `peak=` do not change), reserves
+  2182820994 and `peak=` do not change), reserves
   `budget + (RUN_ARENA_BYTES - A0)` bytes before the first effect, and runs
   `NAME` with `ARGS...` passed byte for byte to `argv`. Pass
   `--engine eval` before `run` to select the S5 evaluator runner.

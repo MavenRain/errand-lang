@@ -371,8 +371,10 @@ def serveDefMemo : Serve :=
           (fun (_ : Unit) => scPure ExitCode (exitCodeOf 0))))))
     defaultOnInt
 
--- 14. S7 U5: long-session flat-RSS row (10000 lines, 64 KiB concat per step
--- > 655 MiB total > 512 MiB RUN_ARENA_BYTES; peak RSS stays flat).
+-- 14. S7 U5: long-session flat-RSS row (10000 lines, 64 KiB concat per step,
+-- 655 MiB total). This was over the 512 MiB RUN_ARENA_BYTES of U5. The arena
+-- is 2 GiB now, so the total fits it without reclaim; the row keeps the exit
+-- and peak RSS checks.
 def serveLongRss : Serve :=
   serveOf 4096 4 (frameLines 16) 512
     (pack (Prod Int Bytes) (pair (pair 0 big64k) (pair

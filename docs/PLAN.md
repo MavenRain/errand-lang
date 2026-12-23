@@ -238,7 +238,7 @@ The user made the S5 decisions on 2026-12-07 and 2026-12-08.
 - Q-S5-4 (O6 peak bound and reservation in S5). RULED (a): each `Entry`
   declares a literal world-byte budget (`<= RUN_BUDGET_MAX = 1073741824`);
   `langc check` prints `peak = budget + RUN_FIXED_BYTES` (`RUN_FIXED_BYTES =
-  572208258`); the runner reserves `budget + (RUN_ARENA_BYTES - A0)` via
+  2182820994`); the runner reserves `budget + (RUN_ARENA_BYTES - A0)` via
   one `sh_mmap` before the first effect (`RUN_RESERVE`, exit 126 on
   failure) and debits world caps from the ledger before each world-sized
   call.
@@ -266,7 +266,7 @@ The user made the S5 decisions on 2026-12-07 and 2026-12-08.
 - Q-S5-11 (`fs_tempdirs` and `fs_sweep_stack` peak constants). RULED (a):
   keep `RUN_TEMPDIRS_MAX = 64` and `FS_PATH_MAX_BYTES = 1023`; reconcile
   `RUN_TEMPDIR_TABLE_BYTES` (66560) and `RUN_SWEEP_STACK_BYTES` (17408)
-  into `RUN_STATIC_BYTES` (734338) and `RUN_FIXED_BYTES` (572208258).
+  into `RUN_STATIC_BYTES` (734338) and `RUN_FIXED_BYTES` (2182820994).
 - U8 implements option (a) for R-U8-1 to R-U8-15. These cover the host
   character set and lower-case normalization (R-U8-1), the check for
   printable target bytes other than `#` (R-U8-2),
@@ -301,7 +301,7 @@ The user chose option (a) for all 21 S6 questions on 2026-12-09.
   `tcc_add_file` (`TCC_OUTPUT_EXE`).
 - Q-S6-4 (libtcc memory and peak). RULED (a): libtcc compiles and relocates
   before `run_reserve`; `RUN_TCC_BYTES` (`4194304`, 4 MiB) fits inside
-  `RUN_BASE_BYTES` headroom, so `RUN_FIXED_BYTES` (`572208258`) and all
+  `RUN_BASE_BYTES` headroom, so `RUN_FIXED_BYTES` (`2182820994`) and all
   `peak=` lines stay unchanged.
 - Q-S6-5 (fuel and depth in native code). RULED (a): native code charges
   the same per-command `run_grant` at closure calls and loop iterations (at
@@ -595,7 +595,7 @@ The user chose option (a) for all 21 S6 questions on 2026-12-09.
   USER): first modify the runner so an `Entry` reclaims arena memory between
   fold steps (adds a dedicated unit U3 before the hook and kit ports; runtime
   ABI and pins may move). U2 probe P3 confirmed linear arena growth in pure
-  `Entry` folds up to the 512 MiB `RUN_OOM` cap.
+  `Entry` folds up to the `RUN_OOM` cap (then 512 MiB, now 2 GiB).
 - Q-S9-13 (U6 classifier input). RULED (2026-12-12, USER). Count all
   stdin bytes, including JSON whitespace. Classify up to and including
   8,388,608 bytes. Above this limit, exit 0 with no stdout. On each
@@ -633,7 +633,7 @@ refuses a program that does not handle each arm (ruled in S1):
 | E-6 | File system faults (missing, permission, not a directory, disk full, a race with another process) | Each file command gives a sum with one arm for each fault. The checker refuses a match that does not handle each arm |
 | E-7 | Process faults (spawn failure, nonzero exit, signal, time-out, output too large) | `procRun` and `procPipe` (Q-S5-8 (a)) take a `CmdSpec` argument vector (no shell text, so no quoting errors and no injection), a time-out and output caps, with guest `Bytes` stdin. They give `ProcResult`: `procExited`, `procSignaled`, `procSpawnFailed`, `procTimedOut`, `procOver` |
 | E-8 | Divergence | Recursion is structural only. Each loop is a fold over finite data or over a `Nat` fuel. A poll loop has a fuel and a deadline. The B4 text pattern engine is linear in time (no backtracking, Q-S4-8), so each match ends. A server is a cocell (section 3): each step ends |
-| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read or list, process output, `readStdin` per Q-S5-6 (a), HTTP response, system trust bundle or HTTP server request body) has a byte cap in the call and an `Over` arm (`capOver` or `procOver`). The S10 host maps an over-cap body to HTTP 413. B11 client request body and `procRun`/`procPipe` stdin are guest `Bytes`. The checker prints `peak = budget + RUN_FIXED_BYTES` (`572208258`), and the runner reserves it before the first effect (Q-S1-6 (a), Q-S5-4 (a), Q-S6-4 (a); Darwin `mmap` reserves address space and faults pages on write). Folds and unfold compile to loops in S6 (arena post-order stack for trees and mutual blocks; guarded C recursion only at closure calls with `EVAL_DEPTH`, Q-S6-5 (a), Q-S6-6 (a)) |
+| E-9 | Out of memory, stack overflow | Each input whose size the world sets (a file read or list, process output, `readStdin` per Q-S5-6 (a), HTTP response, system trust bundle or HTTP server request body) has a byte cap in the call and an `Over` arm (`capOver` or `procOver`). The S10 host maps an over-cap body to HTTP 413. B11 client request body and `procRun`/`procPipe` stdin are guest `Bytes`. The checker prints `peak = budget + RUN_FIXED_BYTES` (`2182820994`), and the runner reserves it before the first effect (Q-S1-6 (a), Q-S5-4 (a), Q-S6-4 (a); Darwin `mmap` reserves address space and faults pages on write). Folds and unfold compile to loops in S6 (arena post-order stack for trees and mutual blocks; guarded C recursion only at closure calls with `EVAL_DEPTH`, Q-S6-5 (a), Q-S6-6 (a)) |
 | E-10 | Faults from outside the process (`SIGINT`, `SIGTERM`, `SIGKILL`, power loss, a full machine) | Each `Entry` declares `entryOnInterrupt : Interrupt -> Script ExitCode` (`sigInt`, `sigTerm`, C1) and `entryCleanupFuel` (C2, Q-S1-7 (b), Q-S5-2 (a)); the runner dispatches `SIGINT` and `SIGTERM` to that arm under `RUN_CLEANUP_FUEL_MAX = 256` and `RUN_CLEANUP_WALL_MS = 5000` ms. `SIGKILL`, power loss and a full machine stay outside R1. The runner masks `SIGPIPE`, so a write to a closed pipe gives `stdioClosed` |
 | E-11 | Database faults (busy, full, corrupt) | Each database call gives a sum (`Ok`, `Busy`, `Full`, `Corrupt`), as notary-lang E-3 |
 | E-12 | Missing environment variable, text that is not UTF-8 in arguments or the environment | `env` gives `Option`. Arguments and environment values are `Bytes`, with a decode sum to `Text` |
@@ -801,7 +801,7 @@ Ruled (Q-S1-9 (a), Q-S5-5 (a), Q-S6-0 to Q-S6-16 (a)):
   Q-S6-10 (a)). Passing `--engine eval` before `run` selects the S5
   evaluator runner; native start faults and `--db` load errors exit 126
   with no fallback. `RUN_TCC_BYTES` (`4194304`) comes out of
-  `RUN_BASE_BYTES`, leaving `RUN_FIXED_BYTES` (`572208258`) and `peak=`
+  `RUN_BASE_BYTES`, leaving `RUN_FIXED_BYTES` (`2182820994`) and `peak=`
   unchanged (Q-S6-4 (a)).
 - S6 adds standalone native executable builds: `langc build PROG NAME -o
   OUT [--c99]` and `langc --db PATH build NAME -o OUT [--c99]` link a
@@ -907,7 +907,7 @@ for U3 to U7 and two archive checks. The tests took `175.233 s` with
 a peak of `366.8 MB`. In the S7 U8 resource checks, the
 built `serveLongRss` executable has a flat RSS of 2,129,920 / 2,146,304 /
 2,146,304 bytes for 100 / 1,000 / 10,000 input lines (static bound
-`peak=572212354`); a 200-step MCP session under `ulimit -n 32` passes (201
+`peak=2182825090`); a 200-step MCP session under `ulimit -n 32` passes (201
 responses, 100 `isError` results, 0 RPC errors, 24,215,552 bytes RSS);
 `check-rt-nm` refuses `mcp_run`, `mcp_serve` and `check_summary_print` in
 `librt.a`, and the `nm` scans of `librt.a` and `librt-fault.a` find 0 hits
@@ -1147,7 +1147,7 @@ bounded cleanup fuel).
 - Q-S5-3 (O14 for S5): opaque C-core carriers plus domain sums, 26-ctor
   `Script A`, and `Entry`.
 - Q-S5-4 (O6): declared world-byte budget, static `peak = budget +
-  RUN_FIXED_BYTES` (`572208258`), `sh_mmap` reservation and world ledger.
+  RUN_FIXED_BYTES` (`2182820994`), `sh_mmap` reservation and world ledger.
 - Q-S5-5: `langc run` evaluator runner + 34-call OS shim + `build/langc-fault`
   + arm-table gate row.
 - Q-S5-6 (C3, C4): one capped `readStdin` in S5; `StdinStream` cocell stays

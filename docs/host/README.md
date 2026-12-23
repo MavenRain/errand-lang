@@ -334,7 +334,7 @@ names a slice of the source lineage (rampart-lang), not a slice of
   step limit, so `test/grid.awk` uses large values only for entries with no
   loop.
 - The arena of `langc` stops at 1 GiB. `langc run` reserves
-  `budget + (RUN_ARENA_BYTES - A0)` bytes (`RUN_FIXED_BYTES = 572208258`,
+  `budget + (RUN_ARENA_BYTES - A0)` bytes (`RUN_FIXED_BYTES = 2182820994`,
   `RUN_TCC_BYTES = 4194304` inside `RUN_BASE_BYTES`). First-order IR uses a
   static `nl_heap[W]` array and refuses unbounded heap use with
   `REFUSE_LOWER` (`test/ir/spine.lang`).

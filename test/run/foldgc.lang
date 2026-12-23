@@ -47,7 +47,8 @@ def rtNat : List Bytes -> Int -> Nat :=
   fun (args : List Bytes) (n : Int) =>
     option 0 (fun (k : Nat) => k) (intToNat (intAdd (natToInt (listLen args)) n))
 
--- 1. Long foldNat (310,000 steps; exceeds 512 MiB arena cap without reclaim).
+-- 1. Long foldNat (310,000 steps). Without reclaim this exceeded the 512 MiB
+-- arena cap in force when the row was written; not re-measured at 2 GiB.
 def natStep : Prod Int Text -> Prod Int Text :=
   fun (st : Prod Int Text) =>
     boolIf (intEq (natToInt (textByteLen (second st))) 16)
