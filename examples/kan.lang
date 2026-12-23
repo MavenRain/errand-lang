@@ -1,7 +1,7 @@
 -- Kan operations (S2a): transp on closed, Pi and Sigma lines, the library
 -- transport, subst, J and JRefl, and the J rule at a closed type.
 def transportRefl : (A : Type 0) -> (a : A) -> Path A (transp (fun (_ : I) => A) i0 a) a := fun (A : Type 0) (a : A) (i : I) => transp (fun (_ : I) => A) i a
-def transportPi : (A0 A1 B0 B1 : Type 0) -> (pA : Path Type 0 A0 A1) -> (pB : Path Type 0 B0 B1) -> (f : A0 -> B0) -> Path (A1 -> B1) (transp (fun (i : I) => pA @ i -> pB @ i) i0 f) (fun (x : A1) => transport B0 B1 pB (f (transport A1 A0 (sym pA) x))) := fun (A0 A1 B0 B1 : Type 0) (pA : Path Type 0 A0 A1) (pB : Path Type 0 B0 B1) (f : A0 -> B0) => refl
+def transportPi : (A0 A1 B0 B1 : Type 0) -> (pA : Path Type 0 A0 A1) -> (pB : Path Type 0 B0 B1) -> (f : A0 -> B0) -> Path (A1 -> B1) (transp (fun (i : I) => pA @ i -> pB @ i) i0 f) (fun (x : A1) => transport B0 B1 pB (f (transpBack (fun (i : I) => pA @ i) i0 x))) := fun (A0 A1 B0 B1 : Type 0) (pA : Path Type 0 A0 A1) (pB : Path Type 0 B0 B1) (f : A0 -> B0) => refl
 def transportSigma : (A0 A1 : Type 0) -> (pA : Path Type 0 A0 A1) -> (u : Sigma (x : A0) (Path A0 x x)) -> Path Sigma (x : A1) (Path A1 x x) (transp (fun (i : I) => Sigma (x : pA @ i) (Path (pA @ i) x x)) i0 u) (pack (transport A0 A1 pA (witness u)) (transp (fun (i : I) => Path (pA @ i) (transp (fun (j : I) => pA @ (i /\ j)) ~i (witness u)) (transp (fun (j : I) => pA @ (i /\ j)) ~i (witness u))) i0 (payload u))) := fun (A0 A1 : Type 0) (pA : Path Type 0 A0 A1) (u : Sigma (x : A0) (Path A0 x x)) => refl
 def motive : (y : Nat) -> Path Nat 0 y -> Type 0 := fun (y : Nat) (p : Path Nat 0 y) => Nat
 def jNat : Nat := J Nat 0 motive 5 0 refl

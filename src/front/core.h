@@ -311,7 +311,9 @@ typedef enum {
   OP_TRUST_PEM_PARSE,
   OP_TRUST_ANCHORS_COUNT,
   /* Packed little-endian signed 16-bit integer vector dot product on Bytes. */
-  OP_BYTES_DOT_I16
+  OP_BYTES_DOT_I16,
+  /* transpBack L phi x: transport from L(i1) to L(i0) (Dedekind D2). */
+  OP_TRANSP_BACK
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -396,11 +398,14 @@ typedef struct {
 typedef enum {
   CLOS_CORE,
   CLOS_LINE_PART, /* PLAM: r |-> the type argument FIELD of L(r); args: L */
-  CLOS_PI_DOM,    /* PLAM: j |-> the domain of L(r \/ ~j); args: L, r */
-  CLOS_PI_COD,    /* PLAM: i |-> B(i) (x'(i)); args: L, phi, x */
-  CLOS_TRANSP_PI, /* LAM: x |-> transp B' phi (f (x'(i0))); args: L, phi, f */
-  CLOS_SIGMA_DOM, /* PLAM: j |-> the domain of L(r /\ j); args: L, r */
-  CLOS_SIGMA_COD, /* PLAM: i |-> B(i) (a'(i)); args: L, phi, u */
+  /* FIELD holds the transport direction. The domain closures use the
+     direction of their own fill, opposite to the function for Pi.
+     The fill point is r /\ j forward and r \/ j back. */
+  CLOS_PI_DOM,    /* PLAM from j to the Pi domain at the fill point (L, r) */
+  CLOS_PI_COD,    /* PLAM from i to B(i) at the argument fill (L, phi, x) */
+  CLOS_TRANSP_PI, /* LAM from x to the transported result of f (L, phi, f) */
+  CLOS_SIGMA_DOM, /* PLAM from j to the Sigma domain at the fill point (L, r) */
+  CLOS_SIGMA_COD, /* PLAM from i to B(i) at the first component fill (L, phi, u) */
   /* S2b. A SYS tag is the map of one branch b of a system. */
   CLOS_CONST,          /* PLAM: _ |-> v; args: v */
   CLOS_SYS_APP,        /* PLAM: i |-> b i x; args: b, x */
@@ -408,32 +413,33 @@ typedef enum {
   CLOS_SYS_SIGMA,      /* PLAM: i |-> the part FIELD of b i; args: b */
   CLOS_SYS_ARG,        /* PLAM: i |-> the argument FIELD of b i; args: b */
   CLOS_SYS_MEET,       /* PLAM: j |-> b (i /\ j); args: b, i */
-  CLOS_COMP_BRANCH,    /* PLAM: i |-> transp (fun j => L (i \/ j)) i (b i); args: b, L */
+  CLOS_COMP_BRANCH,    /* PLAM: i |-> transp (fun j => L (i \/ j)) i (b i), or transpBack (fun j => L (i /\ j)) (~i) (b i); field: direction; args: b, L */
   CLOS_LINE_JOIN,      /* PLAM: j |-> L (i \/ j); args: L, i */
   CLOS_HCOMP_PI,       /* LAM: x |-> hcomp (B x) phi (sys x) (u0 x); args: A, phi, sys, u0 */
   CLOS_HCOMP_PATHP,    /* PLAM: j |-> hcomp (A j) ...; args: A, phi, sys, u0 */
   CLOS_SIGMA_FILL_COD, /* PLAM: i |-> B (hfill A phi sys u i); args: A, phi, sys, u */
-  CLOS_TRANSP_PATHP,   /* PLAM: r |-> comp of p0 @ r (rule 7); args: L, phi, p0 */
+  CLOS_TRANSP_PATHP,   /* PLAM: r |-> comp of p0 @ r (rule 7); field: direction; args: L, phi, p0 */
+  CLOS_COMP_TURN,      /* PLAM: r |-> the tube b of a back comp, moved to L(i0) and turned; args: b, L */
   CLOS_PATHP_LINE,     /* PLAM: i |-> L(i) at r; args: L, r */
   CLOS_PATHP_END,      /* PLAM: i |-> the end FIELD of L(i); args: L */
   CLOS_SYS_FOLD,       /* PLAM: j |-> fold (b j) with the cases and RES of F; args: b, F (a stuck fold); field: the family */
-  /* transp at a family with parameters (S4 item 11). */
-  CLOS_FAMILY_FIELD,   /* PLAM: r |-> the type of the point field FIELD of the constructor of v at the parameters of L(r) and the fills at r of the earlier fields (item 13); args: L, v, phi */
-  CLOS_SYS_TRANSP,     /* PLAM: j |-> transp L phi (b j); args: b, L, phi */
+  /* Transport at a family with parameters (S4 items 11 and 13). */
+  CLOS_FAMILY_FIELD,   /* PLAM from r to the type of FIELD at L(r) and earlier fills (L, v, phi, source end) */
+  CLOS_SYS_TRANSP,     /* PLAM from j to b j transported in direction FIELD (b, L, phi) */
   CLOS_LINE_MEET,      /* PLAM: j |-> L (i /\ j); args: L, i */
   /* S4 item 14. */
   CLOS_FOLD_PATH,      /* PLAM: k |-> fold (p @ k) with the cases and RES of F; args: p, a, b (the ends of p), F (a stuck fold); field: the family */
   CLOS_FOLD_FACE,      /* PLAM: k |-> fold (X at the first interval E, the second k) with the cases and RES of F; args: X, E, F (a stuck fold); field: the family */
-  /* transp at Glue (S3b). FIELD is the fresh level of the key KEYF. */
+  /* transp and transpBack at Glue (S3b). */
   CLOS_GLUE_BASE,      /* PLAM: r |-> A(r) of the Glue line L; args: L */
-  CLOS_GLUE_T,         /* PLAM: j |-> T(r /\ j) of the branch KEYF; args: L, keyf, r */
-  CLOS_GLUE_FILL,      /* PLAM: r |-> witness (e r) (transpFill T psi u0 r); args: L, keyf, psi, u0 */
+  CLOS_GLUE_T,         /* PLAM: j |-> T(j) of the branch KEYF; field: the fresh level of KEYF; args: L, keyf */
+  CLOS_GLUE_FILL,      /* PLAM: r |-> witness (e r) (the fill of u0 along T at r); field: direction; args: T (a CLOS_GLUE_T), psi, u0 */
   CLOS_CONTR_AT,       /* PLAM: j |-> c x @ j, c a contraction; args: c, x, center */
-  CLOS_PATH_REV,       /* PLAM: j |-> w @ ~j; args: w, a, b (the ends of w) */
+  CLOS_PATH_AT,        /* PLAM: j |-> w @ j; args: w, a, b (the ends of w) */
   CLOS_SYS_UNGLUE,     /* PLAM: j |-> unglue (b j) at the Glue type G; args: b, G */
   CLOS_GLUE_HFILL,     /* PLAM: j |-> witness e (hfill T psi u u0 j); args: pack T e, psi, u, u0 */
   CLOS_SYS_RESTRICT,   /* PLAM: j |-> b j restricted to the Glue key K; args: b, K */
-  CLOS_EQUIV_LINE,     /* PLAM: j |-> Equiv T (b (~j)) (hcomp in U); args: b, T */
+  CLOS_EQUIV_LINE,     /* PLAM: j |-> Equiv T (b j) (hcomp in U); args: b, T */
   CLOS_SCRIPT_BIND,    /* LAM: r |-> bind queue over base_k r (Q-S5-9 (a)); args: base_k, queue, b_last */
   CLOS_NATIVE          /* LAM: x |-> the native lambda FIELD at x (S6 Q-S6-0 (a)); args: the captured free variables */
 } ClosTag;

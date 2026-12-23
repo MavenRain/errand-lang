@@ -103,6 +103,7 @@ typedef enum {
   RULE_CONG,
   RULE_FUNEXT,
   RULE_TRANSP,
+  RULE_TRANSP_BACK,
   RULE_HCOMP,
   RULE_NAT2,
   RULE_LEN, /* S3: len A r */
@@ -197,6 +198,7 @@ static const Builtin BUILTINS[] = {
   {"cong", 2, RULE_CONG, OP_INTERVAL, OP_NAT, 0, VIS_GUEST},
   {"funExt", 1, RULE_FUNEXT, OP_INTERVAL, OP_NAT, 0, VIS_GUEST},
   {"transp", 3, RULE_TRANSP, OP_TRANSP, OP_NAT, 0, VIS_GUEST},
+  {"transpBack", 3, RULE_TRANSP_BACK, OP_TRANSP_BACK, OP_NAT, 0, VIS_GUEST},
   {"hcomp", 4, RULE_HCOMP, OP_HCOMP, OP_NAT, 0, VIS_GUEST},
   {"Glue", 3, RULE_GLUE, OP_GLUE, OP_NAT, 0, VIS_GUEST},
   {"glue", 2, RULE_GLUE_ELEM, OP_GLUE_ELEM, OP_NAT, 0, VIS_GUEST},
@@ -2273,7 +2275,7 @@ static const Core *rule_funext(Call *k) {
 }
 
 /* TRANSP_LINE: the line names its interval variable in the message. */
-static const Core *transp_line_fail(Checker *c, const char *name, const Value *face, const Core *line) {
+static const Core *transp_line_fail(Checker *c, Op op, const char *name, const Value *face, const Core *line) {
   const Value *v = at(c, line, val_ivar(c->m, c->level));
   const char *f = show(c, face);
   const char *zero = show(c, at(c, line, val_iend(c->m, 0)));
@@ -2282,18 +2284,20 @@ static const Core *transp_line_fail(Checker *c, const char *name, const Value *f
     return NULL;
   bound = show(c, v);
   pop(c);
-  return nul(FAIL(c, "TRANSP_LINE", "the line of transp must be constant where %s holds, but it is %s at %s and %s at i0", f, bound, path_binder(name), zero));
+  return nul(FAIL(c, "TRANSP_LINE", "the line of %s must be constant where %s holds, but it is %s at %s and %s at i0", op == OP_TRANSP_BACK ? "transpBack" : "transp", f, bound, path_binder(name), zero));
 }
 
 /* transp (fun i => A) phi a, with phi : I and a : A[i0], of type A[i1]
    (S2 R3 (a)). On each face of phi the line is constant: under the face
-   map of each conjunction, A at a fresh i is A at i0. */
-static const Core *rule_transp(Call *k) {
+   map of each conjunction, A at a fresh i is A at i0. transpBack has the
+   same rule with the ends exchanged: a : A[i1], of type A[i0]. */
+static const Core *rule_transp(Call *k, Op op) {
   Checker *c = k->c;
+  int source = op == OP_TRANSP_BACK;
   uint64_t level = 0;
   const Core *line = check_line(c, k->args[0], &level);
   const Core *phi = line == NULL ? NULL : check(c, k->args[1], interval_type(c));
-  const Core *a = phi == NULL ? NULL : check(c, k->args[2], at(c, line, val_iend(c->m, 0)));
+  const Core *a = phi == NULL ? NULL : check(c, k->args[2], at(c, line, val_iend(c->m, source)));
   const Value *face = a == NULL ? NULL : face_norm(c->m, here(c, phi));
   const Env *e = NULL;
   uint32_t j;
@@ -2303,10 +2307,10 @@ static const Core *rule_transp(Call *k) {
     if (!env_face(c->m, c->env, &face->conj[j], &e))
       return NULL;
     if (!conv_values(c->m, c->level + 1u, eval_core(c->m, env_push(c->m, e, val_ivar(c->m, c->level)), line), eval_core(c->m, env_push(c->m, e, val_iend(c->m, 0)), line)))
-      return transp_line_fail(c, k->args[0]->name, face, line);
+      return transp_line_fail(c, op, k->args[0]->name, face, line);
   }
-  k->type = at(c, line, val_iend(c->m, 1));
-  return op3(c, OP_TRANSP, 0, 3, core_bind(c, CORE_PLAM, path_binder(k->args[0]->name), NULL, line), phi, a);
+  k->type = at(c, line, val_iend(c->m, !source));
+  return op3(c, op, 0, 3, core_bind(c, CORE_PLAM, path_binder(k->args[0]->name), NULL, line), phi, a);
 }
 
 /* A branch `k -> t` of a system: the core of its key, the face normal
@@ -3851,7 +3855,9 @@ static const Core *rule(Call *k) {
   case RULE_FUNEXT:
     return rule_funext(k);
   case RULE_TRANSP:
-    return rule_transp(k);
+    return rule_transp(k, OP_TRANSP);
+  case RULE_TRANSP_BACK:
+    return rule_transp(k, OP_TRANSP_BACK);
   case RULE_HCOMP:
     return rule_hcomp(k);
   case RULE_GLUE:

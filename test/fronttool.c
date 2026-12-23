@@ -881,6 +881,7 @@ static int gl_refusals(void) {
   ok &= gl_expect_refuse("def badSig : Type 0 := Sigma (x : Nat) Nat\n", "badSig", "NATIVE_REFUSE_KAN", "badSig");
   ok &= gl_expect_refuse("def badPath : Path Nat 0 0 := fun (i : I) => 0\n", "badPath", "NATIVE_REFUSE_KAN", "badPath");
   ok &= gl_expect_refuse("def badTransp : Nat := transp (fun (i : I) => Nat) i0 0\n", "badTransp", "NATIVE_REFUSE_KAN", "badTransp");
+  ok &= gl_expect_refuse("def badBack : Nat := transpBack (fun (i : I) => Nat) i0 0\n", "badBack", "NATIVE_REFUSE_KAN", "badBack");
   ok &= gl_expect_refuse(
     "family Circ := cBase | cLoop (i : I) [ ~i -> cBase, i -> cBase ]\n"
     "def badHit : Circ := cLoop i0\n",
@@ -1613,6 +1614,16 @@ int main(void) {
                "| vc (item : A) : V A (ss zs) "
                "| seg (i : I) : V A zs [ ~i -> vn A, i -> vn A ]\n"
                "def result : Path Nat (fold 0 (fun a => a) refl (vc Nat 7)) 7 := refl", NULL);
+  /* An abstract line distinguishes the two endpoints and cannot be
+     constant on the whole interval. */
+  ok &= guest("def wrongSource : (A B : Type 0) -> (P : Path Type 0 A B) -> A -> A := "
+              "fun (A B : Type 0) (P : Path Type 0 A B) (x : A) => transpBack (fun (i : I) => P @ i) i0 x", "TYPE_MISMATCH");
+  ok &= guest("def wrongTarget : (A B : Type 0) -> (P : Path Type 0 A B) -> B -> B := "
+              "fun (A B : Type 0) (P : Path Type 0 A B) (y : B) => transpBack (fun (i : I) => P @ i) i0 y", "TYPE_MISMATCH");
+  ok &= guest("def wrongFace : (A B : Type 0) -> (P : Path Type 0 A B) -> B -> A := "
+              "fun (A B : Type 0) (P : Path Type 0 A B) (y : B) => transpBack (fun (i : I) => P @ i) i1 y", "TRANSP_LINE");
+  ok &= guest("def neutralBack : (A : Type 0) -> (x : A) -> Path A (transpBack (fun (_ : I) => A) i0 x) x := "
+              "fun (A : Type 0) (x : A) => refl", "PATH_END");
   /* A transport's printed result must still inhabit the destination fibre. */
   ok &= normal_roundtrip_in("family Sz := zs | ss (pred : Sz)\n"
                             "family V (A : Type 0) : Sz -> Type 0 := vn : V A zs | vg (vgOf : A) : V A zs",
@@ -1621,6 +1632,10 @@ int main(void) {
                             "| edge (i : I) [ ~i -> zs, i -> ss zs ]\n"
                             "family V : Sz -> Type 0 := vn : V zs | vc : V (ss zs)",
                             "V (ss zs)", "transp (fun (i : I) => V (edge i)) i0 vn");
+  ok &= normal_roundtrip_in("family Sz := zs | ss (pred : Sz) "
+                            "| edge (i : I) [ ~i -> zs, i -> ss zs ]\n"
+                            "family V : Sz -> Type 0 := vn : V zs | vc : V (ss zs)",
+                            "V zs", "transpBack (fun (i : I) => V (edge i)) i0 vc");
   ok &= normal_roundtrip_in("family Even := ez | es (oddPrev : Odd) "
                             "and Odd := os (evenPrev : Even)",
                             "Even", "transp (fun (i : I) => Even) i0 (es (os ez))");

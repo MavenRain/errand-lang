@@ -73,8 +73,8 @@ an optional Write reminder. See `docs/PORTS.md` for the live status.
   arm-table rows with 14 codes, 162 run vectors across 17 files with 161
   both-engine rows, 160 built exes with 7 peaks, 160/160 C99 UB scans and
   160/160 UBSan exes, 32/32 DB run/build checks, 27/27 serve checks,
-  294/294 `mcptool` checks, 42/42 `mcp` checks, 176/176 `fmt` checks,
-  83/83 `check --json` checks, 40/40 `skill` checks, 62/62 `tokens` checks,
+  294/294 `mcptool` checks, 42/42 `mcp` checks, 212/212 `fmt` checks,
+  92/92 `check --json` checks, 40/40 `skill` checks, 62/62 `tokens` checks,
   176/176 S9 checks, 4 probes `PROBE OK`, 3 regression suites passed).
 - `make check` includes `make check-service`. Check the three files in
   `service/` and the five discovery files. The gate tests the CLI and a

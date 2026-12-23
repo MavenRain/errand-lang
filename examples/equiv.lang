@@ -17,3 +17,15 @@ def plus3At9 : Path (Fin 11) (witness (isoToEquiv (Fin 11) (Fin 11) plus3 minus3
 def addMod : Fin 11 := finAdd 11 9 3
 def rot : (r : Fin 3) -> Fin 3 := fun (r : Fin 3) => finAdd 3 r 1
 def rot2 : Fin 3 := rot 2
+-- The fiber path goes from y to f x: fiber is that Sigma, the contraction
+-- of idEquiv ends at the given fiber, and the center of isoToEquiv has
+-- the pathSym of the section.
+def lawFiber : (A B : Type 0) -> (f : A -> B) -> (y : B) -> Path Type 0 (fiber A B f y) Sigma (x : A) (Path B y (f x)) := fun (A B : Type 0) (f : A -> B) (y : B) => refl
+def lawIdContr : (A : Type 0) -> (y : A) -> (z : fiber A A (fun (x : A) => x) y) -> Path (Path A y (witness z)) (payload (payload (payload (idEquiv A) y) z @ i1)) (payload z) := fun (A : Type 0) (y : A) (z : fiber A A (fun (x : A) => x) y) => refl
+def lawIsoCenter : (A B : Type 0) -> (f : A -> B) -> (g : B -> A) -> (s : (y : B) -> Path B (f (g y)) y) -> (t : (x : A) -> Path A (g (f x)) x) -> (y : B) -> Path (fiber A B f y) (witness (payload (isoToEquiv A B f g s t) y)) (pack (g y) (pathSym B (f (g y)) y (s y))) := fun (A B : Type 0) (f : A -> B) (g : B -> A) (s : (y : B) -> Path B (f (g y)) y) (t : (x : A) -> Path A (g (f x)) x) (y : B) => refl
+def lawPathSymClosed : Path (Path Nat 1200 1200) (pathSym Nat 1200 1200 refl) refl := refl
+-- Transport inside ua at a variable point r with a variable equivalence:
+-- its ends are the transports in A and in B. The tube of transp_glue is
+-- tested in test/pathtool.c.
+def gluePoint : (A B : Type 0) -> (e : Equiv A B) -> (x : A) -> PathP (fun (r : I) => ua A B e @ r) x (witness e x) := fun (A B : Type 0) (e : Equiv A B) (x : A) (r : I) => glue (fun (_ : I) => [ ~r -> x, r -> witness e x ]) (witness e x)
+def lawGlueTransp : (A B : Type 0) -> (e : Equiv A B) -> (x : A) -> PathP (fun (r : I) => ua A B e @ r) (transp (fun (_ : I) => A) i0 x) (transp (fun (_ : I) => B) i0 (witness e x)) := fun (A B : Type 0) (e : Equiv A B) (x : A) (r : I) => transp (fun (_ : I) => ua A B e @ r) i0 (gluePoint A B e x @ r)

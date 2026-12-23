@@ -220,6 +220,10 @@ that a host cannot satisfy makes the status PARTIAL or HOST-LIMIT.
 - Elimination: `transport P e u : P y` when `e : Eq A x y` and `u : P x`.
   `cong f e : Eq B (f x) (f y)` when `f : A -> B` and `e : Eq A x y`.
 - Laws: `transport P (refl x) u = u`. `cong f (refl x) = refl (f x)`.
+- On `Path`, the host `tcc-wasm` has two transports along a line
+  `L : I -> Type`. `transp L phi x : L i1` when `x : L i0`.
+  `transpBack L phi x : L i0` when `x : L i1`. The line is constant where
+  `phi` holds, and there each result is `x`.
 
 ### F14 Universes
 

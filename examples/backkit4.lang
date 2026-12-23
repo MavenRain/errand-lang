@@ -1,0 +1,13 @@
+-- Transport between an empty Glue face and a full face on Fin 5.
+def addEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r 1) (fun (r : Fin 5) => finAdd 5 r 4) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def dblEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r r) (fun (r : Fin 5) => finAdd 5 r (finAdd 5 r r)) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def addLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) addEquiv
+def dblLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) dblEquiv
+-- The images of 0, 1 and 2, in this order.
+def Images5 : Type 0 := Prod (Fin 5) (Prod (Fin 5) (Fin 5))
+def images5 : (Fin 5 -> Fin 5) -> Images5 := fun (f : Fin 5 -> Fin 5) => pair (f 0) (pair (f 1) (f 2))
+-- The face i is empty at i0, where the type is Glue with no branch, and full
+-- at i1.
+def NoFace : Type 0 := Glue (Fin 5) i0 (fun (_ : I) => [ ])
+def lawUnivFaceMap : Path Images5 (images5 (fun (x : Fin 5) => transp (fun (i : I) => hcomp Type 0 i (fun (j : I) => [ i -> dblLine @ j ]) (addLine @ i)) i0 (glue (fun (_ : I) => [ ]) x))) (pair 2 (pair 4 1)) := refl
+def lawUnivFaceInverse : Path NoFace (transpBack (fun (i : I) => hcomp Type 0 i (fun (j : I) => [ i -> dblLine @ j ]) (addLine @ i)) i0 1) (glue (fun (_ : I) => [ ]) 2) := refl

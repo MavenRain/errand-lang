@@ -198,12 +198,18 @@ and Ratified : Charter -> Type 0 := ratify (ratifyBase : Charter) (ratifyRule : 
 -- Equivalences (S3a, R3 (a)): contractible types, fibers, isEquiv and
 -- Equiv as Sigma types (the map, then for each y the center pack x p and
 -- the contraction), idEquiv, and isoToEquiv as in agda/cubical
--- isoToIsEquiv. isoCap is the fill at k = i1; isoPath is the first part
--- of the fiber path. The squares are inline, with j flipped.
+-- isoToIsEquiv. The fiber path goes from y to f x, so each ~ here is a
+-- face. pathSym is the reverse of a path as an hcomp. isoCap is the fill
+-- at k = i1, isoFill is the square under it, and isoPath is the first
+-- part of the fiber path. The one backward composition of isoToEquiv is
+-- a forward hcomp with pathSym tubes.
 def isContr : (A : Type 0) -> Type 0 :=
   fun (A : Type 0) => Sigma (c : A) ((x : A) -> Path A c x)
+def pathSym : (A : Type 0) -> (x : A) -> (y : A) -> Path A x y -> Path A y x :=
+  fun (A : Type 0) => fun (x : A) => fun (y : A) => fun (p : Path A x y) =>
+    fun (i : I) => hcomp A (~i \/ i) (fun (j : I) => [ ~i -> p @ j, i -> x ]) x
 def fiber : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (y : B) -> Type 0 :=
-  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (y : B) => Sigma (x : A) (Path B (f x) y)
+  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (y : B) => Sigma (x : A) (Path B y (f x))
 def isEquiv : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> Type 0 :=
   fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => (y : B) -> isContr (fiber A B f y)
 def Equiv : (A : Type 0) -> (B : Type 0) -> Type 0 :=
@@ -211,37 +217,43 @@ def Equiv : (A : Type 0) -> (B : Type 0) -> Type 0 :=
 def idEquiv : (A : Type 0) -> Equiv A A :=
   fun (A : Type 0) => pack (fun (x : A) => x) (fun (y : A) =>
     pack (pack y refl) (fun (z : fiber A A (fun (x : A) => x) y) =>
-      fun (i : I) => pack (payload z @ ~i) (fun (j : I) => payload z @ (~i \/ j))))
+      fun (i : I) => pack (payload z @ i) (fun (j : I) => payload z @ (i /\ j))))
 def isoCap : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (g : B -> A) -> (t : (x : A) -> Path A (g (f x)) x) ->
-  (y : B) -> (x0 : A) -> (p0 : Path B (f x0) y) -> Path A (g y) x0 :=
+  (y : B) -> (x0 : A) -> (p0 : Path B y (f x0)) -> Path A (g y) x0 :=
   fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (g : B -> A) => fun (t : (x : A) -> Path A (g (f x)) x) =>
-  fun (y : B) => fun (x0 : A) => fun (p0 : Path B (f x0) y) =>
-    fun (i : I) => hcomp A (i \/ ~i \/ ~i1) (fun (m : I) => [ i -> t x0 @ (i1 /\ m), ~i -> g y, ~i1 -> g (p0 @ ~i) ]) (g (p0 @ ~i))
+  fun (y : B) => fun (x0 : A) => fun (p0 : Path B y (f x0)) =>
+    fun (i : I) => hcomp A (i \/ ~i \/ ~i1) (fun (m : I) => [ i -> t x0 @ (i1 /\ m), ~i -> g y, ~i1 -> g (p0 @ i) ]) (g (p0 @ i))
+def isoFill : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (g : B -> A) -> (t : (x : A) -> Path A (g (f x)) x) ->
+  (y : B) -> (x0 : A) -> (p0 : Path B y (f x0)) ->
+  PathP (fun (i : I) => Path A (g (p0 @ i)) (isoCap A B f g t y x0 p0 @ i)) refl (t x0) :=
+  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (g : B -> A) => fun (t : (x : A) -> Path A (g (f x)) x) =>
+  fun (y : B) => fun (x0 : A) => fun (p0 : Path B y (f x0)) =>
+    fun (i : I) => fun (j : I) => hcomp A (i \/ ~i \/ ~j) (fun (m : I) => [ i -> t x0 @ (j /\ m), ~i -> g y, ~j -> g (p0 @ i) ]) (g (p0 @ i))
 def isoPath : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (g : B -> A) -> (t : (x : A) -> Path A (g (f x)) x) ->
-  (y : B) -> (x0 : A) -> (p0 : Path B (f x0) y) -> (x1 : A) -> (p1 : Path B (f x1) y) -> Path A x0 x1 :=
+  (y : B) -> (x0 : A) -> (p0 : Path B y (f x0)) -> (x1 : A) -> (p1 : Path B y (f x1)) -> Path A x0 x1 :=
   fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (g : B -> A) => fun (t : (x : A) -> Path A (g (f x)) x) =>
-  fun (y : B) => fun (x0 : A) => fun (p0 : Path B (f x0) y) => fun (x1 : A) => fun (p1 : Path B (f x1) y) =>
+  fun (y : B) => fun (x0 : A) => fun (p0 : Path B y (f x0)) => fun (x1 : A) => fun (p1 : Path B y (f x1)) =>
     fun (i : I) => hcomp A (i \/ ~i \/ ~i1) (fun (m2 : I) => [ i -> isoCap A B f g t y x1 p1 @ (i1 /\ m2), ~i -> isoCap A B f g t y x0 p0 @ (i1 /\ m2), ~i1 -> g y ]) (g y)
 def isoToEquiv : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (g : B -> A) ->
   (s : (y : B) -> Path B (f (g y)) y) -> (t : (x : A) -> Path A (g (f x)) x) -> Equiv A B :=
   fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (g : B -> A) =>
   fun (s : (y : B) -> Path B (f (g y)) y) => fun (t : (x : A) -> Path A (g (f x)) x) =>
-  pack f (fun (y : B) => pack (pack (g y) (s y)) (fun (z : fiber A B f y) =>
-    fun (i : I) => pack (isoPath A B f g t y (g y) (s y) (witness z) (payload z) @ i) (fun (j : I) =>
+  pack f (fun (y : B) => pack (pack (g y) (pathSym B (f (g y)) y (s y))) (fun (z : fiber A B f y) =>
+    fun (i : I) => pack (isoPath A B f g t y (g y) (pathSym B (f (g y)) y (s y)) (witness z) (payload z) @ i) (fun (j : I) =>
       hcomp B (i \/ ~i \/ ~j \/ j) (fun (m4 : I) => [
         i -> s (payload z @ j) @ m4,
-        ~i -> s (s y @ j) @ m4,
-        ~j -> s (f (isoPath A B f g t y (g y) (s y) (witness z) (payload z) @ i)) @ m4,
-        j -> s y @ m4 ])
+        ~i -> s (pathSym B (f (g y)) y (s y) @ j) @ m4,
+        ~j -> s y @ m4,
+        j -> s (f (isoPath A B f g t y (g y) (pathSym B (f (g y)) y (s y)) (witness z) (payload z) @ i)) @ m4 ])
       (f (hcomp A (i \/ ~i \/ ~j \/ j) (fun (m3 : I) => [
-        i -> hcomp A (~j \/ j \/ m3) (fun (m : I) => [ ~j -> t (witness z) @ (~m3 /\ m), j -> g y, m3 -> g (payload z @ j) ]) (g (payload z @ j)),
-        ~i -> hcomp A (~j \/ j \/ m3) (fun (m : I) => [ ~j -> t (g y) @ (~m3 /\ m), j -> g y, m3 -> g (s y @ j) ]) (g (s y @ j)),
-        ~j -> t (isoPath A B f g t y (g y) (s y) (witness z) (payload z) @ i) @ ~m3,
-        j -> g y ])
-        (hcomp A (i \/ ~i \/ j) (fun (m2 : I) => [
-          i -> isoCap A B f g t y (witness z) (payload z) @ (~j /\ m2),
-          ~i -> isoCap A B f g t y (g y) (s y) @ (~j /\ m2),
-          j -> g y ]) (g y)))))))
+        i -> pathSym A (g (payload z @ j)) (isoCap A B f g t y (witness z) (payload z) @ j) (isoFill A B f g t y (witness z) (payload z) @ j) @ m3,
+        ~i -> pathSym A (g (pathSym B (f (g y)) y (s y) @ j)) (isoCap A B f g t y (g y) (pathSym B (f (g y)) y (s y)) @ j) (isoFill A B f g t y (g y) (pathSym B (f (g y)) y (s y)) @ j) @ m3,
+        ~j -> pathSym A (g y) (g y) refl @ m3,
+        j -> pathSym A (g (f (isoPath A B f g t y (g y) (pathSym B (f (g y)) y (s y)) (witness z) (payload z) @ i))) (isoPath A B f g t y (g y) (pathSym B (f (g y)) y (s y)) (witness z) (payload z) @ i) (t (isoPath A B f g t y (g y) (pathSym B (f (g y)) y (s y)) (witness z) (payload z) @ i)) @ m3 ])
+        (hcomp A (i \/ ~i \/ ~j) (fun (m2 : I) => [
+          i -> isoCap A B f g t y (witness z) (payload z) @ (j /\ m2),
+          ~i -> isoCap A B f g t y (g y) (pathSym B (f (g y)) y (s y)) @ (j /\ m2),
+          ~j -> g y ]) (g y)))))))
 
 -- ua (S3b): the Glue line from A to B. At i0 the type is A through e; at
 -- i1 the type is B through idEquiv B. Transport along ua e at a closed
@@ -251,13 +263,14 @@ def ua : (A : Type 0) -> (B : Type 0) -> (e : Equiv A B) -> Path (Type 0) A B :=
     fun (i : I) => Glue B (~i \/ i) (fun (_ : I) => [ ~i -> pack A e, i -> pack B (idEquiv B) ])
 -- uaArrow (S3c): agda/cubical ua-> with a constant C. A path h a from
 -- f0 a to f1 (witness e a) for each a gives a path of functions over ua e
--- from f0 to f1. At i0 the hcomp is its ~i tube at j = i1, h a @ i0 =
--- f0 a; at i1 it is its i tube, f1 a. The base is f1 (unglue a).
+-- from f0 to f1. At i0 the hcomp is its ~i tube at j = i1, the end f0 a
+-- of pathSym (h a); at i1 it is its i tube, f1 a. The base is
+-- f1 (unglue a).
 def uaArrow : (A : Type 0) -> (B : Type 0) -> (C : Type 0) -> (e : Equiv A B) -> (f0 : A -> C) -> (f1 : B -> C) ->
   (h : (a : A) -> Path C (f0 a) (f1 (witness e a))) -> PathP (fun (i : I) => (ua A B e @ i) -> C) f0 f1 :=
   fun (A : Type 0) => fun (B : Type 0) => fun (C : Type 0) => fun (e : Equiv A B) => fun (f0 : A -> C) => fun (f1 : B -> C) =>
   fun (h : (a : A) -> Path C (f0 a) (f1 (witness e a))) =>
-    fun (i : I) => fun (a : ua A B e @ i) => hcomp C (~i \/ i) (fun (j : I) => [ ~i -> h a @ ~j, i -> f1 a ]) (f1 (unglue a))
+    fun (i : I) => fun (a : ua A B e @ i) => hcomp C (~i \/ i) (fun (j : I) => [ ~i -> pathSym C (f0 a) (f1 (witness e a)) (h a) @ j, i -> f1 a ]) (f1 (unglue a))
 
 -- A binary tree for the IR tests (S3). fork has
 -- two recursive fields, so a fold over a run-time Tree gives

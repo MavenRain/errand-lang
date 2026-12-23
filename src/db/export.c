@@ -98,7 +98,7 @@ static const char *const EX_WORDS[] = {
 /* The PLAIN ops whose Core args are the surface args. The others refuse. */
 static const char *const EX_PLAIN_OK[] = {
   "Sum", "Unit", "Prod", "Option", "unit", "either", "inl", "inr", "pair", "first", "second", "some",
-  "none", "option", "len", "witness", "payload", "pack", "transp",
+  "none", "option", "len", "witness", "payload", "pack", "transp", "transpBack",
   "AddFits", "MulFits", "fits", "addFits", "mulFits", "NonZero", "nonZero", "nonZeroValue",
   "Fin", "finAdd", "finNeg", "Nat", "Flag", "flagYes", "flagNo", "flagIf",
   "natAdd", "natMul", "natSub", "natDiv", "natMod", "natEq", "natLe",

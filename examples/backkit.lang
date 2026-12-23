@@ -1,0 +1,48 @@
+-- Transport from i1 to i0 (transpBack) at Glue and at hcomp in the universe,
+-- on closed Fin types.
+-- The cycle 0 to 1 to 2 to 0 is not its own inverse, so its ua line shows
+-- the direction.
+def cycleEquiv : Equiv (Fin 3) (Fin 3) := isoToEquiv (Fin 3) (Fin 3) (fun (r : Fin 3) => finAdd 3 r 1) (fun (r : Fin 3) => finAdd 3 r 2) (fun (k : Fin 3) => refl) (fun (k : Fin 3) => refl)
+def cycleLine : Path Type 0 (Fin 3) (Fin 3) := ua (Fin 3) (Fin 3) cycleEquiv
+-- The base goes along cycleLine. The equivalence is the cycle at i0 and the
+-- identity at i1.
+def twistLine : Path Type 0 (Fin 3) (Fin 3) := fun (i : I) => Glue (cycleLine @ i) (~i \/ i) (fun (_ : I) => [ ~i -> pack (Fin 3) cycleEquiv, i -> pack (Fin 3) (idEquiv (Fin 3)) ])
+-- The images of 0, 1 and 2, in this order.
+def Images : Type 0 := Prod (Fin 3) (Prod (Fin 3) (Fin 3))
+def imagesOf : (Fin 3 -> Fin 3) -> Images := fun (f : Fin 3 -> Fin 3) => pair (f 0) (pair (f 1) (f 2))
+def uaPoint : (A B : Type 0) -> (e : Equiv A B) -> (x : A) -> PathP (fun (r : I) => ua A B e @ r) x (witness e x) := fun (A B : Type 0) (e : Equiv A B) (x : A) (r : I) => glue (fun (_ : I) => [ ~r -> x, r -> witness e x ]) (witness e x)
+-- Along ua, transpBack gives the inverse of the cycle and transp the cycle.
+def lawUaBack : Path Images (imagesOf (fun (k : Fin 3) => transpBack (fun (i : I) => cycleLine @ i) i0 k)) (pair 2 (pair 0 1)) := refl
+def lawUaForward : Path Images (imagesOf (fun (k : Fin 3) => transp (fun (i : I) => cycleLine @ i) i0 k)) (pair 1 (pair 2 0)) := refl
+-- The two round trips are the identity on the closed elements.
+def lawUaBackForward : Path Images (imagesOf (fun (k : Fin 3) => transp (fun (i : I) => cycleLine @ i) i0 (transpBack (fun (i : I) => cycleLine @ i) i0 k))) (imagesOf (fun (k : Fin 3) => k)) := refl
+def lawUaForwardBack : Path Images (imagesOf (fun (k : Fin 3) => transpBack (fun (i : I) => cycleLine @ i) i0 (transp (fun (i : I) => cycleLine @ i) i0 k))) (imagesOf (fun (k : Fin 3) => k)) := refl
+-- The face i1 on a constant Glue line gives the identity at each point of ua.
+def lawGlueConstBack : (A B : Type 0) -> (e : Equiv A B) -> (x : A) -> Path (PathP (fun (r : I) => ua A B e @ r) x (witness e x)) (fun (r : I) => transpBack (fun (_ : I) => ua A B e @ r) i1 (uaPoint A B e x @ r)) (uaPoint A B e x) := fun (A B : Type 0) (e : Equiv A B) (x : A) => refl
+-- Along twistLine, back is the inverse cycle two times, forward the cycle
+-- two times.
+def lawTwistBack : Path Images (imagesOf (fun (k : Fin 3) => transpBack (fun (i : I) => twistLine @ i) i0 k)) (pair 1 (pair 2 0)) := refl
+def lawTwistForward : Path Images (imagesOf (fun (k : Fin 3) => transp (fun (i : I) => twistLine @ i) i0 k)) (pair 2 (pair 0 1)) := refl
+-- A tube between the two ways to nest a triple: the type at i1 is the end of
+-- the tube, not its base.
+def Nested : Type 0 := Sigma (p : Sigma (x : Fin 5) (Fin 3)) (Fin 2)
+def Flat : Type 0 := Sigma (x : Fin 5) Sigma (y : Fin 3) (Fin 2)
+def toFlat : Nested -> Flat := fun (n : Nested) => pack (witness (witness n)) (pack (payload (witness n)) (payload n))
+def toNested : Flat -> Nested := fun (f : Flat) => pack (pack (witness f) (witness (payload f))) (payload (payload f))
+def nestEquiv : Equiv Nested Flat := isoToEquiv Nested Flat toFlat toNested (fun (f : Flat) => refl) (fun (n : Nested) => refl)
+def nestLine : Path Type 0 Nested Flat := ua Nested Flat nestEquiv
+def lawUnivTubeEnd : Path Type 0 Nested Flat := fun (i : I) => hcomp Type 0 (~i \/ i) (fun (j : I) => [ ~i -> Nested, i -> nestLine @ j ]) Nested
+-- hcomp in the universe. On Fin 5, x+1 and 2x do not commute, and 2x+2 is
+-- not its own inverse.
+def addEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r 1) (fun (r : Fin 5) => finAdd 5 r 4) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def dblEquiv : Equiv (Fin 5) (Fin 5) := isoToEquiv (Fin 5) (Fin 5) (fun (r : Fin 5) => finAdd 5 r r) (fun (r : Fin 5) => finAdd 5 r (finAdd 5 r r)) (fun (k : Fin 5) => refl) (fun (k : Fin 5) => refl)
+def addLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) addEquiv
+def dblLine : Path Type 0 (Fin 5) (Fin 5) := ua (Fin 5) (Fin 5) dblEquiv
+-- addLine, then dblLine: the map is 2x+2 and the inverse is 3x+4.
+def bothLine : Path Type 0 (Fin 5) (Fin 5) := fun (i : I) => hcomp Type 0 (~i \/ i) (fun (j : I) => [ ~i -> Fin 5, i -> dblLine @ j ]) (addLine @ i)
+-- The images of 0, 1 and 2, in this order.
+def Images5 : Type 0 := Prod (Fin 5) (Prod (Fin 5) (Fin 5))
+def images5 : (Fin 5 -> Fin 5) -> Images5 := fun (f : Fin 5 -> Fin 5) => pair (f 0) (pair (f 1) (f 2))
+-- Along bothLine, transp gives the map and transpBack gives the inverse.
+def lawUnivCompMap : Path Images5 (images5 (fun (x : Fin 5) => transp (fun (i : I) => bothLine @ i) i0 x)) (pair 2 (pair 4 1)) := refl
+def lawUnivCompInverse : Path Images5 (images5 (fun (x : Fin 5) => transpBack (fun (i : I) => bothLine @ i) i0 x)) (pair 4 (pair 2 0)) := refl
