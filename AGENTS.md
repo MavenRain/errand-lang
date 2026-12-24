@@ -67,7 +67,7 @@ an optional Write reminder. See `docs/PORTS.md` for the live status.
 
 - `make check` is the gate (run outside the network-blocked sandbox for
   loopback TLS and `/usr/bin/time -l` peak checks). It must exit 0 with 0
-  failures and 0 warnings (252 check refusals, 293 B-group eval vectors
+  failures and 0 warnings (253 check refusals, 293 B-group eval vectors
   across 19 files, 452 native evals with 0 mismatches, 378 native UB/UBSan
   modules, 2114 differential cases with 0 mismatches, 37 DB rows, 55
   arm-table rows with 14 codes, 162 run vectors across 17 files with 161

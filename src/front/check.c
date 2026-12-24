@@ -808,14 +808,39 @@ static const Core *elab(Checker *c, const Term *t, const Value *hint, const Valu
 static const Core *check_lam(Checker *c, const Term *t, const Value *hint, const Value **type);
 static const Core *checked_annotation(Checker *c, const Term *ann, const Value *dom);
 
+/* An interval position checks without an I hint so no rule can form a type
+   containing I, then requires type I and a VAL_IVAL value (rule R9). */
 static const Core *check(Checker *c, const Term *t, const Value *want) {
   const Value *type = NULL;
-  return want == NULL ? NULL : elab(c, t, want, &type);
+  int ival = val_is(want, OP_INTERVAL);
+  const Core *k = want == NULL ? NULL : elab(c, t, ival ? NULL : want, &type);
+  const Value *v;
+  if (k == NULL || !ival)
+    return k;
+  if (!expect(c, type, want))
+    return NULL;
+  v = here(c, k);
+  if (v == NULL)
+    return NULL;
+  return v->kind == VAL_IVAL ? k : nul(FAIL(c, "INTERVAL_TYPE", "the interval term %s does not compute to ends, interval variables and connections (rule R9)", show(c, v)));
 }
 
+/* An interval term is only checked against I (a face, the argument of @, a
+   connection). An inferred I would become an element, component or
+   argument type, and a variable of it is not a VAL_IVAL (rule R9). */
 static const Core *infer(Checker *c, const Term *t, const Value **type) {
+  const Core *k;
   *type = NULL;
-  return elab(c, t, NULL, type);
+  k = elab(c, t, NULL, type);
+  if (k == NULL) {
+    *type = NULL;
+    return NULL;
+  }
+  if (val_is(*type, OP_INTERVAL)) {
+    *type = NULL;
+    return nul(FAIL(c, "INTERVAL_TYPE", "this term has values in I, and I is the interval, not a type; an interval term can stand only as a face, after @ or in a connection (rule R9)"));
+  }
+  return k;
 }
 
 /* infer, but a failure leaves no diagnostic. */
@@ -1917,8 +1942,11 @@ static const Core *fold_family(Call *k, const Core *s, const Value *st) {
   if (cores == NULL)
     return nul(FAIL(c, "OOM", "out of memory"));
   const Value *ct;
-  if (res == NULL && m->ctors[f->first_ctor].field_count == 0u && m->ctors[f->first_ctor].interval_count == 0u)
+  if (res == NULL && m->ctors[f->first_ctor].field_count == 0u && m->ctors[f->first_ctor].interval_count == 0u) {
     cores[0] = infer(c, k->args[0], &res);
+    if (cores[0] == NULL)
+      return NULL;
+  }
   if (res == NULL)
     return nul(FAIL(c, "TYPE_INFER", "fold over %s needs a declared result type here", f->name));
   for (j = 0; j < f->ctor_count; j++) {
@@ -4399,7 +4427,7 @@ static const Core *infer_plam(Checker *c, const Term *t, const Value **type) {
   const Core *body;
   if (!push_interval(c, t->name))
     return NULL;
-  body = infer(c, t->right, &bt);
+  body = elab(c, t->right, NULL, &bt);
   pop(c);
   if (body == NULL)
     return NULL;
@@ -4436,7 +4464,7 @@ static const Core *check_fin_all(Checker *c, const Term *t, const Value *hint, u
     pop(c);
     if (args[j + 1u] == NULL) {
       code = c->m->diag->code != NULL ? c->m->diag->code : "-";
-      if (strcmp(code, "OOM") == 0)
+      if (kept_failure(code) || strcmp(code, "INTERVAL_TYPE") == 0)
         return NULL;
       snprintf(inner, sizeof inner, "%s", c->m->diag->msg);
       *c->m->diag = clean;
@@ -4463,9 +4491,12 @@ static const Core *check_lam(Checker *c, const Term *t, const Value *hint, const
   pop(c);
   /* finAll: the ordinary check failed on a Fin n domain (literal n), so
      check each case. The ordinary core stays when the ordinary check passes. */
-  if (body == NULL && fin_cases(hint->dom) > 0 && strcmp(c->m->diag->code != NULL ? c->m->diag->code : "-", "OOM") != 0) {
-    *c->m->diag = clean;
-    body = check_fin_all(c, t, hint, fin_cases(hint->dom));
+  if (body == NULL && fin_cases(hint->dom) > 0) {
+    const char *code = c->m->diag->code != NULL ? c->m->diag->code : "-";
+    if (!kept_failure(code) && strcmp(code, "INTERVAL_TYPE") != 0) {
+      *c->m->diag = clean;
+      body = check_fin_all(c, t, hint, fin_cases(hint->dom));
+    }
   }
   *type = hint;
   return core_bind(c, CORE_LAM, t->name, ann, body);

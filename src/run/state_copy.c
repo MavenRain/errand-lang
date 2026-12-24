@@ -361,6 +361,7 @@ static int fill_closure(StateCopy *c, const Value *src, Value *dst) {
     dst->argc = src->argc;
     return copy_args(c, src->args, src->argc, src->argc, &dst->args);
   case CLOS_LINE_PART:
+  case CLOS_PART:
   case CLOS_PI_DOM:
   case CLOS_PI_COD:
   case CLOS_TRANSP_PI:
@@ -387,14 +388,11 @@ static int fill_closure(StateCopy *c, const Value *src, Value *dst) {
   case CLOS_LINE_MEET:
   case CLOS_FOLD_PATH:
   case CLOS_FOLD_FACE:
-  case CLOS_GLUE_BASE:
-  case CLOS_GLUE_T:
   case CLOS_GLUE_FILL:
   case CLOS_CONTR_AT:
   case CLOS_PATH_AT:
   case CLOS_SYS_UNGLUE:
   case CLOS_GLUE_HFILL:
-  case CLOS_SYS_RESTRICT:
   case CLOS_EQUIV_LINE:
   case CLOS_SCRIPT_BIND:
     if (src->argc > 4u)
@@ -473,6 +471,9 @@ static int fill_value(StateCopy *c, const Value *src, Value *dst) {
     dst->inst = src->inst;
     dst->field = src->field;
     dst->argc = src->argc;
+    /* A glue element of a Kan rule has its cap in dom (glue_elem_cap). */
+    if (src->dom != NULL && !copy_val_ref(c, src->dom, &dst->dom))
+      return 0;
     return copy_args(c, src->args, src->argc, src->argc, &dst->args);
   case VAL_APP:
     return copy_val_ref(c, src->dom, &dst->dom) && copy_val_ref(c, src->arg, &dst->arg);
@@ -643,10 +644,6 @@ const Value *run_fold_compact(Machine *m, FoldGc *g, const Value *acc) {
     return acc;
   arena = m->arena;
   if (arena == NULL || arena->reserve == NULL || g->mark.reserve == NULL) {
-    g->limit = 0u;
-    return acc;
-  }
-  if (m->glue_recs != NULL && arena_after_mark(arena, &g->mark, m->glue_recs)) {
     g->limit = 0u;
     return acc;
   }

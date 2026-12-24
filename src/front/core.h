@@ -362,6 +362,8 @@ struct Core {
   const char *name;
   const Core *a;
   const Core *b;
+  /* A quoted OP_GLUE_ELEM can have a fourth argument, its Kan cap.
+     An elaborated glue term has only the face, system and base. */
   const Core *const *args;
   uint32_t argc;
 };
@@ -431,17 +433,15 @@ typedef enum {
   CLOS_FOLD_PATH,      /* PLAM: k |-> fold (p @ k) with the cases and RES of F; args: p, a, b (the ends of p), F (a stuck fold); field: the family */
   CLOS_FOLD_FACE,      /* PLAM: k |-> fold (X at the first interval E, the second k) with the cases and RES of F; args: X, E, F (a stuck fold); field: the family */
   /* transp and transpBack at Glue (S3b). */
-  CLOS_GLUE_BASE,      /* PLAM: r |-> A(r) of the Glue line L; args: L */
-  CLOS_GLUE_T,         /* PLAM: j |-> T(j) of the branch KEYF; field: the fresh level of KEYF; args: L, keyf */
-  CLOS_GLUE_FILL,      /* PLAM: r |-> witness (e r) (the fill of u0 along T at r); field: direction; args: T (a CLOS_GLUE_T), psi, u0 */
+  CLOS_GLUE_FILL,      /* PLAM: r |-> W r (the fill of u0 along T at r); field: direction; args: T, psi, u0, W (the line of the witness of e) */
   CLOS_CONTR_AT,       /* PLAM: j |-> c x @ j, c a contraction; args: c, x, center */
   CLOS_PATH_AT,        /* PLAM: j |-> w @ j; args: w, a, b (the ends of w) */
-  CLOS_SYS_UNGLUE,     /* PLAM: j |-> unglue (b j) at the Glue type G; args: b, G */
+  CLOS_SYS_UNGLUE,     /* PLAM: j |-> unglue (b j) at the Glue type G; field 1: each part of G is a line, taken at j; args: b, G */
   CLOS_GLUE_HFILL,     /* PLAM: j |-> witness e (hfill T psi u u0 j); args: pack T e, psi, u, u0 */
-  CLOS_SYS_RESTRICT,   /* PLAM: j |-> b j restricted to the Glue key K; args: b, K */
   CLOS_EQUIV_LINE,     /* PLAM: j |-> Equiv T (b j) (hcomp in U); args: b, T */
   CLOS_SCRIPT_BIND,    /* LAM: r |-> bind queue over base_k r (Q-S5-9 (a)); args: base_k, queue, b_last */
-  CLOS_NATIVE          /* LAM: x |-> the native lambda FIELD at x (S6 Q-S6-0 (a)); args: the captured free variables */
+  CLOS_NATIVE,         /* LAM: x |-> the native lambda FIELD at x (S6 Q-S6-0 (a)); args: the captured free variables */
+  CLOS_PART            /* PLAM: r |-> X with r for the interval variable at the fresh level FIELD, evaluated again; the closure binds that level; args: X */
 } ClosTag;
 
 typedef struct Value Value;
@@ -465,7 +465,7 @@ struct Value {
   const Value *const *args;
   uint32_t argc;
   const char *name; /* LAM, PI, SIGMA: the binder */
-  const Value *dom; /* PI, SIGMA: the domain. APP, PAPP: the function. */
+  const Value *dom; /* PI, SIGMA: the domain. APP, PAPP: the function. OP_GLUE_ELEM: optional Kan cap. */
   const Value *arg; /* APP, PAPP: the argument. A PI with no body: the codomain. */
   const Env *env;   /* LAM, PI, SIGMA, PLAM, PATHP: the closure */
   const Core *body;
@@ -594,9 +594,6 @@ typedef struct Machine {
   int has_state;          /* the program declares the state (slice K3a) */
   uint32_t state_family; /* the state family, when has_state is 1 */
   uint32_t fresh; /* the count of fresh levels for the Kan head test */
-  /* Each Glue that a true key reduced, newest first. transp at Glue reads
-     them to get A, phi and sys at an end. */
-  const struct GlueRec *glue_recs;
   /* Non-NULL during Serve per-step reclaim. Prevents caching arena pointers
      inside Values that live below the mark or in state_buf (S7 U5). */
   const ArenaMark *reclaim_mark;
@@ -608,14 +605,6 @@ typedef struct Machine {
   const char *const *native_names;
   uint32_t native_fn_count;
 } Machine;
-
-/* One Glue that a true key reduced. OUT is the result, a fresh copy of the
-   branch type T, so that its pointer is unique. RAW is the OP_GLUE value. */
-typedef struct GlueRec {
-  const Value *out;
-  const Value *raw;
-  const struct GlueRec *next;
-} GlueRec;
 
 /* Each function returns NULL (or 0) after a diagnostic. A NULL input gives a
    NULL result, so a caller can test once at the end. */

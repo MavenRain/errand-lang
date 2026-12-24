@@ -3196,8 +3196,8 @@ for s8u4_tool in build/fmttool "$tmp/fmttool.san"; do
   s8u4_row "fixed examples ($s8u4_tool)" 0 "43 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/*.lang
   s8u4_row "fixed seed ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed examples/seed/inventory.lang
   s8u4_row "fixed domain ($s8u4_tool)" 0 "1 files / 0 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain domain/domain.lang
-  s8u4_row "fixed test ($s8u4_tool)" 0 "360 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
-  s8u4_row "fixed test --domain ($s8u4_tool)" 0 "360 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain $s8u4_tests
+  s8u4_row "fixed test ($s8u4_tool)" 0 "361 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed $s8u4_tests
+  s8u4_row "fixed test --domain ($s8u4_tool)" 0 "361 files / 31 skipped / 0 diffs" empty "$s8u4_tool" fixed --domain $s8u4_tests
 done
 
 # Each example is a byte fixed point. A copy with one more space at the end of

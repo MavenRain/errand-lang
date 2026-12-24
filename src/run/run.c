@@ -928,7 +928,6 @@ static int run_serve_loop(RunState *r, const Value *serve_val) {
   ServeReader s;
   ArenaMark am;
   size_t wm;
-  const struct GlueRec *glue0;
   const struct PatLog *pat_log0;
   int rc = 0;
 
@@ -953,7 +952,6 @@ static int run_serve_loop(RunState *r, const Value *serve_val) {
 
   am = arena_mark(m->arena);
   wm = world_mark(&r->world);
-  glue0 = m->glue_recs;
   pat_log0 = m->pat_log;
   m->reclaim_mark = &am;
 
@@ -999,7 +997,8 @@ static int run_serve_loop(RunState *r, const Value *serve_val) {
       if (m->defs[i].value != NULL && arena_after_mark(m->arena, &am, m->defs[i].value))
         m->defs[i].value = NULL;
     }
-    m->glue_recs = glue0;
+    /* run_state_copy follows Glue caps through their owning values. The
+       machine's pattern log must be restored before its frame nodes go away. */
     m->pat_log = pat_log0;
     arena_rewind(m->arena, am);
     if (!world_rewind(&r->world, wm)) {

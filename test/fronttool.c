@@ -1916,6 +1916,45 @@ int main(void) {
   ok &= domain_hint("state State := makeState (held : Nat) (next : Nat -> State)", "REFUSE_CELL", "first order");
   ok &= domain_hint("family A := a0 | a1 (f : B -> A) and B := b0 | b1 (x : A)", "REFUSE_CELL", "function domain");
   ok &= test_json_wide_object();
+  /* Rule R9: interval positions must not forward an I hint into general
+     elaboration or fall back to check_fin_all on INTERVAL_TYPE. */
+  ok &= guest("def badPair : (p : Path Nat 0 0) -> Path Nat 0 0 :=\n"
+              "  fun (p : Path Nat 0 0) (i : I) => p @ (second (pair 0 i))", "INTERVAL_TYPE");
+  ok &= guest("def badLeak : (p : Path Nat 0 0) -> Path Nat 0 0 :=\n"
+              "  fun (p : Path Nat 0 0) (i : I) =>\n"
+              "    p @ (second (boolIf true (pair 0 i)\n"
+              "      (fold (fun acc => first (pair acc (some acc))) (pair 1 i0) 0)))", "INTERVAL_TYPE");
+  ok &= checked_in("family S1 := base | loop (i : I) [ ~i -> base, i -> base ]\n",
+                   "def badS1 : (p : Path Nat 0 0) -> Path Nat 0 0 :=\n"
+                   "  fun (p : Path Nat 0 0) (i : I) => p @ (fold i0 (fun (j : I) => j /\\ ~j) (loop i))\n",
+                   ORIGIN_PROGRAM, CHECK_GUEST, "INTERVAL_TYPE");
+  ok &= checked_in("family Tag := t0 | t1 (x : Nat)\n",
+                   "def badTag : (p : Path Nat 0 0) -> Nat :=\n"
+                   "  fun (p : Path Nat 0 0) => p @ (fold i0 (fun (x : Nat) => i1) (t1 0))\n",
+                   ORIGIN_PROGRAM, CHECK_GUEST, "INTERVAL_TYPE");
+  ok &= checked_in("family Chain := c0 | c1 (prev : Chain)\n",
+                   "def badChain : (p : Path Nat 0 0) -> Nat :=\n"
+                   "  fun (p : Path Nat 0 0) => p @ (fold i0 (fun prev => ~prev) (c1 c0))\n",
+                   ORIGIN_PROGRAM, CHECK_GUEST, "INTERVAL_TYPE");
+  ok &= guest("def badFunI : (p : Path Nat 0 0) -> Path Nat 0 0 :=\n"
+              "  fun (p : Path Nat 0 0) (i : I) => p @ (fold (fun x => i) i0 0)", "INTERVAL_TYPE");
+  ok &= guest("def badOpt : (p : Path Nat 0 0) -> Path Nat 0 0 :=\n"
+              "  fun (p : Path Nat 0 0) (i : I) => p @ (option i (fun (_ : Nat) => i1) (intToNat -1))", "INTERVAL_TYPE");
+  ok &= guest("def badIf : (p : Path Nat 0 0) -> Path Nat 0 0 :=\n"
+              "  fun (p : Path Nat 0 0) (i : I) => p @ (boolIf true i i0)", "INTERVAL_TYPE");
+  ok &= guest("def badSort : Nat := transp (fun (i : I) => Nat) 0 3", "TYPE_MISMATCH");
+  ok &= domain("def keepBool : (x : Fin 2) -> Path (Fin 2) x 0 -> Bool :=\n"
+               "  fun (x : Fin 2) (_ : Path (Fin 2) x 0) => true\n"
+               "def stuckBool : (k : Fin 2) -> Bool :=\n"
+               "  fun (k : Fin 2) => keepBool (finAdd 2 k k) refl\n"
+               "def bad : (k : Fin 2) -> Nat :=\n"
+               "  fun (k : Fin 2) => hcomp Nat (boolIf (stuckBool k) i0 i0) (fun (_ : I) => []) 0", "INTERVAL_TYPE");
+  ok &= domain("def keepBool : (x : Fin 2) -> Path (Fin 2) x 0 -> Bool :=\n"
+               "  fun (x : Fin 2) (_ : Path (Fin 2) x 0) => true\n"
+               "def stuckBool : (k : Fin 2) -> Bool :=\n"
+               "  fun (k : Fin 2) => keepBool (finAdd 2 k k) refl\n"
+               "def bypass : (k : Fin 2) -> Prod (Path (Fin 2) (finAdd 2 k k) 0) Nat :=\n"
+               "  fun (k : Fin 2) => pair refl (hcomp Nat (boolIf (stuckBool k) i0 i0) (fun (_ : I) => []) 0)", "INTERVAL_TYPE");
   if (ok) puts("domain regressions: passed");
   return ok ? 0 : 1;
 }

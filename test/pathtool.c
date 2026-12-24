@@ -253,6 +253,51 @@ static int accepts(const char *label, const char *prelude, const char *source) {
   return ok;
 }
 
+static int refuses(const char *label, const char *prelude, const char *source, const char *code) {
+  Arena arena;
+  Machine m;
+  Diag diag;
+  int ok;
+  arena_init(&arena, (size_t)128 << 20);
+  ok = !checked(&arena, &m, &diag, program_text(&arena, "%s%s", prelude, source))
+    && diag.set && diag.code != NULL && strcmp(diag.code, code) == 0;
+  if (!ok) {
+    fprintf(stderr, "FAIL %s: expected %s, got %s\n", label, code, diag.set && diag.code != NULL ? diag.code : "ok");
+    if (diag.set) diag_print(&diag, stderr);
+  }
+  arena_release(&arena);
+  return ok;
+}
+
+/* Direct evaluator guards on interval arguments (rule R9). */
+static int interval_value_guards(void) {
+  Arena arena;
+  Machine m;
+  Diag diag;
+  const Value *bad;
+  const Value *p;
+  int ok;
+  arena_init(&arena, (size_t)128 << 20);
+  ok = checked(&arena, &m, &diag, "def seed : Path Nat 0 0 := fun (i : I) => 0\n");
+  if (ok) {
+    bad = val_nat(&m, 0);
+    ok = path_apply(&m, val_var(&m, 0), bad, bad, bad) == NULL
+      && diag.set && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+  }
+  if (ok) {
+    diag_init(&diag);
+    p = def_value(&m, m.def_count - 1u);
+    ok = p != NULL && closure_apply(&m, p, val_nat(&m, 0)) == NULL
+      && diag.set && diag.code != NULL && strcmp(diag.code, "INTERNAL") == 0;
+  }
+  if (!ok) {
+    fprintf(stderr, "FAIL interval value guards\n");
+    if (diag.set) diag_print(&diag, stderr);
+  }
+  arena_release(&arena);
+  return ok;
+}
+
 static int system_conversion(void) {
   Arena arena;
   Machine m;
@@ -311,8 +356,71 @@ static int system_conversion(void) {
   return ok;
 }
 
+/* A coherent system may have many branches on the same face. Repeating
+   its evaluation makes allocation of every intermediate prefix visible. */
+#define EIGHT_TUBES "i1 -> x, i1 -> x, i1 -> x, i1 -> x, i1 -> x, i1 -> x, i1 -> x, i1 -> x"
+
 int main(void) {
   int failed = 0;
+  /* The projection forces inference of the path's line. Quoting the type
+     at an open i must preserve the cap when that line is taken at i1. */
+  failed += !interval_value_guards();
+  failed += !accepts("Glue caps in an inferred dependent path", EQUIV,
+    "def G : Type 0 := Glue Nat i0 (fun (_ : I) => [])\n"
+    "def capsAtOne : (F : G -> Type 0) -> (f : (x : G) -> F x) -> (g : G) ->\n"
+    "  Path (Prod (F g) (Prod (F g) (F g)))\n"
+    "    ((first (pair (fun (i : I) => pair (f (hcomp G i (fun (_ : I) => [ i -> g ]) g))\n"
+    "      (pair (f (transp (fun (_ : I) => G) i g)) (f (transpBack (fun (_ : I) => G) i g)))) unit)) @ i1)\n"
+    "    (pair (f g) (pair (f g) (f g))) :=\n"
+    "  fun (F : G -> Type 0) (f : (x : G) -> F x) (g : G) => refl\n");
+  /* Conversion must compare Kan caps on OP_GLUE_ELEM so capped and uncapped
+     values cannot be equated at open i when they differ at the cap face. */
+  failed += !refuses("capped transp glue element is not convertible with uncapped glue", EQUIV,
+    "def G : Type 0 := Glue Nat i0 (fun (_ : I) => [])\n"
+    "def bad : (g : G) -> Path G g (glue (fun (_ : I) => []) (unglue g)) :=\n"
+    "  fun (g : G) =>\n"
+    "    (fun (i : I) =>\n"
+    "      (fun (x : Path G (transp (fun (_ : I) => G) i g)\n"
+    "                       (glue (fun (_ : I) => []) (unglue (transp (fun (_ : I) => G) i g)))) => x)\n"
+    "      refl) @ i1\n", "PATH_END");
+  failed += !refuses("capped hcomp glue element is not convertible with uncapped glue", EQUIV,
+    "def G : Type 0 := Glue Nat i0 (fun (_ : I) => [])\n"
+    "def bad : (g : G) -> Path G g (glue (fun (_ : I) => []) (unglue g)) :=\n"
+    "  fun (g : G) =>\n"
+    "    (fun (i : I) =>\n"
+    "      (fun (x : Path G (hcomp G i (fun (_ : I) => [ i -> g ]) g)\n"
+    "                       (glue (fun (_ : I) => []) (hcomp Nat i (fun (_ : I) => [ i -> unglue g ]) (unglue g)))) => x)\n"
+    "      refl) @ i1\n", "PATH_END");
+  /* A capped glue element has no replayable surface syntax. */
+  failed += !print_refused("capped glue element from hcomp", EQUIV,
+    "def G : Type 0 := Glue Nat i0 (fun (_ : I) => [])\n"
+    "def original : (g : G) -> Path G (hcomp G i0 (fun (_ : I) => []) g) g :=\n"
+    "  fun (g : G) (i : I) => hcomp G i (fun (_ : I) => [ i -> g ]) g\n");
+  failed += !print_refused("capped glue element from transp", EQUIV,
+    "def G : Type 0 := Glue Nat i0 (fun (_ : I) => [])\n"
+    "def original : (g : G) -> Path G (transp (fun (_ : I) => G) i0 g) g :=\n"
+    "  fun (g : G) (i : I) => transp (fun (_ : I) => G) i g\n");
+  failed += !print_refused("capped glue element from transpBack", EQUIV,
+    "def G : Type 0 := Glue Nat i0 (fun (_ : I) => [])\n"
+    "def original : (g : G) -> Path G (transpBack (fun (_ : I) => G) i0 g) g :=\n"
+    "  fun (g : G) (i : I) => transpBack (fun (_ : I) => G) i g\n");
+  failed += !accepts("restrict a closure over a flat list", "",
+    "def repeated : List Nat := fold (fun (xs : List Nat) => cons 0 xs) [0] 2500\n"
+    "def stationary : List Nat -> Path Nat 0 0 :=\n"
+    "  fun (_ : List Nat) (i : I) => hcomp Nat i (fun (_ : I) => [ i -> 0 ]) 0\n"
+    "def longEnvironment : Path (Path Nat 0 0) (stationary repeated) (stationary [0]) := refl\n");
+  failed += !accepts("restrict both the head and a neutral list tail", "",
+    "def movingList : (A B : Type 0) -> (x y : A) -> (p : Path A x y) ->\n"
+    "  (xs ys : List A) -> (q : Path (List A) xs ys) -> (f : List A -> B) ->\n"
+    "  Path (Path B (hcomp B i0 (fun (_ : I) => []) (f (cons x xs))) (f (cons y ys)))\n"
+    "    (fun (i : I) => (fun (zs : List A) => hcomp B i (fun (_ : I) => [ i -> f zs ]) (f zs)) (cons (p @ i) (q @ i)))\n"
+    "    (fun (i : I) => hcomp B i (fun (_ : I) => [ i -> f (cons y ys) ]) (f (cons (p @ i) (q @ i)))) :=\n"
+    "  fun (A B : Type 0) (x y : A) (p : Path A x y) (xs ys : List A) (q : Path (List A) xs ys) (f : List A -> B) => refl\n");
+  failed += !accepts("evaluate a wide system within the arena", "",
+    "def wide : Nat -> Nat := fun (x : Nat) => hcomp Nat i1 (fun (_ : I) => [ "
+    EIGHT_TUBES ", " EIGHT_TUBES ", " EIGHT_TUBES ", " EIGHT_TUBES ", "
+    EIGHT_TUBES ", " EIGHT_TUBES ", " EIGHT_TUBES ", " EIGHT_TUBES " ]) x\n"
+    "def lawWide : (x : Nat) -> Path Nat (fold wide x 2048) x := fun (x : Nat) => refl\n");
   /* The two endpoints alone print more than 32 KiB. */
   failed += !roundtrip("large backward transport proof", "",
     "def twiceText : Text -> Text := fun (x : Text) => textConcat x x\n"

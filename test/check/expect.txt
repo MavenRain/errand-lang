@@ -50,6 +50,7 @@ path-ev.lang PATH_UIP
 interval-type.lang INTERVAL_TYPE
 interval-pi.lang INTERVAL_TYPE
 interval-path.lang INTERVAL_TYPE
+interval-component.lang INTERVAL_TYPE
 path-level.lang TYPE_MISMATCH
 path-sym.lang PATH_UIP
 pathp-level.lang TYPE_MISMATCH

@@ -458,10 +458,16 @@ const Value *val_iend(Machine *m, int side) {
   return ival_make(m, &c, side != 0 ? 1u : 0u);
 }
 
+/* Only a VAL_IVAL has conjunctions. Each other kind reads as the empty face,
+   so it must stop here. */
+static int ival_ok(Machine *m, const Value *v) {
+  return v != NULL && (v->kind == VAL_IVAL || internal(m, "an interval operation on a value that is not an interval term") != NULL);
+}
+
 static const Value *ival_join(Machine *m, const Value *a, const Value *b) {
   IConj *cs;
   uint32_t i;
-  if (a == NULL || b == NULL)
+  if (!ival_ok(m, a) || !ival_ok(m, b))
     return NULL;
   cs = arena_alloc(m->arena, ((size_t)a->conj_count + b->conj_count + 1u) * sizeof *cs);
   if (cs == NULL)
@@ -477,7 +483,7 @@ static const Value *ival_meet(Machine *m, const Value *a, const Value *b) {
   IConj *cs;
   uint32_t i;
   uint32_t j;
-  if (a == NULL || b == NULL)
+  if (!ival_ok(m, a) || !ival_ok(m, b))
     return NULL;
   cs = arena_alloc(m->arena, ((size_t)a->conj_count * b->conj_count + 1u) * sizeof *cs);
   if (cs == NULL)
@@ -495,7 +501,7 @@ static const Value *ival_neg(Machine *m, const Value *a) {
   const Value *flipped;
   uint32_t i;
   uint32_t j;
-  if (a == NULL)
+  if (!ival_ok(m, a))
     return NULL;
   for (i = 0; i < a->conj_count && out != NULL; i++) {
     flipped = val_iend(m, 0);
@@ -536,7 +542,7 @@ const Value *face_norm(Machine *m, const Value *phi) {
   IConj *cs;
   uint32_t i;
   uint32_t k = 0;
-  if (phi == NULL)
+  if (!ival_ok(m, phi))
     return NULL;
   cs = arena_alloc(m->arena, ((size_t)phi->conj_count + 1u) * sizeof *cs);
   if (cs == NULL)
@@ -572,7 +578,7 @@ const Value *ival_face(Machine *m, const Value *r, uint32_t level, int side) {
   uint32_t n;
   uint32_t k = 0;
   int dead;
-  if (r == NULL)
+  if (!ival_ok(m, r))
     return NULL;
   cs = arena_alloc(m->arena, ((size_t)r->conj_count + 1u) * sizeof *cs);
   if (cs == NULL)
@@ -798,7 +804,8 @@ static int buf_push(Machine *m, ValBuf *buf, const Value *v) {
     return 1;
   }
   cap = buf->cap == 0 ? 16u : buf->cap * 2u;
-  grown = arena_alloc(m->arena, (size_t)cap * sizeof *grown);
+  grown = cap <= buf->cap || SIZE_MAX / cap < sizeof *grown ? NULL
+    : arena_alloc(m->arena, (size_t)cap * sizeof *grown);
   if (grown == NULL) {
     oom(m);
     return 0;
@@ -1307,6 +1314,8 @@ const Value *closure_apply(Machine *m, const Value *binder, const Value *arg) {
   const Env *env;
   if (binder == NULL || arg == NULL)
     return NULL;
+  if ((binder->kind == VAL_PLAM || binder->kind == VAL_PATHP) && !ival_ok(m, arg))
+    return NULL;
   if (binder->tag == CLOS_NATIVE)
     return native_apply(m, binder, arg);
   if (binder->tag != CLOS_CORE)
@@ -1322,7 +1331,7 @@ const Value *closure_apply(Machine *m, const Value *binder, const Value *arg) {
 const Value *path_apply(Machine *m, const Value *p, const Value *r, const Value *a, const Value *b) {
   Value *v;
   const Value **ends;
-  if (p == NULL || r == NULL)
+  if (p == NULL || !ival_ok(m, r))
     return NULL;
   if (p->kind == VAL_PLAM)
     return closure_apply(m, p, r);
@@ -4397,14 +4406,16 @@ static const Value *hfill(Machine *m, const Value *ty, const Value *phi, const V
 static const Value *sys_map(Machine *m, const Value *sys, ClosTag tag, uint32_t field, uint32_t extra, const Value *x, const Value *y, const Value *z);
 static const Value *hcomp_pathp_at(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base, const Value *j);
 static const Value *transp_pathp_at(Machine *m, KanDir d, const Value *line, const Value *phi, const Value *base, const Value *r);
-static const Value *glue_at(Machine *m, const Value *line, const Value *r);
-static const Value *glue_branch_at(Machine *m, const Value *line, const Value *keyf, uint32_t level, const Value *s);
 static const Value *transp_glue(Machine *m, KanDir d, const Value *line, const Value *psi, const Value *u0);
 static const Value *unglue_value(Machine *m, const Value *ty, const Value *g);
-static const Value *glue_restrict(Machine *m, const Value *x, const Value *key);
+static const Value *unglue_line(Machine *m, const Value *ty, const Value *g, const Value *r);
 static const Value *hcomp_glue(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base);
 static const Value *hcomp_univ(Machine *m, const Value *phi, const Value *sys, const Value *base);
 static const Value *domain_def(Machine *m, const char *name);
+static const Value *eval_isubst(Machine *m, const Value *v, uint32_t level, const Value *s);
+static const Value *on_conj(Machine *m, const Value *v, const IConj *c, int shell);
+static const Value *face_part(Machine *m, const Value *phi, uint32_t j);
+static const Value *sys_split(Machine *m, const Value *sys);
 
 /* S5 U4 (Q-S5-9 (a)): flat catenable continuation queue for scriptBind.
    A leaf frame is OP_SCRIPT_BIND [A, B, f]. A concat node is OP_CONS [q1, q2].
@@ -4736,28 +4747,23 @@ static const Value *kan_apply(Machine *m, const Value *k, const Value *r) {
     if (a[2]->op == OP_ELIM)
       return elim_at(m, k->field, a[2]->args, a[2]->argc, ctor_at2(m, a[0], a[1], r));
     return fold_family(m, k->field, a[2]->args, a[2]->argc - 2u, ctor_at2(m, a[0], a[1], r));
-  case CLOS_GLUE_BASE:
-    t = glue_at(m, a[0], r);
-    return t == NULL ? NULL : t->args[0];
-  case CLOS_GLUE_T:
-    return sigma_part(m, glue_branch_at(m, a[0], a[1], k->field, r), 0);
   case CLOS_GLUE_FILL:
-    t = sigma_part(m, sigma_part(m, glue_branch_at(m, a[0]->args[0], a[0]->args[1], a[0]->field, r), 1), 0);
-    return apply_value(m, t, transport(m, dir_of(k), fill_line(m, dir_of(k), a[0], r), fill_face(m, dir_of(k), a[1], r), a[2]));
+    return apply_value(m, line_at(m, a[3], r), transport(m, dir_of(k), fill_line(m, dir_of(k), a[0], r), fill_face(m, dir_of(k), a[1], r), a[2]));
   case CLOS_CONTR_AT:
     return path_apply(m, apply_value(m, a[0], a[1]), r, a[2], a[1]);
   case CLOS_PATH_AT:
     return path_apply(m, a[0], r, a[1], a[2]);
   case CLOS_SYS_UNGLUE:
-    return unglue_value(m, a[1], closure_apply(m, a[0], r));
+    /* Field 1: the parts of the Glue type a[1] are lines (transp_glue). */
+    return k->field == 1u ? unglue_line(m, a[1], closure_apply(m, a[0], r), r) : unglue_value(m, a[1], closure_apply(m, a[0], r));
   case CLOS_GLUE_HFILL:
     return apply_value(m, sigma_part(m, sigma_part(m, a[0], 1), 0), hfill(m, sigma_part(m, a[0], 0), a[1], a[2], a[3], r));
-  case CLOS_SYS_RESTRICT:
-    return glue_restrict(m, closure_apply(m, a[0], r), a[1]);
   case CLOS_EQUIV_LINE:
     return apply_value(m, apply_value(m, domain_def(m, "Equiv"), a[1]), closure_apply(m, a[0], r));
   case CLOS_SCRIPT_BIND:
     return script_bind_apply(m, a[0], a[1], a[2], r);
+  case CLOS_PART:
+    return eval_isubst(m, a[0], k->field, r);
   case CLOS_NATIVE:
   case CLOS_CORE:
     break;
@@ -5285,37 +5291,51 @@ static const Value *system_value(Machine *m, const Value *const *args, uint32_t 
   return val_op(m, VAL_OP, OP_SYSTEM, 0, 0, live, n);
 }
 
-/* SYS with each branch b replaced by the closure TAG of b and the EXTRA
-   values X, Y, Z. The keys do not change. */
-static const Value *sys_map(Machine *m, const Value *sys, ClosTag tag, uint32_t field, uint32_t extra, const Value *x, const Value *y, const Value *z) {
-  const Value **args;
-  uint32_t k;
-  if (sys == NULL)
-    return NULL;
-  args = arena_alloc(m->arena, ((size_t)sys->argc + 1u) * sizeof *args);
-  if (args == NULL)
-    return oom(m);
-  for (k = 0; k + 1u < sys->argc; k += 2u) {
-    args[k] = sys->args[k];
-    args[k + 1u] = kan_closure4(m, VAL_PLAM, tag, field, extra + 1u, sys->args[k + 1u], x, y, z);
-  }
-  return system_value(m, args, sys->argc);
+/* Append a single live, normalized key and its restricted branch. Keep the
+   pairs in order and materialize the system once. Rebuilding every prefix
+   here would retain quadratic space in the arena. */
+static int sys_push(Machine *m, ValBuf *out, const Value *key, const Value *branch) {
+  return branch != NULL && buf_push(m, out, key) && buf_push(m, out, branch);
 }
 
-/* SYS with one more branch KEY -> BRANCH. */
-static const Value *sys_add(Machine *m, const Value *sys, const Value *key, const Value *branch) {
-  const Value **args;
+static const Value *sys_finish(Machine *m, const ValBuf *out) {
+  return val_op(m, VAL_OP, OP_SYSTEM, 0, 0, out->items, out->count);
+}
+
+/* Append BRANCH on the face KEY: one branch for each conjunction of KEY,
+   with the whole BRANCH restricted to that conjunction (on_conj). BRANCH is a
+   closure, so its parts change before a reduction uses them. A neutral part
+   that stays open can later reduce to a glue element of the outer type, and
+   unglue at the type of the branch then gives the wrong part. */
+static int sys_on(Machine *m, ValBuf *out, const Value *key, const Value *branch) {
+  const Value *face = key == NULL ? NULL : face_norm(m, key);
+  const Value *part;
+  uint32_t j;
+  if (face == NULL || branch == NULL)
+    return 0;
+  for (j = 0; j < face->conj_count; j++) {
+    part = on_conj(m, branch, &face->conj[j], 0);
+    if (!sys_push(m, out, face_part(m, face, j), part))
+      return 0;
+  }
+  return 1;
+}
+
+/* SYS with each branch b replaced by the closure TAG of b and the EXTRA
+   values X, Y, Z, on the key of b (sys_on). */
+static int sys_map_into(Machine *m, ValBuf *out, const Value *sys, ClosTag tag, uint32_t field, uint32_t extra, const Value *x, const Value *y, const Value *z) {
   uint32_t k;
   if (sys == NULL)
-    return NULL;
-  args = arena_alloc(m->arena, ((size_t)sys->argc + 2u) * sizeof *args);
-  if (args == NULL)
-    return oom(m);
-  for (k = 0; k < sys->argc; k++)
-    args[k] = sys->args[k];
-  args[sys->argc] = key;
-  args[sys->argc + 1u] = branch;
-  return system_value(m, args, sys->argc + 2u);
+    return 0;
+  for (k = 0; k + 1u < sys->argc; k += 2u)
+    if (!sys_on(m, out, sys->args[k], kan_closure4(m, VAL_PLAM, tag, field, extra + 1u, sys->args[k + 1u], x, y, z)))
+      return 0;
+  return 1;
+}
+
+static const Value *sys_map(Machine *m, const Value *sys, ClosTag tag, uint32_t field, uint32_t extra, const Value *x, const Value *y, const Value *z) {
+  ValBuf out = {0};
+  return sys_map_into(m, &out, sys, tag, field, extra, x, y, z) ? sys_finish(m, &out) : NULL;
 }
 
 static const Value *constant_line(Machine *m, const Value *v) {
@@ -5475,13 +5495,16 @@ static const Value *hcomp_pathp_at(Machine *m, const Value *ty, const Value *phi
   const Value *b = ty->args[1];
   const Value *at = closure_apply(m, ty, j);
   const Value *nj = ival_neg(m, j);
-  const Value *s;
+  ValBuf s = {0};
   if (at == NULL)
     return NULL;
   if (at->kind == VAL_UNIV)
     return path_apply(m, hcomp_stuck(m, ty, phi, sys, base), j, a, b);
-  s = sys_add(m, sys_add(m, sys_map(m, sys, CLOS_SYS_PAPP, 0, 3, j, a, b), nj, constant_line(m, a)), j, constant_line(m, b));
-  return hcomp(m, at, ival_join(m, phi, ival_join(m, nj, j)), s, path_apply(m, base, j, a, b));
+  if (!sys_map_into(m, &s, sys, CLOS_SYS_PAPP, 0, 3, j, a, b)
+      || !sys_on(m, &s, nj, constant_line(m, a))
+      || !sys_on(m, &s, j, constant_line(m, b)))
+    return NULL;
+  return hcomp(m, at, ival_join(m, phi, ival_join(m, nj, j)), sys_finish(m, &s), path_apply(m, base, j, a, b));
 }
 
 /* Rule 7 at r, D the direction of the transport and of the comp:
@@ -5495,21 +5518,27 @@ static const Value *transp_pathp_at(Machine *m, KanDir d, const Value *line, con
   const Value *at = end == NULL ? NULL : closure_apply(m, end, r);
   const Value *nr = ival_neg(m, r);
   const Value *p = t == NULL ? NULL : path_apply(m, base, r, t->args[0], t->args[1]);
-  const Value *empty = val_op(m, VAL_OP, OP_SYSTEM, 0, 0, NULL, 0);
-  const Value *s;
+  ValBuf s = {0};
   if (at == NULL)
     return NULL;
   if (at->kind == VAL_UNIV)
     return path_apply(m, transp_stuck(m, d, line, phi, base), r, end->args[0], end->args[1]);
-  s = sys_add(m, sys_add(m, sys_add(m, empty, phi, constant_line(m, p)), nr, kan_closure(m, VAL_PLAM, CLOS_PATHP_END, 0, 1, line, NULL, NULL)), r, kan_closure(m, VAL_PLAM, CLOS_PATHP_END, 1, 1, line, NULL, NULL));
-  return comp_dir(m, d, kan_closure(m, VAL_PLAM, CLOS_PATHP_LINE, 0, 2, line, r, NULL), ival_join(m, phi, ival_join(m, nr, r)), s, p);
+  if (!sys_on(m, &s, phi, constant_line(m, p))
+      || !sys_on(m, &s, nr, kan_closure(m, VAL_PLAM, CLOS_PATHP_END, 0, 1, line, NULL, NULL))
+      || !sys_on(m, &s, r, kan_closure(m, VAL_PLAM, CLOS_PATHP_END, 1, 1, line, NULL, NULL)))
+    return NULL;
+  return comp_dir(m, d, kan_closure(m, VAL_PLAM, CLOS_PATHP_LINE, 0, 2, line, r, NULL), ival_join(m, phi, ival_join(m, nr, r)), sys_finish(m, &s), p);
 }
 
 /* hfill A phi sys u0 r = hcomp A (phi \/ ~r) [j |-> sys (r /\ j),
    ~r -> u0] u0. */
 static const Value *hfill(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base, const Value *r) {
   const Value *nr = ival_neg(m, r);
-  return hcomp(m, ty, ival_join(m, phi, nr), sys_add(m, sys_map(m, sys, CLOS_SYS_MEET, 0, 1, r, NULL, NULL), nr, constant_line(m, base)), base);
+  ValBuf s = {0};
+  if (!sys_map_into(m, &s, sys, CLOS_SYS_MEET, 0, 1, r, NULL, NULL)
+      || !sys_on(m, &s, nr, constant_line(m, base)))
+    return NULL;
+  return hcomp(m, ty, ival_join(m, phi, nr), sys_finish(m, &s), base);
 }
 
 /* The tube TUBE of a comp in direction BACK along L, at r:
@@ -5555,8 +5584,7 @@ static const Value *hcomp(Machine *m, const Value *ty, const Value *phi, const V
   face = face_norm(m, phi);
   if (face == NULL)
     return NULL;
-  /* In U a true key goes to hcomp_univ, so that its Glue makes the record
-     that transp at Glue reads at an end. */
+  /* In U a true key goes to hcomp_univ: its Glue reduces to the same type. */
   if (ival_is_end(face, 1) && ty->kind != VAL_UNIV)
     return hcomp_true(m, ty, face, sys, base);
   switch (ty->kind) {
@@ -5592,24 +5620,43 @@ static const Value *hcomp(Machine *m, const Value *ty, const Value *phi, const V
 /* A constructor value (S4 R2 (a)). The boundary of a path constructor is
    over the parameters, the point fields and the interval fields, in that
    order: at a true face the value is the branch, else it is the OP_CTOR
-   value. `loop i0` is `base`. A point constructor has no boundary. */
+   value. `loop i0` is `base`. A point constructor has no boundary. Only the
+   branch of the first true key is evaluated, the one that true_branch gives:
+   a true key does not change ENV, and eval_system would make each branch at
+   each conjunction of its key. */
 static const Value *reduce_ctor(Machine *m, uint32_t inst, uint32_t field, const Value *const *a, uint32_t n) {
   const Env *env = NULL;
+  const Core *b;
   const Value *sys;
+  const Value *key;
+  const Value *body;
   uint32_t i;
   uint32_t k;
   if (inst >= m->ctor_count || m->ctors[inst].boundary == NULL)
     return val_op(m, VAL_OP, OP_CTOR, inst, field, a, n);
+  b = m->ctors[inst].boundary;
   for (i = 0; i < n; i++) {
     env = env_push(m, env, a[i]);
     if (env == NULL)
       return NULL;
   }
-  sys = eval_core(m, env, m->ctors[inst].boundary);
-  if (sys == NULL)
-    return NULL;
-  k = true_branch(m, sys);
-  return k < sys->argc ? closure_apply(m, sys->args[k], val_iend(m, 1)) : val_op(m, VAL_OP, OP_CTOR, inst, field, a, n);
+  if (b->kind != CORE_OP || b->op != OP_SYSTEM) {
+    sys = eval_core(m, env, b);
+    if (sys == NULL)
+      return NULL;
+    k = true_branch(m, sys);
+    return k < sys->argc ? closure_apply(m, sys->args[k], val_iend(m, 1)) : val_op(m, VAL_OP, OP_CTOR, inst, field, a, n);
+  }
+  for (k = 0; k + 1u < b->argc; k += 2u) {
+    key = face_norm(m, eval_core(m, env, b->args[k]));
+    if (key == NULL)
+      return NULL;
+    if (ival_is_end(key, 1)) {
+      body = eval_core(m, env, b->args[k + 1u]);
+      return body == NULL ? NULL : closure_apply(m, body, val_iend(m, 1));
+    }
+  }
+  return val_op(m, VAL_OP, OP_CTOR, inst, field, a, n);
 }
 
 const Value *val_ctor(Machine *m, uint32_t inst, const Value *const *a, uint32_t n) {
@@ -5644,29 +5691,9 @@ static int glue_true(Machine *m, const Value *sys, const Value **out) {
    Else Glue is a type. */
 static const Value *reduce_glue(Machine *m, const Value *const *a, uint32_t n) {
   const Value *branch = NULL;
-  const Value *t;
-  const Value *raw;
-  Value *out;
-  GlueRec *rec;
-  if (!glue_true(m, a[2], &branch))
-    return glue_op(m, VAL_OP, OP_GLUE, a, n, 1);
-  /* Record after the branch eval, so a nested Glue does not win. The
-     result is a fresh copy of T: glue_at finds a record by pointer, and a
-     cached T can be the result of two Glue values. */
-  t = sigma_part(m, branch, 0);
-  raw = glue_op(m, VAL_OP, OP_GLUE, a, n, 1);
-  if (t == NULL)
-    return NULL;
-  out = arena_alloc(m->arena, sizeof *out);
-  rec = arena_alloc(m->arena, sizeof *rec);
-  if (out == NULL || rec == NULL)
-    return oom(m);
-  *out = *t;
-  rec->out = out;
-  rec->raw = raw;
-  rec->next = m->glue_recs;
-  m->glue_recs = rec;
-  return out;
+  if (glue_true(m, a[2], &branch))
+    return sigma_part(m, branch, 0);
+  return glue_op(m, VAL_OP, OP_GLUE, a, n, 1);
 }
 
 /* glue sys a (args phi, sys, a): a true key gives t, its branch. Else glue
@@ -5674,6 +5701,31 @@ static const Value *reduce_glue(Machine *m, const Value *const *a, uint32_t n) {
 static const Value *reduce_glue_elem(Machine *m, const Value *const *a, uint32_t n) {
   const Value *branch = NULL;
   return glue_true(m, a[1], &branch) ? branch : glue_op(m, VAL_OP, OP_GLUE_ELEM, a, n, 0);
+}
+
+/* The glue element (args phi, sys, a) that a Kan rule makes. CAP is an
+   OP_SYSTEM value: the face of the rule and its value there. A true key of
+   CAP gives its branch at i1, as transport and hcomp do for a true face, and
+   this test is the first one, as there. Else the node keeps CAP in its field
+   dom, for a later substitution. A branch of SYS gets no CAP. The node is a
+   copy, because a node can be shared. */
+static const Value *glue_elem_cap(Machine *m, const Value *const *a, const Value *cap) {
+  const Value *branch = NULL;
+  const Value *r;
+  Value *out;
+  if (cap != NULL && glue_true(m, cap, &branch))
+    return branch;
+  if (glue_true(m, a[1], &branch))
+    return branch;
+  r = glue_op(m, VAL_OP, OP_GLUE_ELEM, a, 3, 0);
+  if (r == NULL || cap == NULL || cap->argc == 0u)
+    return r;
+  out = arena_alloc(m->arena, sizeof *out);
+  if (out == NULL)
+    return oom(m);
+  *out = *r;
+  out->dom = cap;
+  return out;
 }
 
 /* unglue A phi sys g. A true key gives witness e
@@ -5701,57 +5753,90 @@ static const Value *unglue_value(Machine *m, const Value *ty, const Value *g) {
   return reduce_unglue(m, ua, 4);
 }
 
-/* X restricted to the Glue key KEY. For a glue element X (args phi, sys,
-   a), this is the branch at i1 of a system key implied by KEY.
-   Else X. There is no value-level face substitution: under KEY, u0 and
-   the tubes of hcomp at Glue are glue elements, not T elements. */
-static const Value *glue_restrict(Machine *m, const Value *x, const Value *key) {
-  const Value *sys;
+/* unglue G at the Glue type at R of a line. TY is a Glue container, and each
+   of its parts (A, phi, sys) is a line. NULL for a NULL G. */
+static const Value *unglue_line(Machine *m, const Value *ty, const Value *g, const Value *r) {
+  const Value *ua[4];
+  uint32_t i;
+  if (g == NULL)
+    return NULL;
+  for (i = 0; i < 3u; i++) {
+    ua[i] = line_at(m, ty->args[i], r);
+    if (ua[i] == NULL)
+      return NULL;
+  }
+  ua[3] = g;
+  return reduce_unglue(m, ua, 4);
+}
+
+/* The tubes of SYS under unglue at the Glue type TY, with one branch for each
+   conjunction of each key. The tube and TY are restricted to that conjunction
+   first. On that face, a key of TY can be true, and unglue is then the
+   equivalence of its branch. With TY open, unglue gives the base of a glue
+   element, also when the element has a different Glue type on the face. */
+static int sys_unglue(Machine *m, ValBuf *out, const Value *ty, const Value *sys) {
+  const Value *parts = sys == NULL ? NULL : sys_split(m, sys);
+  const Value *tube;
+  const Value *type;
   uint32_t k;
-  if (x == NULL || !val_is(x, OP_GLUE_ELEM) || x->argc != 3u)
-    return x;
-  sys = x->args[1];
-  for (k = 0; k + 1u < sys->argc; k += 2u)
-    if (face_implies(m, key, sys->args[k]))
-      return line_at(m, sys->args[k + 1u], val_iend(m, 1));
-  return x;
+  if (parts == NULL)
+    return 0;
+  for (k = 0; k + 1u < parts->argc; k += 2u) {
+    tube = on_conj(m, parts->args[k + 1u], &parts->args[k]->conj[0], 0);
+    type = on_conj(m, ty, &parts->args[k]->conj[0], 1);
+    if (tube == NULL || type == NULL || !sys_push(m, out, parts->args[k], kan_closure(m, VAL_PLAM, CLOS_SYS_UNGLUE, 0, 2, tube, type, NULL)))
+      return 0;
+  }
+  return 1;
 }
 
 /* hcomp at Glue A phi sys (S3c item 11, CCHM): glue [phi_k -> hcomp T_k
    psi u u0] a1, with a1 = hcomp A (psi \/ phi) [psi -> unglue (u j), phi_k
    -> witness e_k (hfill T_k psi u u0 j)] (unglue u0). One branch for each
-   key phi_k of the Glue system, as transp_glue. u and u0 are restricted
-   to phi_k (glue_restrict) in the T_k parts. */
+   conjunction phi_k of each key of the Glue system (sys_split), as
+   transp_glue. T_k, e_k, psi, u and u0 are restricted to phi_k (on_conj)
+   before the hcomp and the hfill in T_k. */
 static const Value *hcomp_glue(Machine *m, const Value *ty, const Value *phi, const Value *sys, const Value *base) {
-  const Value *gs = ty->args[2];
-  const Value *sys_a = sys_map(m, sys, CLOS_SYS_UNGLUE, 0, 1, ty, NULL, NULL);
+  const Value *gs = ty->args[2] == NULL ? NULL : sys_split(m, ty->args[2]);
+  ValBuf sys_a = {0};
   const Value **sg;
   const Value *pack;
   const Value *sys_k;
   const Value *base_k;
+  const Value *phi_k;
+  const IConj *c;
   const Value *ga[3];
   uint32_t k;
+  if (gs == NULL || !sys_unglue(m, &sys_a, ty, sys))
+    return NULL;
   sg = arena_alloc(m->arena, ((size_t)gs->argc + 1u) * sizeof *sg);
   if (sg == NULL)
     return oom(m);
   for (k = 0; k + 1u < gs->argc; k += 2u) {
-    pack = line_at(m, gs->args[k + 1u], val_iend(m, 1));
-    sys_k = sys_map(m, sys, CLOS_SYS_RESTRICT, 0, 1, gs->args[k], NULL, NULL);
-    base_k = glue_restrict(m, base, gs->args[k]);
-    if (sys_k == NULL)
+    c = &gs->args[k]->conj[0];
+    pack = on_conj(m, gs->args[k + 1u], c, 0);
+    phi_k = on_conj(m, phi, c, 0);
+    sys_k = on_conj(m, sys, c, 0);
+    base_k = on_conj(m, base, c, 0);
+    if (pack == NULL || phi_k == NULL || sys_k == NULL || base_k == NULL)
       return NULL;
-    sys_a = sys_add(m, sys_a, gs->args[k], kan_closure4(m, VAL_PLAM, CLOS_GLUE_HFILL, 0, 4, pack, phi, sys_k, base_k));
+    pack = line_at(m, pack, val_iend(m, 1));
+    if (pack == NULL)
+      return NULL;
+    if (!sys_push(m, &sys_a, gs->args[k], kan_closure4(m, VAL_PLAM, CLOS_GLUE_HFILL, 0, 4, pack, phi_k, sys_k, base_k)))
+      return NULL;
     sg[k] = gs->args[k];
-    sg[k + 1u] = constant_line(m, hcomp(m, sigma_part(m, pack, 0), phi, sys_k, base_k));
-    if (sg[k + 1u] == NULL || sys_a == NULL)
+    sg[k + 1u] = constant_line(m, hcomp(m, sigma_part(m, pack, 0), phi_k, sys_k, base_k));
+    if (sg[k + 1u] == NULL)
       return NULL;
   }
   ga[0] = ty->args[1];
   ga[1] = system_value(m, sg, gs->argc);
-  ga[2] = hcomp(m, ty->args[0], face_join(m, phi, ty->args[1]), sys_a, unglue_value(m, ty, base));
+  ga[2] = hcomp(m, ty->args[0], face_join(m, phi, ty->args[1]), sys_finish(m, &sys_a), unglue_value(m, ty, base));
   if (ga[1] == NULL || ga[2] == NULL)
     return NULL;
-  return reduce_glue_elem(m, ga, 3);
+  /* The cap is SYS and not one value: each key of phi has its own tube. */
+  return glue_elem_cap(m, ga, sys);
 }
 
 /* transp at Glue (S3b item 8, CCHM as cubicaltt compGlue). */
@@ -5764,7 +5849,7 @@ static const Value *ival_forall(Machine *m, const Value *phi, uint32_t level) {
   uint32_t j;
   uint32_t k = 0;
   int has;
-  if (phi == NULL)
+  if (!ival_ok(m, phi))
     return NULL;
   cs = arena_alloc(m->arena, ((size_t)phi->conj_count + 1u) * sizeof *cs);
   if (cs == NULL)
@@ -5779,6 +5864,46 @@ static const Value *ival_forall(Machine *m, const Value *phi, uint32_t level) {
   return face_norm(m, ival_make(m, cs, k));
 }
 
+/* The conjunction J of the face PHI, as a face. If PHI is one conjunction,
+   this is the same object. */
+static const Value *face_part(Machine *m, const Value *phi, uint32_t j) {
+  return phi->conj_count == 1u ? phi : ival_make(m, &phi->conj[j], 1);
+}
+
+/* SYS with one branch for each conjunction of each key, and the same data. A
+   conjunction under a join is under one part of it, a disjunction is possibly
+   not. Thus a test on single keys is complete only for a split key. If each
+   key is one conjunction, this is SYS, the same object. A key with no
+   conjunction is false, and its branch goes away: the callers read conj[0]. */
+static const Value *sys_split(Machine *m, const Value *sys) {
+  const Value **args;
+  uint32_t j;
+  uint32_t k;
+  uint32_t n = 0;
+  int split = 0;
+  for (k = 0; k + 1u < sys->argc; k += 2u) {
+    if (!ival_ok(m, sys->args[k]))
+      return NULL;
+    split = split || sys->args[k]->conj_count != 1u;
+    n += 2u * sys->args[k]->conj_count;
+  }
+  if (!split)
+    return sys;
+  args = arena_alloc(m->arena, ((size_t)n + 1u) * sizeof *args);
+  if (args == NULL)
+    return oom(m);
+  n = 0;
+  for (k = 0; k + 1u < sys->argc; k += 2u)
+    for (j = 0; j < sys->args[k]->conj_count; j++) {
+      args[n] = face_part(m, sys->args[k], j);
+      if (args[n] == NULL)
+        return NULL;
+      args[n + 1u] = sys->args[k + 1u];
+      n += 2u;
+    }
+  return val_op(m, VAL_OP, OP_SYSTEM, 0, 0, args, n);
+}
+
 /* The interval term PHI with S in place of the variable at LEVEL. */
 static const Value *ival_replace(Machine *m, const Value *phi, uint32_t level, const Value *s) {
   const Value *out = val_iend(m, 0);
@@ -5787,7 +5912,7 @@ static const Value *ival_replace(Machine *m, const Value *phi, uint32_t level, c
   uint32_t i;
   uint32_t j;
   uint32_t x;
-  if (phi == NULL || ns == NULL)
+  if (!ival_ok(m, phi) || ns == NULL)
     return NULL;
   for (i = 0; i < phi->conj_count && out != NULL; i++) {
     t = val_iend(m, 1);
@@ -5805,7 +5930,36 @@ static const Value *ival_subst(Machine *m, const Value *phi, uint32_t level, con
   return face_norm(m, ival_replace(m, phi, level, s));
 }
 
+static int ival_has(const Value *v, uint32_t level) {
+  uint32_t i;
+  uint32_t j;
+  int has = 0;
+  for (i = 0; i < v->conj_count; i++)
+    for (j = 0; j < v->conj[i].count; j++)
+      has = has || (v->conj[i].lits[j] >> 1u) == level;
+  return has;
+}
+
+/* The part X of a line at the fresh LEVEL, as a line. LEVEL is bound here. */
+static const Value *part_line(Machine *m, const Value *x, uint32_t level) {
+  return kan_closure(m, VAL_PLAM, CLOS_PART, level, 1, x, NULL, NULL);
+}
+
 static const Value *val_isubst(Machine *m, const Value *v, uint32_t level, const Value *s);
+
+/* The CLOS_PART K, ready for a substitution of S from outside: its bound level
+   must not be in S, else S is captured. The new level must not be in S, not in
+   K, and not the level that the caller replaces. A level from fresh_ivar is
+   none of these while the count only grows and stays in KAN_FRESH_MASK. */
+static const Value *part_open(Machine *m, const Value *k, const Value *s) {
+  const Value *b;
+  if (!ival_has(s, k->field))
+    return k;
+  if (m->fresh > KAN_FRESH_MASK)
+    return internal(m, "no fresh level for a part");
+  b = fresh_ivar(m);
+  return b == NULL ? NULL : part_line(m, val_isubst(m, k->args[0], k->field, b), b->conj[0].lits[0] >> 1u);
+}
 
 /* ENV with val_isubst on each value, in *OUT. Returns 0 on an error. */
 static int env_isubst(Machine *m, const Env *env, uint32_t level, const Value *s, const Env **out) {
@@ -5835,15 +5989,23 @@ static int env_isubst(Machine *m, const Env *env, uint32_t level, const Value *s
 }
 
 /* V with S for the interval variable at LEVEL in each interval value,
-   argument and closure env (glue_at, S4a). Nothing reduces: a system only
+   argument and closure env (part_open). Nothing reduces: a system only
    drops its false keys. A NULL part (a PAPP end) stays NULL. */
 static const Value *val_isubst(Machine *m, const Value *v, uint32_t level, const Value *s) {
   const Value **args;
-  const Value *r = v;
+  const Value *r;
   Value *out;
   uint32_t i;
+  if (v == NULL || !ival_ok(m, s))
+    return NULL;
+  if (v->kind == VAL_PLAM && v->tag == CLOS_PART) {
+    if (v->field == level)
+      return v;
+    v = part_open(m, v, s);
+  }
   if (v == NULL || !spend(m, 1) || !enter(m))
     return NULL;
+  r = v;
   switch (v->kind) {
   case VAL_IVAL:
     r = ival_replace(m, v, level, s);
@@ -5891,50 +6053,318 @@ static const Value *val_isubst(Machine *m, const Value *v, uint32_t level, const
   return r;
 }
 
+/* The results of ONE restriction: S for the interval variable at LEVEL. A
+   value with its envs is a graph with sharing. A walk with no table visits a
+   shared node one time for each path to it: 2^n visits for n nested beta
+   steps. With the table each node is visited one time, and the copy has the
+   sharing of the original.
+   The key is the address of the node and 2 mark bits, because a node can have
+   a result as a value, as a container (SHELL, see isubst_node) and as an env.
+   LEVEL and S are in the table and are not arguments of the walk, so a result
+   cannot serve a different restriction. A restriction that starts during a
+   reduction (rebuild) has its own table.
+   Why a table on the arena and not a mark in the node: a mark needs a field in
+   each Value and a reset after each walk, and an inner restriction would
+   overwrite it. The arena has the memory limit and the usual OOM fault. The
+   first slots are in the struct, so a small walk takes no arena. The struct is
+   a local variable of the restriction, so the table is dropped with it. */
+enum { ON_FIRST = 32, ON_SHELL = 1, ON_ENV = 2 };
 
-/* The OP_GLUE value of the Glue line L at R. A true key reduces Glue to T,
-   so then the record that reduce_glue makes gives A, phi and sys. */
-static const Value *glue_at(Machine *m, const Value *line, const Value *r) {
-  const GlueRec *h0 = m->glue_recs;
-  const GlueRec *rec;
-  const Value *t;
-  const Value *fv;
-  t = line_at(m, line, r);
-  if (t == NULL)
-    return NULL;
-  /* Only the records of this evaluation, newest first. A reduced branch
-     type can itself be Glue: the newest record for T is the outermost
-     Glue that reduced to T, and it takes priority over the Glue metadata
-     of T. A nested glue_at adds records but does not remove them. */
-  for (rec = m->glue_recs; rec != NULL && rec != h0; rec = rec->next)
-    if (rec->out == t && rec->raw != NULL)
-      return rec->raw;
-  if (val_is(t, OP_GLUE) && t->argc == 3u)
-    return t;
-  fv = fresh_ivar(m);
-  t = fv == NULL ? NULL : line_at(m, line, fv);
-  if (t == NULL)
-    return NULL;
-  if (!val_is(t, OP_GLUE) || t->argc != 3u)
-    return internal(m, "a line that changes its type former");
-  return val_isubst(m, t, fv->conj[0].lits[0] >> 1u, r);
+typedef struct {
+  uintptr_t key;
+  const void *out;
+} OnSlot;
+
+typedef struct {
+  uint32_t level;
+  const Value *s;
+  OnSlot *at;
+  size_t cap; /* a power of 2 */
+  size_t n;
+  OnSlot first[ON_FIRST];
+} OnMemo;
+
+static void on_open(OnMemo *t, uint32_t level, const Value *s) {
+  memset(t, 0, sizeof *t);
+  t->level = level;
+  t->s = s;
+  t->at = t->first;
+  t->cap = ON_FIRST;
 }
 
-/* The branch pack T e of the Glue line L at S whose key is KEYF at S. KEYF
-   is a key at the fresh LEVEL. The system drops a false key, so a branch
-   is found by its key, not by its index. */
-static const Value *glue_branch_at(Machine *m, const Value *line, const Value *keyf, uint32_t level, const Value *s) {
-  const Value *g = glue_at(m, line, s);
-  const Value *want = ival_subst(m, keyf, level, s);
-  const Value *sys;
+/* The slot of KEY in the CAP slots AT, or the free slot for it. */
+static OnSlot *on_slot(OnSlot *at, size_t cap, uintptr_t key) {
+  size_t i = (size_t)(((uint64_t)key * 0x9E3779B97F4A7C15u) >> 32) & (cap - 1u);
+  while (at[i].key != 0u && at[i].key != key)
+    i = (i + 1u) & (cap - 1u);
+  return &at[i];
+}
+
+/* OUT is the result for KEY. At most half of the slots are full. Returns 0
+   after an OOM fault. */
+static int on_put(Machine *m, OnMemo *t, uintptr_t key, const void *out) {
+  OnSlot *at;
+  size_t cap = t->cap * 2u;
+  size_t i;
+  if (2u * (t->n + 1u) > t->cap) {
+    at = cap > SIZE_MAX / sizeof *at ? NULL : arena_alloc(m->arena, cap * sizeof *at);
+    if (at == NULL) {
+      oom(m);
+      return 0;
+    }
+    memset(at, 0, cap * sizeof *at);
+    for (i = 0; i < t->cap; i++)
+      if (t->at[i].key != 0u)
+        *on_slot(at, cap, t->at[i].key) = t->at[i];
+    t->at = at;
+    t->cap = cap;
+  }
+  at = on_slot(t->at, t->cap, key);
+  t->n += at->key == 0u ? 1u : 0u;
+  at->key = key;
+  at->out = out;
+  return 1;
+}
+
+static const Value *isubst_node(Machine *m, OnMemo *t, const Value *v, int shell);
+
+/* A flat spine consumes fuel per cell but only one level of nesting.
+   Stop at the first shared suffix already in the table. Rebuilding from
+   the tail preserves unchanged cells and records every new suffix. */
+static const Value *isubst_cons(Machine *m, OnMemo *t, const Value *xs) {
+  ValBuf cells = {0};
+  const Value *cell;
+  const Value *head;
+  const Value *tail;
+  while (val_is(xs, OP_CONS)) {
+    uintptr_t key = (uintptr_t)xs;
+    if (on_slot(t->at, t->cap, key)->key == key)
+      break;
+    if (!spend(m, 1) || !buf_push(m, &cells, xs))
+      return NULL;
+    xs = xs->args[1];
+  }
+  tail = isubst_node(m, t, xs, 0);
+  while (cells.count != 0u && tail != NULL) {
+    cell = cells.items[--cells.count];
+    head = isubst_node(m, t, cell->args[0], 0);
+    if (head == NULL)
+      return NULL;
+    tail = head == cell->args[0] && tail == cell->args[1] ? cell
+      : make(m, VAL_OP, OP_CONS, cell->inst, 2, head, tail, NULL);
+    if (tail == NULL || !on_put(m, t, (uintptr_t)cell, tail))
+      return NULL;
+  }
+  return tail;
+}
+
+/* ENV with isubst_node on each value, in *OUT. An env with no change stays
+   the same pointer. Returns 0 on an error. */
+static int env_eval_isubst(Machine *m, OnMemo *t, const Env *env, const Env **out) {
+  const uintptr_t key = (uintptr_t)env | (uintptr_t)ON_ENV;
+  const OnSlot *slot = on_slot(t->at, t->cap, key);
+  const Env *rest = NULL;
+  const Value *x;
+  *out = NULL;
+  if (env == NULL)
+    return 1;
+  if (slot->key == key) {
+    *out = slot->out;
+    return 1;
+  }
+  if (!env_eval_isubst(m, t, env->next, &rest))
+    return 0;
+  x = isubst_node(m, t, env->value, 0);
+  if (x == NULL)
+    return 0;
+  *out = x == env->value && rest == env->next ? env : env_push(m, rest, x);
+  return *out != NULL && on_put(m, t, key, *out);
+}
+
+/* V with the new parts ARGS, DOM, ARG and ENV. */
+static const Value *copy_with(Machine *m, const Value *v, const Value *const *args, const Value *dom, const Value *arg, const Env *env) {
+  Value *out = arena_alloc(m->arena, sizeof *out);
+  if (out == NULL)
+    return oom(m);
+  *out = *v;
+  out->pat_prog = NULL;
+  out->args = args;
+  out->dom = dom;
+  out->arg = arg;
+  out->env = env;
+  return out;
+}
+
+/* V from its new parts, by the rules of the evaluator. */
+static const Value *rebuild(Machine *m, const Value *v, const Value *const *a, const Value *dom, const Value *arg, const Env *env) {
+  switch (v->kind) {
+  case VAL_APP:
+    return apply_value(m, dom, arg);
+  case VAL_PAPP:
+    if (dom->kind != VAL_PLAM && (v->argc != 2u || a[0] == NULL || a[1] == NULL))
+      return copy_with(m, v, a, dom, arg, env);
+    return path_apply(m, dom, arg, v->argc == 2u ? a[0] : NULL, v->argc == 2u ? a[1] : NULL);
+  case VAL_OP:
+  case VAL_STUCK:
+    /* A frame of a script queue (script_bind_concat) is data, not a call: it
+       has 3 args. A stuck scriptBind is a VAL_STUCK with 4 args. */
+    if (v->kind == VAL_OP && v->op == OP_SCRIPT_BIND)
+      return copy_with(m, v, a, dom, arg, env);
+    if (v->kind == VAL_OP && v->op == OP_GLUE_ELEM && dom != NULL)
+      return glue_elem_cap(m, a, dom);
+    return v->op == OP_SYSTEM ? system_value(m, a, v->argc) : reduce_op(m, v->op, v->inst, v->field, a, v->argc);
+  case VAL_UNIV:
+  case VAL_NAT:
+  case VAL_INT:
+  case VAL_TEXT:
+  case VAL_BYTES:
+  case VAL_VAR:
+  case VAL_IVAL:
+    return v;
+  case VAL_LAM:
+  case VAL_PLAM:
+  case VAL_PI:
+  case VAL_SIGMA:
+  case VAL_PATHP:
+    return copy_with(m, v, a, dom, arg, env);
+  }
+  return internal(m, "an unknown value");
+}
+
+/* 1 when the closure V reads the fields of its argument I: the Glue type of
+   CLOS_SYS_UNGLUE, the stuck fold or elim of the 3 fold closures, and the
+   constructor of CLOS_FOLD_FACE and CLOS_FAMILY_FIELD. */
+static int shell_arg(const Value *v, uint32_t i) {
+  if (v->kind != VAL_PLAM && v->kind != VAL_LAM)
+    return 0;
+  return (v->tag == CLOS_SYS_UNGLUE && i == 1u)
+      || (v->tag == CLOS_SYS_FOLD && i == 1u)
+      || (v->tag == CLOS_FOLD_PATH && i == 3u)
+      || (v->tag == CLOS_FOLD_FACE && (i == 0u || i == 2u))
+      || (v->tag == CLOS_FAMILY_FIELD && i == 1u);
+}
+
+/* V with S for the interval variable at LEVEL (the two are in T), evaluated
+   again on each path to that variable. A part without the variable stays the
+   same pointer. With SHELL, V is a container: its parts change, and the node
+   is a copy that does not reduce, because a closure reads its fields. */
+static const Value *isubst_node(Machine *m, OnMemo *t, const Value *v, int shell) {
+  const uint32_t level = t->level;
+  const Value *s = t->s;
+  const uintptr_t key = (uintptr_t)v | (shell ? (uintptr_t)ON_SHELL : 0u);
+  const OnSlot *slot = on_slot(t->at, t->cap, key);
+  const Value **args = NULL;
+  const Value *dom;
+  const Value *arg;
+  const Value *x;
+  const Value *r = NULL;
+  const Env *env = NULL;
+  uint32_t i;
   uint32_t k;
-  if (g == NULL || want == NULL)
+  int ok = 1;
+  if (v == NULL)
     return NULL;
-  sys = g->args[2];
-  for (k = 0; k + 1u < sys->argc; k += 2u)
-    if (ival_equal(sys->args[k], want))
-      return line_at(m, sys->args[k + 1u], val_iend(m, 1));
-  return internal(m, "a Glue branch that changes its face");
+  if (slot->key == key)
+    return slot->out;
+  if (!shell && val_is(v, OP_CONS)) {
+    if (!enter(m))
+      return NULL;
+    r = isubst_cons(m, t, v);
+    m->depth--;
+    return r;
+  }
+  if (v->kind == VAL_PLAM && v->tag == CLOS_PART) {
+    if (v->field == level)
+      return v;
+    v = part_open(m, v, s);
+  }
+  if (v == NULL || !spend(m, 1) || !enter(m))
+    return NULL;
+  if (v->kind == VAL_IVAL) {
+    m->depth--;
+    if (!ival_has(v, level))
+      return v;
+    r = ival_replace(m, v, level, s);
+    return r != NULL && on_put(m, t, key, r) ? r : NULL;
+  }
+  for (i = 0; i < v->argc && ok; i++) {
+    x = v->args[i] == NULL ? NULL : isubst_node(m, t, v->args[i], shell_arg(v, i));
+    ok = v->args[i] == NULL || x != NULL;
+    if (ok && args == NULL && x != v->args[i]) {
+      args = arena_alloc(m->arena, (size_t)v->argc * sizeof *args);
+      ok = args != NULL || oom(m) != NULL;
+      for (k = 0; k < i && ok; k++)
+        args[k] = v->args[k];
+    }
+    if (ok && args != NULL)
+      args[i] = x;
+  }
+  dom = !ok || v->dom == NULL ? NULL : isubst_node(m, t, v->dom, 0);
+  ok = ok && (v->dom == NULL || dom != NULL);
+  arg = !ok || v->arg == NULL ? NULL : isubst_node(m, t, v->arg, 0);
+  ok = ok && (v->arg == NULL || arg != NULL);
+  ok = ok && env_eval_isubst(m, t, v->env, &env);
+  if (ok)
+    r = args == NULL && dom == v->dom && arg == v->arg && env == v->env ? v
+      : shell ? copy_with(m, v, args == NULL ? v->args : args, dom, arg, env)
+      : rebuild(m, v, args == NULL ? v->args : args, dom, arg, env);
+  m->depth--;
+  /* A leaf that stays the same has no entry: a visit costs no more than a
+     search. */
+  if (r == v && v->argc == 0u && v->dom == NULL && v->arg == NULL && v->env == NULL)
+    return r;
+  return r != NULL && on_put(m, t, key, r) ? r : NULL;
+}
+
+/* V with S for the interval variable at LEVEL, evaluated again (isubst_node).
+   NULL for a NULL V or S. */
+static const Value *eval_isubst(Machine *m, const Value *v, uint32_t level, const Value *s) {
+  OnMemo t;
+  if (v == NULL || !ival_ok(m, s))
+    return NULL;
+  on_open(&t, level, s);
+  return isubst_node(m, &t, v, 0);
+}
+
+/* V on the conjunction C: each variable of C becomes i1, or i0 when it is
+   negated, and V is evaluated again. An empty C gives V. With SHELL, V is a
+   container (see isubst_node). */
+static const Value *on_conj(Machine *m, const Value *v, const IConj *c, int shell) {
+  OnMemo t;
+  const Value *end;
+  uint32_t j;
+  for (j = 0; j < c->count && v != NULL; j++) {
+    end = val_iend(m, (c->lits[j] & 1u) == 0u);
+    if (end == NULL)
+      return NULL;
+    on_open(&t, c->lits[j] >> 1u, end);
+    v = isubst_node(m, &t, v, shell);
+  }
+  return v;
+}
+
+/* ENV on the conjunction C, in *OUT: each value of ENV as in on_conj.
+   env_face changes only the interval values. A value from a beta step was
+   evaluated with the variables of C open, and it must change too. Returns 0
+   on an error. */
+static int env_conj(Machine *m, const Env *env, const IConj *c, const Env **out) {
+  const Env *e = env;
+  const Env *r = env;
+  const Value *end;
+  OnMemo t;
+  uint32_t j;
+  *out = NULL;
+  for (j = 0; j < c->count; j++) {
+    end = val_iend(m, (c->lits[j] & 1u) == 0u);
+    if (end == NULL)
+      return 0;
+    on_open(&t, c->lits[j] >> 1u, end);
+    if (!env_eval_isubst(m, &t, e, &r))
+      return 0;
+    e = r;
+  }
+  *out = e;
+  return 1;
 }
 
 /* The value of the domain library def NAME (the global lookup of R3 (a)). */
@@ -5983,30 +6413,49 @@ static const Value *hcomp_univ(Machine *m, const Value *phi, const Value *sys, c
   return reduce_glue(m, ga, 3);
 }
 
+/* The transport of U0 along the T line TK in direction D with the face PSI,
+   with each part restricted to the conjunction C first. */
+static const Value *fill_on(Machine *m, KanDir d, const Value *tk, const Value *psi, const Value *u0, const IConj *c) {
+  const Value *t = on_conj(m, tk, c, 0);
+  const Value *p = on_conj(m, psi, c, 0);
+  const Value *u = on_conj(m, u0, c, 0);
+  return t == NULL || p == NULL || u == NULL ? NULL : transport(m, d, t, p, u);
+}
+
 /* transp L psi u0 with L(i) = Glue (A i) (phi i) sys(i). Branch k has the
-   key key_k and delta_k = forall i. key_k. The result is glue [key_l(i1)
+   key key_k and delta_k = forall i. key_k. A key that is a disjunction gives
+   one branch for each of its conjunctions (sys_split). The result is glue [key_l(i1)
    -> t1_l] a1, with t1_l and w_l from the fiber extension of branch l at
    i1, and a1 = hcomp (A i1) (phi i1 \/ psi) [key_l(i1) -> w_l @ j, psi ->
    a1'] a1'. The fiber path w_l goes from a1' to witness e_l t1_l. */
 static const Value *transp_glue(Machine *m, KanDir d, const Value *line, const Value *psi, const Value *u0) {
-  const Value *fv = fresh_ivar(m);
+  /* LEVEL is bound in each part below, thus it must not wrap (part_open). */
+  const Value *fv = m->fresh > KAN_FRESH_MASK ? internal(m, "no fresh level for a part") : fresh_ivar(m);
+  const Value *src;
+  const Value *tgt;
+  const Value *line_a;
+  const Value *phi1;
+  const Value *pack;
+  const Value *w;
+  const Value **tks;
   const Value *gf;
-  const Value *g0;
-  const Value *g1;
   const Value *gs;
   const Value *s1;
   const Value **dks;
   const Value **sg;
   const Value *ua[4];
+  const Value *la[3];
+  const Value *line_g;
   const Value *ga[3];
-  const Value *empty = val_op(m, VAL_OP, OP_SYSTEM, 0, 0, NULL, 0);
   const Value *delta = val_iend(m, 0);
   const Value *a0;
   const Value *a1p;
   const Value *a1;
-  const Value *sys_a;
-  const Value *sys_r;
-  const Value *sys_f;
+  ValBuf sys_a = {0};
+  ValBuf sys_r = {0};
+  ValBuf sys_f = {0};
+  ValBuf sys_cap = {0};
+  const Value *base1;
   const Value *b;
   const Value *e;
   const Value *f;
@@ -6014,83 +6463,187 @@ static const Value *transp_glue(Machine *m, KanDir d, const Value *line, const V
   const Value *center;
   const Value *contr;
   const Value *refl;
+  const Value *y;
+  const Value *refl_y;
+  const Value *key;
+  const Value *span;
   const Value *ext;
   const Value *t1;
   const Value *fill;
   const Value *cover;
+  const Value *cap;
+  const Value *u0_l;
+  const Value *psi_l;
+  const Value *tk;
+  const IConj *c;
   uint32_t level;
   uint32_t k;
   uint32_t l;
-  if (fv == NULL || empty == NULL)
+  if (fv == NULL || delta == NULL)
     return NULL;
   level = fv->conj[0].lits[0] >> 1u;
-  gf = glue_at(m, line, fv);
-  /* g0 is the Glue type at the source end of D, g1 at the target end. */
-  g0 = gf == NULL ? NULL : glue_at(m, line, dir_source(m, d));
-  g1 = g0 == NULL ? NULL : glue_at(m, line, dir_source(m, dir_opp(d)));
-  if (g1 == NULL)
+  src = dir_source(m, d);
+  tgt = dir_source(m, dir_opp(d));
+  /* The only evaluation of the line. Never substitute in GF itself: a true key
+     gives T. Each part has its own binder for LEVEL. */
+  gf = src == NULL || tgt == NULL ? NULL : line_at(m, line, fv);
+  if (gf == NULL)
     return NULL;
-  gs = gf->args[2];
-  s1 = g1->args[2];
+  if (!val_is(gf, OP_GLUE) || gf->argc != 3u)
+    return internal(m, "a line that changes its type former");
+  line_a = part_line(m, gf->args[0], level);
+  base1 = eval_isubst(m, gf->args[0], level, tgt);
+  phi1 = ival_subst(m, gf->args[1], level, tgt);
+  s1 = eval_isubst(m, gf->args[2], level, tgt);
+  ua[0] = eval_isubst(m, gf->args[0], level, src);
+  ua[1] = ival_subst(m, gf->args[1], level, src);
+  ua[2] = eval_isubst(m, gf->args[2], level, src);
+  ua[3] = u0;
+  if (line_a == NULL || base1 == NULL || phi1 == NULL || s1 == NULL || ua[0] == NULL || ua[1] == NULL || ua[2] == NULL)
+    return NULL;
+  /* Each branch k and l below has a face that is one conjunction. */
+  s1 = sys_split(m, s1);
+  gs = sys_split(m, gf->args[2]);
+  if (s1 == NULL || gs == NULL)
+    return NULL;
   dks = arena_alloc(m->arena, ((size_t)gs->argc + 1u) * sizeof *dks);
+  tks = arena_alloc(m->arena, ((size_t)gs->argc + 1u) * sizeof *tks);
   sg = arena_alloc(m->arena, ((size_t)s1->argc + 1u) * sizeof *sg);
-  if (dks == NULL || sg == NULL)
+  if (dks == NULL || tks == NULL || sg == NULL)
     return oom(m);
   /* a0 = unglue u0 at the source end. */
-  ua[0] = g0->args[0];
-  ua[1] = g0->args[1];
-  ua[2] = g0->args[2];
-  ua[3] = u0;
   a0 = reduce_unglue(m, ua, 4);
-  /* a1' = comp A (psi \/ delta) [psi -> a0, delta_k -> witness (e_k i)
-     (fill_k i)] a0. No regularity, so the psi branch stays. Each T fill
-     needs the branch of u0 on delta_k, rather than its glue constructor. */
-  sys_a = sys_add(m, empty, psi, constant_line(m, a0));
+  /* a1' = comp A (psi \/ delta) [psi -> unglue u0 at L(i), delta_k ->
+     witness (e_k i) (fill_k i)] a0. No regularity, so the psi branch stays.
+     On psi the type L(i) is constant, but its parts can change: under a true
+     key L(i) is only T_k, and A(i) and e_k(i) can go along the line. Thus the
+     psi branch is not the constant a0. On psi and delta_k it is
+     witness (e_k i) u0, and fill_k is u0 there. sys_on restricts u0 and each
+     part of the type to a conjunction of psi, and the type stays a container.
+     The parts of each T fill are restricted to delta_k first. A delta_k that
+     is not i0 is one conjunction, as key_k. */
+  la[0] = line_a;
+  la[1] = part_line(m, gf->args[1], level);
+  la[2] = part_line(m, gf->args[2], level);
+  cap = constant_line(m, u0);
+  if (a0 == NULL || la[1] == NULL || la[2] == NULL || cap == NULL)
+    return NULL;
+  line_g = val_op(m, VAL_OP, OP_GLUE, 0, 0, la, 3);
+  if (line_g == NULL)
+    return NULL;
+  if (!sys_on(m, &sys_a, psi, kan_closure(m, VAL_PLAM, CLOS_SYS_UNGLUE, 1, 2, cap, line_g, NULL)))
+    return NULL;
   for (k = 0; k + 1u < gs->argc; k += 2u) {
     dks[k] = ival_forall(m, gs->args[k], level);
     if (dks[k] == NULL)
       return NULL;
     delta = face_join(m, delta, dks[k]);
-    if (!ival_is_end(dks[k], 0))
-      sys_a = sys_add(m, sys_a, dks[k], kan_closure(m, VAL_PLAM, CLOS_GLUE_FILL, d, 3, kan_closure(m, VAL_PLAM, CLOS_GLUE_T, level, 2, line, gs->args[k], NULL), psi, glue_restrict(m, u0, dks[k])));
+    tks[k] = NULL;
+    if (!ival_is_end(dks[k], 0)) {
+      /* The branch data is in GS at k, also after sys_split: it
+         puts the data next to each key. */
+      c = &dks[k]->conj[0];
+      pack = on_conj(m, gs->args[k + 1u], c, 0);
+      u0_l = on_conj(m, u0, c, 0);
+      psi_l = on_conj(m, psi, c, 0);
+      if (pack == NULL || u0_l == NULL || psi_l == NULL)
+        return NULL;
+      pack = line_at(m, pack, val_iend(m, 1));
+      tks[k] = part_line(m, sigma_part(m, pack, 0), level);
+      w = part_line(m, sigma_part(m, sigma_part(m, pack, 1), 0), level);
+      if (tks[k] == NULL || w == NULL)
+        return NULL;
+      if (!sys_push(m, &sys_a, dks[k], kan_closure4(m, VAL_PLAM, CLOS_GLUE_FILL, d, 4, tks[k], psi_l, u0_l, w)))
+        return NULL;
+    }
   }
   cover = face_join(m, psi, delta);
-  a1p = comp_dir(m, d, kan_closure(m, VAL_PLAM, CLOS_GLUE_BASE, 0, 1, line, NULL, NULL), cover, sys_a, a0);
+  a1p = comp_dir(m, d, line_a, cover, sys_finish(m, &sys_a), a0);
   if (a1p == NULL || cover == NULL)
     return NULL;
   refl = constant_line(m, a1p);
   /* One fiber extension for each branch l at the target end. The fiber does
      not go along the line, so its hcomp and the last hcomp are forward for
      each D. */
-  sys_r = sys_add(m, empty, psi, refl);
+  if (!sys_on(m, &sys_r, psi, refl))
+    return NULL;
   for (l = 0; l + 1u < s1->argc; l += 2u) {
-    b = line_at(m, s1->args[l + 1u], val_iend(m, 1));
+    /* The rule has this branch in the context key_l. Thus each part goes to
+       the conjunction key_l before a reduction: the branch, a1', u0, psi,
+       the T lines, the faces and A(i1). */
+    c = &s1->args[l]->conj[0];
+    b = on_conj(m, s1->args[l + 1u], c, 0);
+    y = on_conj(m, a1p, c, 0);
+    u0_l = on_conj(m, u0, c, 0);
+    psi_l = on_conj(m, psi, c, 0);
+    if (b == NULL || y == NULL || u0_l == NULL || psi_l == NULL)
+      return NULL;
+    b = line_at(m, b, val_iend(m, 1));
     e = sigma_part(m, b, 1);
     f = sigma_part(m, e, 0);
-    cl = apply_value(m, sigma_part(m, e, 1), a1p);
-    center = sigma_part(m, cl, 0);
-    contr = sigma_part(m, cl, 1);
-    sys_f = sys_add(m, empty, psi, kan_closure(m, VAL_PLAM, CLOS_CONTR_AT, 0, 3, contr, make(m, VAL_OP, OP_PACK, 0, 2, glue_restrict(m, u0, face_meet(m, psi, s1->args[l])), refl, NULL), center));
-    for (k = 0; k + 1u < gs->argc; k += 2u)
-      if (!ival_is_end(dks[k], 0)) {
-        fill = transport(m, d, kan_closure(m, VAL_PLAM, CLOS_GLUE_T, level, 2, line, gs->args[k], NULL), psi, glue_restrict(m, u0, dks[k]));
-        sys_f = sys_add(m, sys_f, dks[k], kan_closure(m, VAL_PLAM, CLOS_CONTR_AT, 0, 3, contr, make(m, VAL_OP, OP_PACK, 0, 2, fill, refl, NULL), center));
+    refl_y = constant_line(m, y);
+    /* In the context key_l, a face that contains key_l is true, and the hcomp
+       over a true face is the tube of that face at its end: the contraction
+       at i1, so the pair of the tube. The center and the contraction are not
+       necessary then. */
+    k = 0;
+    while (k + 1u < gs->argc && !face_implies(m, s1->args[l], dks[k]))
+      k += 2u;
+    if (k + 1u < gs->argc) {
+      tk = on_conj(m, tks[k], c, 0);
+      fill = tk == NULL ? NULL : transport(m, d, tk, psi_l, u0_l);
+      if (fill == NULL)
+        return NULL;
+      ext = make(m, VAL_OP, OP_PACK, 0, 2, fill, refl_y, NULL);
+    } else if (face_implies(m, s1->args[l], psi)) {
+      ext = make(m, VAL_OP, OP_PACK, 0, 2, u0_l, refl_y, NULL);
+    } else {
+      cl = apply_value(m, sigma_part(m, e, 1), y);
+      center = sigma_part(m, cl, 0);
+      contr = sigma_part(m, cl, 1);
+      /* The faces of the extension are the faces in the context key_l. There
+         is one tube for each conjunction of psi (sys_on). Fill_k is
+         calculated on key_l and delta_k. An empty face gives no tube. */
+      /* sys_finish copies the pairs, so the next fiber can reuse the buffer. */
+      sys_f.count = 0;
+      if (!sys_on(m, &sys_f, psi_l, kan_closure(m, VAL_PLAM, CLOS_CONTR_AT, 0, 3, contr, make(m, VAL_OP, OP_PACK, 0, 2, u0_l, refl_y, NULL), center)))
+        return NULL;
+      for (k = 0; k + 1u < gs->argc; k += 2u) {
+        key = on_conj(m, dks[k], c, 0);
+        if (key == NULL)
+          return NULL;
+        if (!ival_is_end(key, 0)) {
+          tk = on_conj(m, tks[k], c, 0);
+          fill = tk == NULL ? NULL : fill_on(m, d, tk, psi_l, u0_l, &key->conj[0]);
+          if (fill == NULL)
+            return NULL;
+          if (!sys_on(m, &sys_f, key, kan_closure(m, VAL_PLAM, CLOS_CONTR_AT, 0, 3, contr, make(m, VAL_OP, OP_PACK, 0, 2, fill, refl_y, NULL), center)))
+            return NULL;
+        }
       }
-    ext = hcomp(m, fiber_type(m, sigma_part(m, b, 0), g1->args[0], f, a1p), cover, sys_f, center);
+      span = on_conj(m, cover, c, 0);
+      key = on_conj(m, base1, c, 0);
+      if (span == NULL || key == NULL)
+        return NULL;
+      ext = hcomp(m, fiber_type(m, sigma_part(m, b, 0), key, f, y), span, sys_finish(m, &sys_f), center);
+    }
     t1 = sigma_part(m, ext, 0);
-    sys_r = sys_add(m, sys_r, s1->args[l], kan_closure(m, VAL_PLAM, CLOS_PATH_AT, 0, 3, sigma_part(m, ext, 1), a1p, apply_value(m, f, t1)));
+    if (!sys_push(m, &sys_r, s1->args[l], kan_closure(m, VAL_PLAM, CLOS_PATH_AT, 0, 3, sigma_part(m, ext, 1), y, apply_value(m, f, t1))))
+      return NULL;
     sg[l] = s1->args[l];
     sg[l + 1u] = constant_line(m, t1);
-    if (sg[l + 1u] == NULL || sys_r == NULL)
+    if (sg[l + 1u] == NULL)
       return NULL;
   }
-  a1 = hcomp(m, g1->args[0], face_join(m, g1->args[1], psi), sys_r, a1p);
-  ga[0] = g1->args[1];
+  a1 = hcomp(m, base1, face_join(m, phi1, psi), sys_finish(m, &sys_r), a1p);
+  ga[0] = phi1;
   ga[1] = system_value(m, sg, s1->argc);
   ga[2] = a1;
-  if (a1 == NULL || ga[1] == NULL)
+  /* The cap is rule 1 of transport: u0 on psi. */
+  if (a1 == NULL || ga[1] == NULL || !sys_on(m, &sys_cap, psi, cap))
     return NULL;
-  return reduce_glue_elem(m, ga, 3);
+  cap = sys_finish(m, &sys_cap);
+  return cap == NULL ? NULL : glue_elem_cap(m, ga, cap);
 }
 
 static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, const Value *const *a, uint32_t n) {
@@ -6493,9 +7046,40 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   return internal(m, "an unknown operation");
 }
 
-static const Value *eval_op(Machine *m, const Env *env, const Core *c) {
-  const Value **args = arena_alloc(m->arena, ((size_t)c->argc + 1u) * sizeof *args);
+/* The system C in ENV. A body has its type only on the face of its key.
+   Thus it is evaluated there: one branch for each conjunction of the key,
+   with ENV restricted to that conjunction. A closure of the body keeps the
+   restricted ENV. An i0 key gives no branch, and its body is not evaluated.
+   An i1 key has one empty conjunction, and ENV does not change. NULL is
+   always a fault, not a system with fewer branches. */
+static const Value *eval_system(Machine *m, const Env *env, const Core *c) {
+  ValBuf out = {0};
+  const Value *key;
+  const Value *body;
+  const Env *on;
   uint32_t i;
+  uint32_t j;
+  for (i = 0; i + 1u < c->argc; i += 2u) {
+    key = face_norm(m, eval_core(m, env, c->args[i]));
+    if (key == NULL)
+      return NULL;
+    for (j = 0; j < key->conj_count; j++) {
+      if (!env_conj(m, env, &key->conj[j], &on))
+        return NULL;
+      body = eval_core(m, on, c->args[i + 1u]);
+      if (!sys_push(m, &out, face_part(m, key, j), body))
+        return NULL;
+    }
+  }
+  return sys_finish(m, &out);
+}
+
+static const Value *eval_op(Machine *m, const Env *env, const Core *c) {
+  const Value **args;
+  uint32_t i;
+  if (c->op == OP_SYSTEM)
+    return eval_system(m, env, c);
+  args = arena_alloc(m->arena, ((size_t)c->argc + 1u) * sizeof *args);
   if (args == NULL)
     return oom(m);
   for (i = 0; i < c->argc; i++) {
@@ -6506,6 +7090,11 @@ static const Value *eval_op(Machine *m, const Env *env, const Core *c) {
     if (i == 0 && c->op == OP_FIN_CASE && args[0]->kind == VAL_NAT)
       return args[0]->nat < c->argc - 1u ? eval_core(m, env, c->args[args[0]->nat + 1u]) : internal(m, "a Fin case on a value out of range");
   }
+  /* Only quote_op emits a fourth argument for a glue element. Restore
+     the Kan boundary before deciding which branch is now true. */
+  if (c->op == OP_GLUE_ELEM && c->argc == 4u)
+    return val_is(args[3], OP_SYSTEM) ? glue_elem_cap(m, args, args[3])
+      : internal(m, "a quoted glue boundary is not a system");
   return reduce_op(m, c->op, c->inst, c->field, args, c->argc);
 }
 
@@ -6619,18 +7208,75 @@ static int conv_pair(Machine *m, uint32_t level, const Value *pair, const Value 
       && conv_values(m, level, pair->args[1], make(m, VAL_STUCK, second, 0, 1, neutral, NULL, NULL));
 }
 
-/* Equal branches may cover a face in a different order or subdivision. */
+/* 1 when a branch of the system B covers the face C, which is one
+   conjunction: its key has a conjunction D with C <= D, and its value is equal
+   to X on C. X is a value on C. The meet of C and D is C, so the two values are
+   compared on the meet. After a fault, for example no memory or no fuel, the
+   answer is 0 and no other branch is compared. */
+static int conj_covered(Machine *m, uint32_t level, const Value *c, const Value *x, const Value *b) {
+  uint32_t k;
+  int hit = 0;
+  if (c == NULL || x == NULL)
+    return 0;
+  for (k = 0; k + 1u < b->argc && !hit && !(m->diag != NULL && m->diag->set); k += 2u)
+    hit = face_implies(m, c, b->args[k]) && conv_values(m, level, x, on_conj(m, b->args[k + 1u], &c->conj[0], 0));
+  return hit;
+}
+
+/* 1 when B covers each conjunction of each key of A. The caller asks in both
+   directions. A branch on C is a value ON C: two branches with different keys
+   can be equal only on the meet of the keys, so they are not compared as they
+   are.
+   Why this accepts no false law when A and B are coherent (the branches of one
+   system agree where their keys meet). Let C be a conjunction of A. The value
+   of A on C is its branch on C. B has a D with C <= D, so B has a value on C,
+   and by coherence it is the same for each such D: one D that agrees is
+   sufficient. Thus A and B are equal on each C, and the face of A is below the
+   face of B. The other direction gives the other half: the faces are equal,
+   and A and B are equal on all of it. A conjunction below a join of
+   conjunctions is below one of them (sys_split), so no cover by parts is lost.
+   Where coherence is checked: for a system in a term, hcomp_overlap in check.c
+   compares each two branches on the meet of their keys (SYSTEM_OVERLAP). For
+   a system that a rule of this file makes, it is a property of the rule and
+   nothing checks it here. */
 static int conv_system(Machine *m, uint32_t level, const Value *a, const Value *b) {
-  const Value *cover;
+  const Value *key;
   uint32_t i;
   uint32_t j;
   for (i = 0; i + 1u < a->argc; i += 2u) {
-    cover = val_iend(m, 0);
-    for (j = 0; j + 1u < b->argc; j += 2u)
-      if (conv_values(m, level, a->args[i + 1u], b->args[j + 1u]))
-        cover = face_join(m, cover, b->args[j]);
-    if (!face_implies(m, a->args[i], cover))
+    key = face_norm(m, a->args[i]);
+    if (key == NULL)
       return 0;
+    for (j = 0; j < key->conj_count; j++)
+      if (!conj_covered(m, level, face_part(m, key, j), on_conj(m, a->args[i + 1u], &key->conj[j], 0), b))
+        return 0;
+  }
+  return 1;
+}
+
+/* 1 when OTHER agrees with each branch of the Kan cap CAP on its face.
+   glue_elem_cap leaves no true key in dom, so each conjunction eliminates at
+   least one interval variable on both sides. */
+static int conv_glue_cap(Machine *m, uint32_t level, const Value *cap, const Value *other) {
+  const Value *key;
+  const Value *br;
+  uint32_t i;
+  uint32_t j;
+  if (cap == NULL)
+    return 1;
+  if (!val_is(cap, OP_SYSTEM))
+    return 0;
+  for (i = 0; i + 1u < cap->argc; i += 2u) {
+    key = face_norm(m, cap->args[i]);
+    if (key == NULL)
+      return 0;
+    for (j = 0; j < key->conj_count; j++) {
+      if (key->conj[j].count == 0u)
+        return 0;
+      br = on_conj(m, cap->args[i + 1u], &key->conj[j], 0);
+      if (!conv_values(m, level, line_at(m, br, val_iend(m, 1)), on_conj(m, other, &key->conj[j], 0)))
+        return 0;
+    }
   }
   return 1;
 }
@@ -6685,6 +7331,12 @@ static int conv_loop(Machine *m, uint32_t level, const Value *a, const Value *b)
         return 0;
       if (a->argc == 0)
         return 1;
+      if (val_is(a, OP_GLUE_ELEM) && a->dom != b->dom) {
+        for (i = 0; i < a->argc; i++)
+          if (!conv_values(m, level, a->args[i], b->args[i]))
+            return 0;
+        return conv_glue_cap(m, level, a->dom, b) && conv_glue_cap(m, level, b->dom, a);
+      }
       for (i = 0; i + 1u < a->argc; i++)
         if (!conv_values(m, level, a->args[i], b->args[i]))
           return 0;
@@ -6843,17 +7495,27 @@ static const Core *quote_papp(Machine *m, uint32_t level, const Value *v) {
 }
 
 static const Core *quote_op(Machine *m, uint32_t level, const Value *v) {
-  const Core **args = arena_alloc(m->arena, ((size_t)v->argc + 1u) * sizeof *args);
+  /* The inferred line of a PathP can contain a glue value at an open
+     interval. Keep its cap among the Core arguments so a later evaluation
+     at an endpoint can return the original tube (eval_op). */
+  uint32_t argc = v->argc;
+  const Core **args = arena_alloc(m->arena, ((size_t)argc + 1u) * sizeof *args);
   Core *c;
   uint32_t i;
   if (args == NULL) {
     oom(m);
     return NULL;
   }
-  for (i = 0; i < v->argc; i++) {
+  for (i = 0; i < argc; i++) {
     args[i] = quote_value(m, level, v->args[i]);
     if (args[i] == NULL)
       return NULL;
+  }
+  if (val_is(v, OP_GLUE_ELEM) && v->dom != NULL) {
+    args[argc] = quote_value(m, level, v->dom);
+    if (args[argc] == NULL)
+      return NULL;
+    argc++;
   }
   c = new_core(m, CORE_OP);
   if (c == NULL)
@@ -6862,7 +7524,7 @@ static const Core *quote_op(Machine *m, uint32_t level, const Value *v) {
   c->inst = v->inst;
   c->field = v->field;
   c->args = args;
-  c->argc = v->argc;
+  c->argc = argc;
   return c;
 }
 
@@ -6946,6 +7608,7 @@ typedef struct {
   size_t cap;
   size_t len;
   int full;
+  int unprintable;
   const char *const *names;
   uint32_t name_count;
   const char *extra[PRINT_NAMES_MAX];
@@ -7159,6 +7822,10 @@ static void print_system(Printer *p, const Value *v, int atom, int glue) {
 static void print_glue(Printer *p, const Value *v, int atom) {
   uint32_t first = v->op == OP_UNGLUE ? 3u : v->op == OP_GLUE_ELEM ? 1u : 0u;
   uint32_t i;
+  /* Surface glue syntax has no Kan cap, so printing a capped element is
+     diagnostic-only and cannot replay (OP_FIN_CASE in print_other). */
+  if (v->op == OP_GLUE_ELEM && v->dom != NULL)
+    p->unprintable = 1;
   put(p, atom ? "(" : "");
   print_op_name(p, v);
   for (i = first; i < v->argc; i++) {
@@ -7417,7 +8084,7 @@ int value_print(Machine *m, const char *const *names, uint32_t name_count, const
   p.names = names;
   p.name_count = name_count;
   print_value(&p, v, 0);
-  return !p.full && !m->diag->set;
+  return !p.full && !p.unprintable && !m->diag->set;
 }
 
 /* Private helper exports for front/ops.c (front/eval_int.h, S6 U4). */

@@ -266,7 +266,7 @@ how to replace the sample domain.
 |---|---|
 | `examples: 34 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
 | `parse refusals: 32 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
-| `check refusals: 252 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
+| `check refusals: 253 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
 | `kit-only refusals: 14 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
 | `time hint: 1 checked` | a `REFUSE_TIME` refusal names the op-count form (`len r`, an `OpPos`) |
 | `evals: 110 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
