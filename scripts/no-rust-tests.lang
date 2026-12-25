@@ -208,7 +208,13 @@ def ownFiles : Fixture -> Text -> List Put -> Case := fun (t : Fixture) (d : Tex
 
 def selfCases : Fixture -> List Case := fun (t : Fixture) => cons (all [repo t "stale" nil [fine], check t "self" "stale" (answer refused gitList (listAppend staleWords [staleByte]) 1 0 0 8)]) [all [ownFiles t "own files" nil, check t "self" "own files" (answer clean gitList [excused] 1 1 0 0)], all [ownFiles t "one more" [put "a.sh" (w 0)], check t "self" "one more" (answer refused gitList [excused, hit "a.sh" 1 0] 2 1 1 0)], all [ownFiles t "good byte" [put badByteFile "x\n"], check t "self" "good byte" (answer refused gitList [staleByte] 2 0 0 1)], all [ownFiles t "no byte file" nil, removed t "no byte file/{badByteFile}", check t "self" "no byte file" (answer refused gitList [note badByteFile, staleByte] 1 0 0 1)]]
 
-def cases : Fixture -> List Case := fun (t : Fixture) => listAppend (listAppend (contentCases t) (unfinishedCases t)) (listAppend (listAppend (listCases t) (savedCases t)) (listAppend (listAppend (listAppend (deletedCases t) (folderCases t)) (listAppend (buildCases t) [excludedNames t, fileLinks t])) (listAppend (listAppend (hookCases t) (rootCases t)) (selfCases t))))
+-- Prune the top-level build folder before the walk tries to open it.
+def closedBuild : Fixture -> Case := fun (t : Fixture) => all [folder t "closed build" ["build"] [fine, put "build/a.sh" (w 0)], mode t "000" "closed build/build", childThen t "closed build" (checkCommand t ["scan", at t "closed build"]) b"" (mode t "700" "closed build/build") (ranAs (answer clean folderWalk noLines 1 0 0 0))]
+
+-- A tracked link points at a pipe outside the repo. No writer opens the pipe.
+def pipeLink : Fixture -> Case := fun (t : Fixture) => all [repo t "pipe link" nil [fine], tool t ["/usr/bin/mkfifo", at t "pipe"], tool t ["/bin/ln", "-s", "../pipe", at t "pipe link/link"], addAll t "pipe link", check t "scan" "pipe link" (answer unchecked gitList ["not read: link (read error)"] 1 1 0 0)]
+
+def cases : Fixture -> List Case := fun (t : Fixture) => listAppend (listAppend (contentCases t) (unfinishedCases t)) (listAppend (listAppend (listCases t) (savedCases t)) (listAppend (listAppend (listAppend (deletedCases t) (folderCases t)) (listAppend (buildCases t) [closedBuild t, excludedNames t, fileLinks t, pipeLink t])) (listAppend (listAppend (hookCases t) (rootCases t)) (selfCases t))))
 
 def success : Text -> Script ExitCode := fun (n : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes "no-rust tests {n}/{n} passed\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0))
 
