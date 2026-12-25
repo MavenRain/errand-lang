@@ -21,7 +21,7 @@ Use errand-lang when the task is one of these:
 - A gate, runner or hook that must not stop halfway.
 - A task that must locate or reuse a checked definition (`add`, `query`, `mcp`).
 
-Use Rust or the language of the project for a library port, numeric work, or a long-lived service with its own dependencies. Use the shell for a one-off interactive command.
+For a library port, numeric work, or a long-lived service with its own dependencies, use C with TinyCC or the `*-lang` language that fits. In an existing project, use the language of that project. Use the shell for a one-off interactive command.
 
 ## The loop
 

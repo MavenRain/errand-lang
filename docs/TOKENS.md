@@ -57,7 +57,8 @@ The `Bytes` column is the exact file size in bytes. The `Lines` column counts no
 
 - The `.py` and `.rs` files are hand-written standalone baselines, not generated from a shared spec.
 - `make check` checks and format-checks the 5 `.lang` twins, checks their byte equality with `examples/skill/g1..g5.lang`, checks the pinned sha256 of all 15 twin files, and runs `build/toktool --verify docs/TOKENS.md test/tokens`. `make check` does not invoke `python3` or `rustc`.
-- Parity across all 15 twins over the 8 U6 vectors is verified on demand with `make tokens-twins` (not a `check` prerequisite).
+- `make tokens-twins` compares the output of the 5 `.lang` twins (on both engines) and the 5 `.py` twins over the 8 U6 vectors, on demand (not a `check` prerequisite).
+- The 5 `.rs` twins are fixed text. They are counted, but no target compiles or runs them. Their output was last compared on 2026-12-10 (S8 U7, `42/42` checks).
 - On small tasks with no bounded process control (`g1`, `g2`, `g3`, `g5`), Python takes fewer pieces than errand-lang because errand-lang writes explicit types on every binder and `scriptBind`. Errand-lang saves pieces on bounded subprocess control (`g4`: 317 vs 705 in Python and 1042 in Rust). Errand-lang also saves pieces against Rust with its built-in JSON parser (`g2`: 298 vs 1889), because the Rust standard library has no JSON parser.
 
 ## Commands
@@ -69,7 +70,7 @@ make build/toktool && build/toktool test/tokens
 build/toktool --verify docs/TOKENS.md test/tokens
 ```
 
-Run the on-demand twin parity proof across `build/langc run`, `build/langc --engine eval run`, `python3`, and `rustc`:
+Run the on-demand twin parity proof across `build/langc run`, `build/langc --engine eval run`, and `python3`:
 
 ```sh
 make tokens-twins

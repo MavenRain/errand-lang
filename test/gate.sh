@@ -3710,7 +3710,7 @@ echo "skill (S8 U6): $s8u6_ok/$s8u6_total checks passed"
 [ "$s8u6_total" -eq "$s8u6_want" ] && [ "$s8u6_ok" -eq "$s8u6_want" ] || { echo "FAIL skill: want ${s8u6_want}/${s8u6_want}, got $s8u6_ok/$s8u6_total"; fail=$((fail + 1)); }
 
 # S8 U7: tokens (15 twins pinned by sha256, toktool TinyCC + UBSan/ASan,
-# docs/TOKENS.md table verified with 0 drift, negative rows; no python3/rustc).
+# docs/TOKENS.md table verified with 0 drift, negative rows; no python3/Rust).
 s8u7_total=0
 s8u7_ok=0
 s8u7_pass() { s8u7_total=$((s8u7_total + 1)); s8u7_ok=$((s8u7_ok + 1)); }

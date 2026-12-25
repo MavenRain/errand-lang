@@ -53,7 +53,8 @@ See [PLAN](PLAN.md) for the result of each unit.
 - Offline token efficiency table (S8): `docs/TOKENS.md` with 15 pinned twin
   files (`test/tokens/g1..g5.{lang,py,rs}`), deterministic 7-rule
   pre-tokenizer `build/toktool` (`test/toktool.c`), and the on-demand
-  `make tokens-twins` parity target.
+  `make tokens-twins` parity target for the errand-lang and Python twins.
+  The Rust twins are fixed text that no target compiles or runs.
 - S9 reclaims arena space in eligible `Entry` and `Serve` folds.
   The MCP server adds `check_json` and `fmt` for inline source text.
 - Four Errand ports have saved results in the gate. A separate

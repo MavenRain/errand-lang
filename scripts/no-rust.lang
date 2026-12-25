@@ -1,0 +1,259 @@
+-- The no-Rust check. It refuses the whole words cargo, cargocho, rustc, rustup, charon, CARGO and RUSTC, in comments also.
+-- It reads each file that git tracks and each new file that git does not ignore, but not *.md, *.rs, Cargo.toml and Cargo.lock.
+-- The names of the tracked files come from the index in ROOT/.git, also if GIT_INDEX_FILE is set. The text comes from the disk, not from the index.
+-- Your own git configuration can also tell git to ignore a new file. The check does not read such a file.
+-- With a git list, it does not read new files in a folder with a name .kanon-* (saved output of agent runs). It reads the tracked files there. A folder walk reads each file there.
+-- If a file in the list is not there (for example, deleted but not yet staged), a note line tells you this. It is not a refusal. The last line does not count the notes.
+-- If a name in the list is a folder, there is also a note line. Git lists a repo in this repo as one folder, and the check does not read its files. But if this repo also tracks a file in that folder, git lists each file there, and the check reads them.
+-- A name that line 2 excludes gets no note line: for example a deleted *.md file, or a submodule with a name *.rs.
+-- Git lists a new repo in this repo with a / at the end of its name. Line 2 does not exclude a name with this /, for example x.rs/.
+-- If a name in the list is a link, the check reads the file at the end of the link. It does not search the path in the link.
+-- If ROOT has no .git of its own, it reads each file below ROOT, but not the files that line 2 excludes and not the files in the folder ROOT/build. The last line tells you this.
+-- It does not find a word directly after an escape such as \n in a string, because the letter n is then a part of the word.
+-- It does not find a word in UTF-16 text that has no byte order mark.
+-- `self ROOT` is for this repo and has the exception list. `scan ROOT` is for each other repo and has no exceptions: a file that is not UTF-8 text gives exit 2.
+-- `self` permits each use of the refused words in scripts/no-rust.lang. The output does not show these uses.
+-- `self` also permits that test/parse/text-utf8.lang is not UTF-8 text. A line in the output shows this, and the last line counts the file as not read.
+-- Exit 0: clean. Exit 1: a refused word, or an exception that matches nothing. Each other code: the check did not finish.
+-- The last output line starts with `no-rust:`. If there is no such line, the check did not finish. A clean file of 12 MB can cause this.
+-- If a name in the list is a named pipe (FIFO), the check waits and does not end.
+def onInt : Interrupt -> Script ExitCode := fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130)
+
+def Word : Type 0 := Sum Unit (Sum Unit (Sum Unit (Sum Unit (Sum Unit (Sum Unit Unit)))))
+
+def cargo : Word := inl unit
+
+def cargocho : Word := inr (inl unit)
+
+def rustc : Word := inr (inr (inl unit))
+
+def rustup : Word := inr (inr (inr (inl unit)))
+
+def charon : Word := inr (inr (inr (inr (inl unit))))
+
+def cargoVar : Word := inr (inr (inr (inr (inr (inl unit)))))
+
+def rustcVar : Word := inr (inr (inr (inr (inr (inr unit)))))
+
+def words : List Word := [cargo, cargocho, rustc, rustup, charon, cargoVar, rustcVar]
+
+def spell : Word -> Text := either (fun (_ : Unit) => "cargo") (either (fun (_ : Unit) => "cargocho") (either (fun (_ : Unit) => "rustc") (either (fun (_ : Unit) => "rustup") (either (fun (_ : Unit) => "charon") (either (fun (_ : Unit) => "CARGO") (fun (_ : Unit) => "RUSTC"))))))
+
+def lawSpell : Path (List Text) (map spell words) ["cargo", "cargocho", "rustc", "rustup", "charon", "CARGO", "RUSTC"] := refl
+
+-- A path below ROOT, with no ./ at the start.
+def File : Type 0 := Text
+
+-- Where the list of files comes from: git, or a walk through a folder that has no .git of its own.
+def Source : Type 0 := Sum Unit Unit
+
+def gitList : Source := inl unit
+
+def folderWalk : Source := inr unit
+
+def Line : Type 0 := Int
+
+def Hit : Type 0 := Prod File (Prod Line Word)
+
+-- What an exception permits: one word, or bytes that are not UTF-8.
+def Excuse : Type 0 := Sum Word Unit
+
+def wordUse : Word -> Excuse := fun (w : Word) => inl w
+
+def notUtf8 : Excuse := inr unit
+
+-- A file, what it can have, and the reason. A file that is not UTF-8 is not searched for the words.
+def Exception : Type 0 := Prod File (Prod Excuse Text)
+
+def exceptions : List Exception := listAppend (map (fun (w : Word) => pair "scripts/no-rust.lang" (pair (wordUse w) "the check names the words that it refuses")) words) [pair "test/parse/text-utf8.lang" (pair notUtf8 "the parse tests need a file with a bad byte")]
+
+def noHits : List Hit := nil
+
+def Scope : Type 0 := Sum Unit Unit
+
+def exempt : Scope := inl unit
+
+def scanned : Scope := inr unit
+
+-- Why a file gave no text: a file system error, more than fileCap bytes, bytes that are not UTF-8, no file with that name, or a folder with that name.
+def Cause : Type 0 := Sum Unit (Sum Unit (Sum Unit (Sum Unit Unit)))
+
+def unreadable : Cause := inl unit
+
+def overCap : Cause := inr (inl unit)
+
+def notText : Cause := inr (inr (inl unit))
+
+def gone : Cause := inr (inr (inr (inl unit)))
+
+def folder : Cause := inr (inr (inr (inr unit)))
+
+def Unread : Type 0 := Prod File Cause
+
+-- The number of files that were read, the files that were not read, and each word that was found.
+def Report : Type 0 := Prod Int (Prod (List Unread) (List Hit))
+
+def Verdict : Type 0 := Sum Unit (Sum Unit Unit)
+
+def unchecked : Verdict := inl unit
+
+def refused : Verdict := inr (inl unit)
+
+def clean : Verdict := inr (inr unit)
+
+-- Documents and Rust text are exempt. Each other file is scanned.
+def scopeOf : File -> Scope := fun (f : File) => boolIf (fold (fun (end : Text) (rest : Bool) => boolOr (textEndsWith end "/{f}") rest) false [".md", ".rs", "/Cargo.toml", "/Cargo.lock"]) exempt scanned
+
+def lawScope : Path (List Scope) (map scopeOf ["README.md", "docs/a.md", "test/g1.rs", "Cargo.toml", "sub/Cargo.lock", "vendor/tinycc/lib/a.c", "Makefile", "a.mdx", "a.rs.sh", "myCargo.toml", "Cargo.toml.sh", "a.md/b.c", "a.rs/b.c", "md", ".github/workflows/ci.yml"]) [exempt, exempt, exempt, exempt, exempt, scanned, scanned, scanned, scanned, scanned, scanned, scanned, scanned, scanned, scanned] := refl
+
+-- textFind is fast. The pattern runs only on a text that has the letters of the word.
+def names : Word -> Text -> Bool := fun (w : Word) (t : Text) => option false (fun (_ : Nat) => patContains (then wordBoundary (then (literal (spell w)) wordBoundary)) t) (textFind (spell w) t)
+
+def present : Text -> List Word := fun (t : Text) => filter (fun (w : Word) => names w t) words
+
+def lawPresent : Path (List (List Word)) (map present ["cc -o x x.c\n", "a rustc\nb cargo\n", "cargochox rustcx my_cargo Cargo.toml charon2 cargo_test mycargo RUSTC_X\n", "# charon", "cargo-test", "~/.cargo/bin", "$(CARGO) $(RUSTC) cargocho rustup"]) [nil, [cargo, rustc], nil, [charon], [cargo], [cargo], [cargocho, rustup, cargoVar, rustcVar]] := refl
+
+-- The fold starts at the last line, so the line number goes down.
+def lineHits : File -> List Word -> Text -> Prod Line (List Hit) -> Prod Line (List Hit) := fun (f : File) (ws : List Word) (l : Text) (acc : Prod Line (List Hit)) => pair (intSub (first acc) 1) (listAppend (map (fun (w : Word) => pair f (pair (first acc) w)) (filter (fun (w : Word) => names w l) ws)) (second acc))
+
+def hitsInLines : File -> List Word -> List Text -> List Hit := fun (f : File) (ws : List Word) (ls : List Text) => second (fold (lineHits f ws) (pair (natToInt (listLen ls)) noHits) ls)
+
+def isNil : (A : Type 0) -> List A -> Bool := fun (A : Type 0) (xs : List A) => fold (fun (_ : A) (_ : Bool) => false) true xs
+
+-- Most files have none of the words. Such a file is not split into lines.
+def hitsIn : File -> Text -> List Hit := fun (f : File) (t : Text) => (fun (ws : List Word) => boolIf (isNil Word ws) (fun (_ : Unit) => noHits) (fun (_ : Unit) => hitsInLines f ws (textSplit "\n" t)) unit) (present t)
+
+def lawHits : Path (List (List Hit)) (map (hitsIn "m") ["\trustc -o x y.rs\n", "all:\n\tcargo build && rustc x\n\ncharon", "rustcx my_cargo Cargo.toml 1cargo\n", "cargocho rustcx\n", "/bin/cargo\r\n", "cargo-x cargo\n", "cargocargo cargo\n", ""]) [[pair "m" (pair 1 rustc)], [pair "m" (pair 2 cargo), pair "m" (pair 2 rustc), pair "m" (pair 4 charon)], nil, [pair "m" (pair 1 cargocho)], [pair "m" (pair 1 cargo)], [pair "m" (pair 1 cargo)], [pair "m" (pair 1 cargo)], nil] := refl
+
+-- No file has that name if the error is "not found", or if a part of the path above it is not a folder.
+def causeOf : FsErr -> Cause := fun (e : FsErr) => fold gone unreadable gone folder unreadable unreadable unreadable unreadable unreadable unreadable unreadable (fun (_ : Nat) => unreadable) e
+
+def contentOf : Capped FsErr Bytes -> Sum Cause Text := fun (r : Capped FsErr Bytes) => fold (fun (b : Bytes) => option (inl notText) (fun (t : Text) => inr t) (bytesToText b)) (inl overCap) (fun (e : FsErr) => inl (causeOf e)) r
+
+def lawContent : Path (List (Sum Cause Text)) (map contentOf [capOk FsErr Bytes b"a\n", capOk FsErr Bytes b"", capOk FsErr Bytes b"\xff", capOver FsErr Bytes, capErr FsErr Bytes fsNotFound, capErr FsErr Bytes fsPermission, capErr FsErr Bytes fsNotDir, capErr FsErr Bytes fsIsDir, capErr FsErr Bytes fsExists, capErr FsErr Bytes fsNotEmpty, capErr FsErr Bytes fsNoSpace, capErr FsErr Bytes fsCrossDevice, capErr FsErr Bytes fsNameTooLong, capErr FsErr Bytes fsIo, capErr FsErr Bytes fsLimit, capErr FsErr Bytes (fsOther 2)]) [inr "a\n", inr "", inl notText, inl overCap, inl gone, inl unreadable, inl gone, inl folder, inl unreadable, inl unreadable, inl unreadable, inl unreadable, inl unreadable, inl unreadable, inl unreadable, inl unreadable] := refl
+
+def reportOf : File -> Sum Cause Text -> Report := fun (f : File) (c : Sum Cause Text) => either (fun (why : Cause) => pair 0 (pair [pair f why] nil)) (fun (t : Text) => pair 1 (pair nil (hitsIn f t))) c
+
+def nothingRead : Report := pair 0 (pair nil nil)
+
+def join : Report -> Report -> Report := fun (a b : Report) => pair (intAdd (first a) (first b)) (pair (listAppend (first (second a)) (first (second b))) (listAppend (second (second a)) (second (second b))))
+
+def lawReport : Path (List Report) [reportOf "a" (inl overCap), reportOf "b" (inr "cargo\n"), join (reportOf "a" (inl overCap)) (join (reportOf "b" (inr "cargo\n")) (join (reportOf "c" (inr "rustc")) (join (reportOf "d" (inl notText)) nothingRead)))] [pair 0 (pair [pair "a" overCap] nil), pair 1 (pair nil [pair "b" (pair 1 cargo)]), pair 2 (pair [pair "a" overCap, pair "d" notText] [pair "b" (pair 1 cargo), pair "c" (pair 1 rustc)])] := refl
+
+def anyOf : (A : Type 0) -> (A -> Bool) -> List A -> Bool := fun (A : Type 0) (test : A -> Bool) (xs : List A) => fold (fun (x : A) (rest : Bool) => boolOr (test x) rest) false xs
+
+def coversHit : Hit -> Exception -> Bool := fun (h : Hit) (e : Exception) => boolAnd (textEq (first e) (first h)) (either (fun (w : Word) => textEq (spell w) (spell (second (second h)))) (fun (_ : Unit) => false) (first (second e)))
+
+-- Git can list a name that has no file now, or a folder (a repo in this repo). That is a note and not a refusal.
+def isNote : Unread -> Bool := fun (u : Unread) => either (fun (_ : Unit) => false) (either (fun (_ : Unit) => false) (either (fun (_ : Unit) => false) (fun (_ : Sum Unit Unit) => true))) (second u)
+
+def coversUnread : Unread -> Exception -> Bool := fun (u : Unread) (e : Exception) => boolAnd (textEq (first e) (first u)) (either (fun (_ : Word) => false) (fun (_ : Unit) => either (fun (_ : Unit) => false) (either (fun (_ : Unit) => false) (either (fun (_ : Unit) => true) (fun (_ : Sum Unit Unit) => false))) (second u)) (first (second e)))
+
+def refusedHits : List Exception -> List Hit -> List Hit := fun (es : List Exception) (hs : List Hit) => filter (fun (h : Hit) => boolNot (anyOf Exception (coversHit h) es)) hs
+
+def refusedUnread : List Exception -> List Unread -> List Unread := fun (es : List Exception) (us : List Unread) => filter (fun (u : Unread) => boolNot (boolOr (isNote u) (anyOf Exception (coversUnread u) es))) us
+
+def staleOf : List Exception -> Report -> List Exception := fun (es : List Exception) (r : Report) => filter (fun (e : Exception) => boolNot (boolOr (anyOf Unread (fun (u : Unread) => coversUnread u e) (first (second r))) (anyOf Hit (fun (h : Hit) => coversHit h e) (second (second r))))) es
+
+def lawAny : Path (List Bool) (map (fun (ws : List Word) => anyOf Word (fun (w : Word) => textEq (spell w) "cargo") ws) [nil, [cargo], [rustc], [rustc, cargo], [cargo, rustc]]) [false, true, false, true, true] := refl
+
+def lawRefusedHits : Path (List (List Hit)) (map (fun (es : List Exception) => refusedHits es [pair "a" (pair 1 cargo), pair "a" (pair 2 rustc), pair "b" (pair 3 cargo), pair "a" (pair 9 cargo)]) [nil, [pair "a" (pair (wordUse cargo) "r")], [pair "c" (pair (wordUse cargo) "r"), pair "b" (pair (wordUse cargo) "r"), pair "a" (pair (wordUse rustc) "r")], [pair "a" (pair notUtf8 "r")]]) [[pair "a" (pair 1 cargo), pair "a" (pair 2 rustc), pair "b" (pair 3 cargo), pair "a" (pair 9 cargo)], [pair "a" (pair 2 rustc), pair "b" (pair 3 cargo)], [pair "a" (pair 1 cargo), pair "a" (pair 9 cargo)], [pair "a" (pair 1 cargo), pair "a" (pair 2 rustc), pair "b" (pair 3 cargo), pair "a" (pair 9 cargo)]] := refl
+
+def lawRefusedUnread : Path (List (List Unread)) (map (fun (es : List Exception) => refusedUnread es [pair "a" notText, pair "a" overCap, pair "a" gone, pair "b" notText, pair "a" unreadable, pair "c" gone, pair "d" folder]) [nil, [pair "a" (pair notUtf8 "r")], [pair "b" (pair (wordUse cargo) "r"), pair "c" (pair notUtf8 "r")]]) [[pair "a" notText, pair "a" overCap, pair "b" notText, pair "a" unreadable], [pair "a" overCap, pair "b" notText, pair "a" unreadable], [pair "a" notText, pair "a" overCap, pair "b" notText, pair "a" unreadable]] := refl
+
+def lawStale : Path (List (List Exception)) (map (staleOf [pair "a" (pair (wordUse cargo) "r"), pair "a" (pair (wordUse charon) "s"), pair "b" (pair notUtf8 "t")]) [nothingRead, pair 1 (pair nil [pair "a" (pair 1 cargo)]), pair 1 (pair [pair "b" notText] [pair "b" (pair 1 cargo), pair "a" (pair 2 charon)]), pair 1 (pair [pair "b" overCap, pair "a" notText] [pair "a" (pair 4 charon), pair "a" (pair 5 cargo)]), pair 1 (pair [pair "b" notText] [pair "a" (pair 4 charon), pair "a" (pair 5 cargo)]), pair 1 (pair [pair "b" gone] [pair "a" (pair 4 charon), pair "a" (pair 5 cargo)]), pair 1 (pair [pair "b" folder] [pair "a" (pair 4 charon), pair "a" (pair 5 cargo)])]) [[pair "a" (pair (wordUse cargo) "r"), pair "a" (pair (wordUse charon) "s"), pair "b" (pair notUtf8 "t")], [pair "a" (pair (wordUse charon) "s"), pair "b" (pair notUtf8 "t")], [pair "a" (pair (wordUse cargo) "r")], [pair "b" (pair notUtf8 "t")], nil, [pair "b" (pair notUtf8 "t")], [pair "b" (pair notUtf8 "t")]] := refl
+
+-- A check that did not read each file, or that read no file, gives no other verdict.
+def decide : List Exception -> Report -> Verdict := fun (es : List Exception) (r : Report) => boolIf (boolAnd (intLt 0 (first r)) (isNil Unread (refusedUnread es (first (second r))))) (boolIf (boolAnd (isNil Hit (refusedHits es (second (second r)))) (isNil Exception (staleOf es r))) clean refused) unchecked
+
+def lawDecide : Path (List (List Verdict)) (map (fun (es : List Exception) => map (decide es) [nothingRead, pair 1 (pair nil nil), pair 2 (pair nil [pair "a" (pair 1 cargo)]), pair 2 (pair nil [pair "a" (pair 1 cargo), pair "b" (pair 1 cargo)]), pair 2 (pair [pair "b" overCap] nil), pair 2 (pair [pair "b" overCap] [pair "a" (pair 1 cargo)]), pair 2 (pair [pair "b" notText] nil), pair 0 (pair [pair "b" notText] nil), pair 2 (pair [pair "b" notText] [pair "a" (pair 1 cargo)]), pair 1 (pair [pair "a" gone] nil), pair 1 (pair [pair "a" gone] [pair "b" (pair 1 cargo)]), pair 0 (pair [pair "a" gone] nil), pair 1 (pair [pair "a" gone, pair "b" overCap] nil), pair 1 (pair [pair "b" gone] nil), pair 2 (pair [pair "a" gone, pair "b" notText] nil), pair 1 (pair [pair "a" folder] nil), pair 0 (pair [pair "a" folder] nil)]) [nil, [pair "a" (pair (wordUse cargo) "r")], [pair "b" (pair notUtf8 "r")]]) [[unchecked, clean, refused, refused, unchecked, unchecked, unchecked, unchecked, unchecked, clean, refused, unchecked, unchecked, clean, unchecked, clean, unchecked], [unchecked, refused, clean, refused, unchecked, unchecked, unchecked, unchecked, unchecked, refused, refused, unchecked, unchecked, refused, unchecked, refused, unchecked], [unchecked, refused, refused, refused, unchecked, unchecked, clean, unchecked, refused, refused, refused, unchecked, unchecked, refused, clean, refused, unchecked]] := refl
+
+def exitOf : Verdict -> ExitCode := either (fun (_ : Unit) => exitCodeOf 2) (either (fun (_ : Unit) => exitCodeOf 1) (fun (_ : Unit) => exitCodeOf 0))
+
+def lawExit : Path (List ExitCode) (map exitOf [unchecked, refused, clean]) [exitCodeOf 2, exitCodeOf 1, exitCodeOf 0] := refl
+
+-- If ROOT has a .git of its own, only git can give the list. If git cannot use that .git, there is no list.
+def sourceOf : Sum Cause Text -> Source := either (either (fun (_ : Unit) => gitList) (either (fun (_ : Unit) => gitList) (either (fun (_ : Unit) => gitList) (either (fun (_ : Unit) => folderWalk) (fun (_ : Unit) => gitList))))) (fun (_ : Text) => gitList)
+
+-- The rows are the results of a read of ROOT/.git.
+def lawSource : Path (List Source) (map (fun (r : Capped FsErr Bytes) => sourceOf (contentOf r)) [capOk FsErr Bytes b"gitdir: ../x\n", capErr FsErr Bytes fsPermission, capOver FsErr Bytes, capOk FsErr Bytes b"\xff", capErr FsErr Bytes fsNotFound, capErr FsErr Bytes fsNotDir, capErr FsErr Bytes fsIsDir]) [gitList, gitList, gitList, gitList, folderWalk, folderWalk, gitList] := refl
+
+-- The full list of files, or the reason why there is none.
+def Listing : Type 0 := Sum Text (List File)
+
+def noList : Text -> Listing := fun (why : Text) => inl why
+
+def listed : List File -> Listing := fun (fs : List File) => inr fs
+
+def oneLine : Bytes -> Text := fun (b : Bytes) => option "a message that is not UTF-8" (fun (t : Text) => textJoin " " (filter (fun (l : Text) => boolNot (textEq l "")) (textSplit "\n" t))) (bytesToText b)
+
+-- Git skips a folder that it cannot open. It gives a warning and exit 0. Other warnings do not change the list.
+def allOpened : Bytes -> Bool := fun (err : Bytes) => option false (fun (t : Text) => option true (fun (_ : Nat) => false) (textFind "could not open directory" t)) (bytesToText err)
+
+def namesIn : Bytes -> Listing := fun (out : Bytes) => option (noList "a file name is not UTF-8") (fun (t : Text) => listed (filter (fun (f : File) => boolNot (textEq f "")) (textSplit "\u{0}" t))) (bytesToText out)
+
+def listingOf : ProcResult -> Listing := fun (r : ProcResult) => fold (fun (code : Nat) (out err : Bytes) => boolIf (boolAnd (intEq (natToInt code) 0) (allOpened err)) (namesIn out) (noList "exit {intToText (natToInt code)}: {oneLine err}")) (fun (n : Nat) (_ _ : Bytes) => noList "signal {intToText (natToInt n)}") (fun (_ : FsErr) => noList "it did not start") (fun (_ _ : Bytes) => noList "no end before the time limit") (noList "too much output") r
+
+def lawListing : Path (List Listing) (map listingOf [procExited 0 b"a\x00b c\n\x00" b"", procExited 0 b"" b"", procExited 0 b"a\x00" b"git: warning: x\n", procExited 0 b"a\x00" b"git: warning: x\nwarning: could not open directory 'b/': Permission denied\n", procExited 0 b"a\x00" b"\xff", procExited 0 b"a\x00\xff\x00" b"", procExited 1 b"a\x00" b"", procExited 128 b"" b"fatal: x\n", procSignaled 9 b"a\x00" b"", procSpawnFailed fsNotFound, procTimedOut b"a\x00" b"", procOver]) [listed ["a", "b c\n"], listed nil, listed ["a"], noList "exit 0: git: warning: x warning: could not open directory 'b/': Permission denied", noList "exit 0: a message that is not UTF-8", noList "a file name is not UTF-8", noList "exit 1: ", noList "exit 128: fatal: x", noList "signal 9", noList "it did not start", noList "no end before the time limit", noList "too much output"] := refl
+
+-- The output of `find . -print0` in ROOT, without the files in the folder ROOT/build and without ./ at the start of each path.
+-- A file or a link with the name ROOT/build stays in the list.
+-- The walk is only for a ROOT where a read finds no .git. If find gives ./.git, it is a link to nothing, and there is no list.
+def walkOf : ProcResult -> Listing := fun (r : ProcResult) => either noList (fun (fs : List File) => option (listed (map (fun (f : File) => textSlice f 2 (textLen f)) (filter (fun (f : File) => boolNot (textStartsWith "./build/" f)) fs))) (fun (_ : File) => noList ".git is a link to a path that is not there") (listGet (filter (fun (f : File) => textEq f "./.git") fs) 0)) (listingOf r)
+
+def lawWalk : Path (List Listing) (map walkOf [procExited 0 b"./a\x00./build/x y\x00./sub/build/z\x00./builds\x00./build\x00./\xc3\xa9 b\x00" b"", procExited 0 b"" b"", procExited 0 b"./sub/.git\x00./.github/a\x00" b"", procExited 0 b"./a\x00./.git\x00" b"", procExited 0 b"./.git\x00./a\x00" b"", procExited 1 b"./a\x00" b"find: ./b: Permission denied\n", procExited 0 b"./\xff\x00" b"", procOver]) [listed ["a", "sub/build/z", "builds", "build", "é b"], listed nil, listed ["sub/.git", ".github/a"], noList ".git is a link to a path that is not there", noList ".git is a link to a path that is not there", noList "exit 1: find: ./b: Permission denied", noList "a file name is not UTF-8", noList "too much output"] := refl
+
+def noRoot : Option Text := none
+
+def rootOf : List Bytes -> Option Text := fun (args : List Bytes) => boolIf (intEq (natToInt (listLen args)) 1) (bind (listGet args 0) (fun (b : Bytes) => boolIf (bytesEq b b"") noRoot (bytesToText b))) noRoot
+
+def lawRoot : Path (List (Option Text)) (map rootOf [nil, [b"."], [b".", b"x"], [b"\xff"], [b""]]) [none, some ".", none, none, none] := refl
+
+def causeText : Cause -> Text := either (fun (_ : Unit) => "read error") (either (fun (_ : Unit) => "more than 16 MiB") (either (fun (_ : Unit) => "not UTF-8") (either (fun (_ : Unit) => "not found") (fun (_ : Unit) => "a folder, not a file"))))
+
+def verdictText : Verdict -> Text := either (fun (_ : Unit) => "not finished") (either (fun (_ : Unit) => "refused") (fun (_ : Unit) => "clean"))
+
+def showCount : (A : Type 0) -> List A -> Text := fun (A : Type 0) (xs : List A) => intToText (natToInt (listLen xs))
+
+def excuseText : Excuse -> Text := either spell (fun (_ : Unit) => causeText notText)
+
+def placeText : Source -> Text := either (fun (_ : Unit) => "git file list") (fun (_ : Unit) => "folder walk")
+
+def linesOf : List Exception -> Source -> Report -> List Text := fun (es : List Exception) (src : Source) (r : Report) => (fun (unread absent : List Unread) (bad : List Hit) (stale : List Exception) => map (fun (l : Text) => "no-rust: {l}") (listAppend (map (fun (u : Unread) => "not read: {first u} ({causeText (second u)})") (refusedUnread es unread)) (listAppend (map (fun (e : Exception) => "not read, with an exception: {first e} ({second (second e)})") (filter (fun (e : Exception) => anyOf Unread (fun (u : Unread) => coversUnread u e) unread) es)) (listAppend (map (fun (u : Unread) => "note: {first u} ({causeText (second u)})") absent) (listAppend (map (fun (h : Hit) => "{first h}:{intToText (first (second h))}: {spell (second (second h))}") bad) (listAppend (map (fun (e : Exception) => "exception that matches nothing: {first e}: {excuseText (first (second e))} ({second (second e)})") stale) ["{verdictText (decide es r)}: {intToText (first r)} files read, {showCount Unread unread} not read, {showCount Hit bad} hits, {showCount Exception stale} stale exceptions ({placeText src})"])))))) (filter (fun (u : Unread) => boolNot (isNote u)) (first (second r))) (filter isNote (first (second r))) (refusedHits es (second (second r))) (staleOf es r)
+
+def lawLines : Path (List (List Text)) [linesOf [pair "x" (pair notUtf8 "r"), pair "z" (pair notUtf8 "s")] gitList (pair 2 (pair [pair "x" notText] nil)), linesOf [pair "a" (pair (wordUse cargo) "r"), pair "c" (pair (wordUse charon) "s")] gitList (pair 3 (pair [pair "x" overCap, pair "y" notText, pair "z" unreadable] [pair "a" (pair 1 cargo), pair "a" (pair 7 rustc)])), linesOf nil folderWalk (pair 1 (pair nil nil)), linesOf nil gitList (pair 2 (pair nil [pair "b c" (pair 1 cargo)])), linesOf nil gitList (pair 2 (pair [pair "x y" gone, pair "v" notText, pair "u/" folder] [pair "a" (pair 1 cargo)])), linesOf nil gitList (pair 1 (pair [pair "x" gone] nil)), linesOf [pair "x" (pair notUtf8 "r")] gitList (pair 1 (pair [pair "x" gone] nil))] [["no-rust: not read, with an exception: x (r)", "no-rust: exception that matches nothing: z: not UTF-8 (s)", "no-rust: refused: 2 files read, 1 not read, 0 hits, 1 stale exceptions (git file list)"], ["no-rust: not read: x (more than 16 MiB)", "no-rust: not read: y (not UTF-8)", "no-rust: not read: z (read error)", "no-rust: a:7: rustc", "no-rust: exception that matches nothing: c: charon (s)", "no-rust: not finished: 3 files read, 3 not read, 1 hits, 1 stale exceptions (git file list)"], ["no-rust: clean: 1 files read, 0 not read, 0 hits, 0 stale exceptions (folder walk)"], ["no-rust: b c:1: cargo", "no-rust: refused: 2 files read, 0 not read, 1 hits, 0 stale exceptions (git file list)"], ["no-rust: not read: v (not UTF-8)", "no-rust: note: x y (not found)", "no-rust: note: u/ (a folder, not a file)", "no-rust: a:1: cargo", "no-rust: not finished: 2 files read, 1 not read, 1 hits, 0 stale exceptions (git file list)"], ["no-rust: note: x (not found)", "no-rust: clean: 1 files read, 0 not read, 0 hits, 0 stale exceptions (git file list)"], ["no-rust: note: x (not found)", "no-rust: exception that matches nothing: x: not UTF-8 (r)", "no-rust: refused: 1 files read, 0 not read, 0 hits, 1 stale exceptions (git file list)"]] := refl
+
+def fileCap : Nat := 16777216
+
+def command : List Text -> Option CmdSpec := fun (args : List Text) => cmdSpec (map textToBytes args) (durationOf 60000000000) 16777216 65536
+
+-- The names from `git rev-parse --local-env-vars`. With one of these variables, git can use a different repo or index.
+def gitVars : List Text := ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]
+
+-- LC_ALL=C keeps the warnings of git in English.
+-- With --git-dir, git uses ROOT/.git only. Without it, git uses a repo above ROOT if ROOT/.git is damaged.
+-- But with --git-dir, git does not check who owns the repo. Thus core.fsmonitor=false: a program that the repo names must not start.
+def git : Text -> List Text -> Option CmdSpec := fun (root : Text) (args : List Text) => command (listAppend ["/usr/bin/env"] (listAppend (map (fun (v : Text) => "-u{v}") gitVars) (listAppend ["LC_ALL=C", "/usr/bin/git", "-C", root, "--git-dir=.git", "--work-tree=.", "-c", "core.fsmonitor=false"] args)))
+
+def walk : Text -> Option CmdSpec := fun (root : Text) => bind (fsPath (textToBytes root)) (fun (d : FsPath) => bind (command ["/usr/bin/find", ".", "(", "-type", "f", "-o", "-type", "l", ")", "-print0"]) (cmdWithCwd d))
+
+-- If the output cannot be written, the check did not finish.
+def finish : ExitCode -> List Text -> Script ExitCode := fun (code : ExitCode) (ls : List Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes "{textJoin "\n" ls}\n")) (fun (r : Result StdioErr Unit) => scriptPure ExitCode (resultCase StdioErr Unit ExitCode (fun (_ : StdioErr) => exitOf unchecked) (fun (_ : Unit) => code) r))
+
+def stop : Text -> Script ExitCode := fun (why : Text) => finish (exitOf unchecked) ["no-rust: not finished: {why}"]
+
+def runThen : Option CmdSpec -> (ProcResult -> Script ExitCode) -> Script ExitCode := fun (c : Option CmdSpec) (next : ProcResult -> Script ExitCode) => option (stop "bad ROOT") (fun (sp : CmdSpec) => scriptBind ProcResult ExitCode (procRun sp b"") next) c
+
+def readFile : Text -> File -> Script (Sum Cause Text) := fun (root : Text) (f : File) => option (scriptPure (Sum Cause Text) (inl unreadable)) (fun (p : FsPath) => scriptMap (Capped FsErr Bytes) (Sum Cause Text) contentOf (fsRead p fileCap)) (fsPath (textToBytes "{root}/{f}"))
+
+def scanFiles : Text -> List File -> Script Report := fun (root : Text) (fs : List File) => fold (fun (f : File) (rest : Script Report) => scriptBind Report Report (scriptMap (Sum Cause Text) Report (reportOf f) (readFile root f)) (fun (a : Report) => scriptMap Report Report (join a) rest)) (scriptPure Report nothingRead) fs
+
+def judge : List Exception -> Text -> Source -> List File -> Script ExitCode := fun (es : List Exception) (root : Text) (src : Source) (fs : List File) => scriptBind Report ExitCode (scanFiles root (filter (fun (f : File) => either (fun (_ : Unit) => false) (fun (_ : Unit) => true) (scopeOf f)) fs)) (fun (r : Report) => finish (exitOf (decide es r)) (linesOf es src r))
+
+def checkRoot : List Exception -> Text -> Script ExitCode := fun (es : List Exception) (root : Text) => scriptBind (Sum Cause Text) ExitCode (readFile root ".git") (fun (dotGit : Sum Cause Text) => either (fun (_ : Unit) => runThen (git root ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--exclude=.kanon-*/", "--deduplicate"]) (fun (r : ProcResult) => either (fun (why : Text) => stop "git did not list the files: {why}") (judge es root gitList) (listingOf r))) (fun (_ : Unit) => runThen (walk root) (fun (r : ProcResult) => either (fun (why : Text) => stop "find did not list the files: {why}") (judge es root folderWalk) (walkOf r))) (sourceOf dotGit))
+
+def start : List Exception -> Script ExitCode := fun (es : List Exception) => scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (stop "give one ROOT") (checkRoot es) (rootOf args))
+
+def self : Entry := entryOf 1073741824 0 (start exceptions) onInt
+
+def scan : Entry := entryOf 1073741824 0 (start nil) onInt

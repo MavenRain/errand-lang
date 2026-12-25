@@ -148,6 +148,16 @@ build/importtool: test/importtool.c
 check-imports: build/langc build/importtool $(RT_LIB)
 	build/importtool
 
+# Refuse the names of the Rust build tools in the files of this repo.
+.PHONY: check-no-rust
+check-no-rust: build/langc $(RT_LIB)
+	build/langc fmt --check scripts/no-rust.lang
+	build/langc fmt --check scripts/no-rust-tests.lang
+	build/langc check --json scripts/no-rust.lang
+	build/langc check --json scripts/no-rust-tests.lang
+	build/langc run scripts/no-rust-tests.lang main "$(CURDIR)"
+	build/langc run scripts/no-rust.lang self .
+
 # S8 U3: compile src/fmt.c separately with $(TCC).
 build/fmt.tcc.o: src/fmt.c $(HEADERS)
 	mkdir -p build
@@ -284,7 +294,7 @@ probes: probe-sqlite probe-libtcc probe-hash probe-tls
 check-tcc:
 	@$(MAKE) -nB 'CC=$$(error CC is reserved for validation)' build build/probe/sqlite-probe build/probe/libtcc-probe build/probe/hash-probe build/probe/tls-probe >/dev/null
 
-check: check-tcc check-service check-imports
+check: check-tcc check-service check-imports check-no-rust
 
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(TCC_FLAGS) -DERRAND_RT_LIB='"$(CURDIR)/$(RT_LIB)"' -Ivendor/sqlite -Ivendor/bearssl/inc $(SRC) $(DB) build/domain.c

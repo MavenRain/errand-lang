@@ -40,6 +40,7 @@ this project and keep `TCC_LIB` set for subsequent builds.
 
 `make check-tcc` checks that the build recipes do not use `CC`.
 `make check` also runs the independent Clang syntax, symbol and UBSan checks.
+`make check` also refuses the names of the Rust build tools, in comments also, but does not read `*.md`, `*.rs`, `Cargo.toml` and `Cargo.lock` (`make check-no-rust`). The header of `scripts/no-rust.lang` gives the other limits and the exceptions.
 
 ### Optional Warrant check
 
@@ -183,7 +184,7 @@ build/langc [--kit] [--db PATH] query FORM ARG
 | A script that runs commands, reads and writes files, and parses JSON or text | errand-lang | The checker makes you handle each failure; no stack trace at run time | `g2`..`g4`: 264 to 317 (`python` 203 to 705, `rust` 341 to 1889) |
 | A gate, runner or hook that must not stop halfway | errand-lang | Each process has a time-out and output caps; each loop ends | `g4` 317 / `g5` 344 (`python` 705 / 312, `rust` 1042 / 583) |
 | A task that must find or reuse a definition | errand-lang | `langc query` finds callers, dependents and signature matches | `g1`..`g5` total: 1391 (`python` 1541, `rust` 3999) |
-| A library port, numeric work, or a long-lived service with its own dependencies | Rust or the language of that project | errand-lang has a small base by design | `g1` numeric loop: `errand` 168 (`python` 110, `rust` 144) |
+| A library port, numeric work, or a long-lived service with its own dependencies | C with TinyCC or the `*-lang` language that fits; in an existing project, the language of that project | errand-lang has a small base by design | `g1` numeric loop: `errand` 168 (`python` 110, `rust` 144) |
 | A one-off interactive command | the shell | No script is kept | n/a |
 
 The counts use the seven rules in [TOKENS.md](docs/TOKENS.md). They

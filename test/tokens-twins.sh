@@ -1,5 +1,7 @@
 #!/bin/sh
-# On-demand parity check for test/tokens/g1..g5.{lang,py,rs} (make tokens-twins).
+# On-demand parity check for test/tokens/g1..g5.{lang,py} (make tokens-twins).
+# The .rs twins are fixed text: test/gate.sh pins their sha256, and no target
+# compiles or runs them.
 # Not a prerequisite of make check (Q-S8-10 (a)).
 set -eu
 
@@ -16,18 +18,6 @@ for n in 1 2 3 4 5; do
     ok=$((ok + 1))
   else
     echo "FAIL cmp test/tokens/g$n.lang != examples/skill/g$n.lang"
-    fail=$((fail + 1))
-  fi
-done
-
-for n in 1 2 3 4 5; do
-  total=$((total + 1))
-  rc=0
-  rustc -D warnings -o "$tmp/g$n" "test/tokens/g$n.rs" >"$tmp/rc.out" 2>"$tmp/rc.err" || rc=$?
-  if [ "$rc" -eq 0 ] && [ ! -s "$tmp/rc.err" ]; then
-    ok=$((ok + 1))
-  else
-    echo "FAIL rustc test/tokens/g$n.rs: rc=$rc $(head -n 1 "$tmp/rc.err")"
     fail=$((fail + 1))
   fi
 done
@@ -74,16 +64,6 @@ check_vec() {
     ok=$((ok + 1))
   else
     echo "FAIL $vname [python3]: rc=$rc (want $wrc)"
-    fail=$((fail + 1))
-  fi
-
-  total=$((total + 1))
-  rc=0
-  "$tmp/$task" "$@" <"$vin" >"$tmp/rs.out" 2>"$tmp/rs.err" || rc=$?
-  if [ "$rc" -eq "$wrc" ] && [ ! -s "$tmp/rs.err" ] && cmp -s "$tmp/rs.out" "$tmp/e.out"; then
-    ok=$((ok + 1))
-  else
-    echo "FAIL $vname [rust]: rc=$rc (want $wrc)"
     fail=$((fail + 1))
   fi
 }

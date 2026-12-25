@@ -1,0 +1,221 @@
+-- Run the no-Rust check on small repos and folders. Each case compares the exact exit code and the exact output.
+-- The test texts take the refused words from the check. Thus this file does not contain them.
+import "no-rust.lang" (Word, words, spell, Verdict, unchecked, refused, clean, Source, gitList, folderWalk, gitVars)
+
+-- The top folder of errand-lang, and the folder that holds the test repos.
+def Fixture : Type 0 := Prod Text Text
+
+def Case : Type 0 := Script ExitCode -> Script ExitCode
+
+-- The verdict, the lines before the last line, and the last line. Thus each answer has a line.
+def Answer : Type 0 := Prod Verdict (Prod (List Text) Text)
+
+-- A file path below a test folder, and the bytes of the file.
+def Put : Type 0 := Prod Text Bytes
+
+def noLines : List Text := nil
+
+def codeOf : Verdict -> Int := either (fun (_ : Unit) => 2) (either (fun (_ : Unit) => 1) (fun (_ : Unit) => 0))
+
+def stateOf : Verdict -> Text := either (fun (_ : Unit) => "not finished") (either (fun (_ : Unit) => "refused") (fun (_ : Unit) => "clean"))
+
+def placeOf : Source -> Text := either (fun (_ : Unit) => "git file list") (fun (_ : Unit) => "folder walk")
+
+def ends : Verdict -> Source -> Int -> Int -> Int -> Int -> Text := fun (v : Verdict) (s : Source) (files unread hits stale : Int) => "{stateOf v}: {intToText files} files read, {intToText unread} not read, {intToText hits} hits, {intToText stale} stale exceptions ({placeOf s})"
+
+def lawEnds : Path (List Text) [ends clean gitList 1 0 0 0, ends refused folderWalk 4 1 3 8, ends unchecked gitList 0 2 0 0] ["clean: 1 files read, 0 not read, 0 hits, 0 stale exceptions (git file list)", "refused: 4 files read, 1 not read, 3 hits, 8 stale exceptions (folder walk)", "not finished: 0 files read, 2 not read, 0 hits, 0 stale exceptions (git file list)"] := refl
+
+def outputOf : Answer -> Bytes := fun (a : Answer) => textToBytes (textJoin "" (map (fun (l : Text) => "no-rust: {l}\n") (listAppend (first (second a)) [second (second a)])))
+
+def lawOutput : Path (List Bytes) [outputOf (pair clean (pair noLines "z")), outputOf (pair refused (pair ["a:1: x", "b"] "z"))] [b"no-rust: z\n", b"no-rust: a:1: x\nno-rust: b\nno-rust: z\n"] := refl
+
+def ranAs : Answer -> ProcResult -> Bool := fun (a : Answer) (r : ProcResult) => fold (fun (code : Nat) (out err : Bytes) => boolAnd (intEq (natToInt code) (codeOf (first a))) (boolAnd (bytesEq out (outputOf a)) (bytesEq err b""))) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+-- Exit 1 without a line of the check is a compile refusal. It is not an answer.
+def lawRanAs : Path (List (List Bool)) (map (fun (v : Verdict) => map (ranAs (pair v (pair ["a"] "z"))) [procExited 0 b"no-rust: a\nno-rust: z\n" b"", procExited 1 b"no-rust: a\nno-rust: z\n" b"", procExited 2 b"no-rust: a\nno-rust: z\n" b"", procExited 1 b"" b"", procExited 1 b"" b"no-rust: a\nno-rust: z\n", procExited 1 b"no-rust: z\n" b"", procExited 1 b"no-rust: a\nno-rust: z\n" b"langc: x\n", procSignaled 1 b"no-rust: a\nno-rust: z\n" b"", procTimedOut b"no-rust: a\nno-rust: z\n" b"", procOver, procSpawnFailed fsNotFound]) [unchecked, refused, clean]) [[false, false, true, false, false, false, false, false, false, false, false], [false, true, false, false, false, false, false, false, false, false, false], [true, false, false, false, false, false, false, false, false, false, false]] := refl
+
+def within : Text -> Text -> Bool := fun (part whole : Text) => option false (fun (_ : Nat) => true) (textFind part whole)
+
+-- The check gave no list of files: exit 2, and one line with the reason. The other text of the reason comes from git.
+def stopped : Text -> Text -> ProcResult -> Bool := fun (what why : Text) (r : ProcResult) => fold (fun (code : Nat) (out err : Bytes) => boolAnd (boolAnd (intEq (natToInt code) (codeOf unchecked)) (bytesEq err b"")) (option false (fun (t : Text) => boolAnd (boolAnd (textStartsWith "no-rust: not finished: {what}: " t) (within why t)) ((fun (ls : List Text) => boolAnd (intEq (natToInt (listLen ls)) 2) (option false (textEq "") (listGet ls 1))) (textSplit "\n" t))) (bytesToText out))) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+def lawStopped : Path (List Bool) (map (stopped "git did not list the files" "not open x") [procExited 2 b"no-rust: not finished: git did not list the files: exit 0: could not open x\n" b"", procExited 1 b"no-rust: not finished: git did not list the files: could not open x\n" b"", procExited 2 b"no-rust: not finished: git did not list the files: y\n" b"", procExited 2 b"no-rust: not finished: git did not list the files\n" b"", procExited 2 b"no-rust: not finished: find did not list the files: could not open x\n" b"", procExited 2 b"no-rust: a:1: x\nno-rust: not finished: git did not list the files: could not open x\n" b"", procExited 2 b"no-rust: not finished: git did not list the files: could not open x\nno-rust: b\n" b"", procExited 2 b"no-rust: not finished: git did not list the files: could not open x" b"", procExited 2 b"no-rust: not finished: git did not list the files: could not open x\nb" b"", procExited 2 b"no-rust: not finished: git did not list the files: could not open x\n\n" b"", procExited 2 b"no-rust: not finished: git did not list the files: could not open x\xff\n" b"", procExited 2 b"no-rust: not finished: git did not list the files: could not open x\n" b"langc: x\n", procExited 2 b"" b"no-rust: not finished: git did not list the files: could not open x\n", procSignaled 2 b"no-rust: not finished: git did not list the files: could not open x\n" b"", procTimedOut b"no-rust: not finished: git did not list the files: could not open x\n" b"", procOver, procSpawnFailed fsNotFound]) [true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false] := refl
+
+def unknownName : Text -> Bool := fun (n : Text) => intEq (natToInt (listLen (filter (textEq n) gitVars))) 0
+
+-- Git prints at least one name, and the check removes each of them.
+def knownNames : ProcResult -> Bool := fun (r : ProcResult) => fold (fun (code : Nat) (out _ : Bytes) => boolAnd (intEq (natToInt code) 0) (option false (fun (t : Text) => (fun (names : List Text) => boolAnd (boolNot (intEq (natToInt (listLen names)) 0)) (intEq (natToInt (listLen (filter unknownName names))) 0)) (filter (fun (l : Text) => boolNot (textEq l "")) (textSplit "\n" t))) (bytesToText out))) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+def lawKnownNames : Path (List Bool) (map knownNames [procExited 0 b"GIT_DIR\nGIT_INDEX_FILE\n" b"", procExited 0 b"GIT_DIR\n" b"git: warning: x\n", procExited 0 b"GIT_DIR\nGIT_X\n" b"", procExited 0 b"GIT\n" b"", procExited 0 b"" b"", procExited 0 b"GIT_DIR\n\xff" b"", procExited 1 b"GIT_DIR\n" b"", procSignaled 9 b"GIT_DIR\n" b"", procTimedOut b"GIT_DIR\n" b"", procOver, procSpawnFailed fsNotFound]) [true, true, false, false, false, false, false, false, false, false, false] := refl
+
+-- A git hook sets some of the variables VARS. With them, git in the folder D could use the repo of the hook.
+def gitCommand : List Text -> Text -> List Text -> List Text := fun (vars : List Text) (d : Text) (args : List Text) => listAppend ["/usr/bin/env"] (listAppend (map (fun (v : Text) => "-u{v}") vars) (listAppend ["/usr/bin/git", "-C", d] args))
+
+def lawGitCommand : Path (List (List Text)) [gitCommand ["A", "B"] "d e" ["add", "f g"], gitCommand nil "d" nil] [["/usr/bin/env", "-uA", "-uB", "/usr/bin/git", "-C", "d e", "add", "f g"], ["/usr/bin/env", "/usr/bin/git", "-C", "d"]] := refl
+
+def die : Text -> Script ExitCode := fun (label : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStderr (textToBytes "FAIL no-rust {label}\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 1))
+
+def environment : FsPath -> CmdSpec -> Option CmdSpec := fun (d : FsPath) (s : CmdSpec) => bind (bind (cmdWithCwd d s) (fun (v : CmdSpec) => cmdWithEnv b"HOME" (fsPathBytes d) v)) (fun (v : CmdSpec) => cmdWithEnv b"PATH" b"/usr/bin:/bin" v)
+
+def spec : Fixture -> List Text -> Option CmdSpec := fun (t : Fixture) (args : List Text) => bind (fsPath (textToBytes (second t))) (fun (d : FsPath) => bind (cmdSpec (map textToBytes args) (durationOf 60000000000) 262144 65536) (environment d))
+
+def partOf : Bytes -> Text := fun (b : Bytes) => option "?" (fun (s : Text) => s) (bytesToText b)
+
+def got : ProcResult -> Text := fun (r : ProcResult) => fold (fun (n : Nat) (out err : Bytes) => "rc={intToText (natToInt n)}\n{partOf out}{partOf err}") (fun (_ : Nat) (_ _ : Bytes) => "signal") (fun (_ : FsErr) => "spawn") (fun (_ _ : Bytes) => "timeout") "overflow" r
+
+-- AFTER runs before the test of the result. Thus it runs also if the test fails.
+def childThen : Fixture -> Text -> List Text -> Bytes -> Case -> (ProcResult -> Bool) -> Case := fun (t : Fixture) (label : Text) (cmd : List Text) (input : Bytes) (after : Case) (test : ProcResult -> Bool) (next : Script ExitCode) => option (die "spec") (fun (s : CmdSpec) => scriptBind ProcResult ExitCode (procRun s input) (fun (r : ProcResult) => after (boolIf (test r) next (die "{label} {got r}")))) (spec t cmd)
+
+def child : Fixture -> Text -> List Text -> Bytes -> (ProcResult -> Bool) -> Case := fun (t : Fixture) (label : Text) (cmd : List Text) (input : Bytes) => childThen t label cmd input (fun (next : Script ExitCode) => next)
+
+def passed : ProcResult -> Bool := fun (r : ProcResult) => fold (fun (code : Nat) (_ _ : Bytes) => intEq (natToInt code) 0) (fun (_ : Nat) (_ _ : Bytes) => false) (fun (_ : FsErr) => false) (fun (_ _ : Bytes) => false) false r
+
+def tool : Fixture -> List Text -> Case := fun (t : Fixture) (cmd : List Text) => child t (textJoin " " cmd) cmd b"" passed
+
+def all : List Case -> Case := fun (cs : List Case) (next : Script ExitCode) => fold (fun (c : Case) (k : Script ExitCode) => c k) next cs
+
+def at : Fixture -> Text -> Text := fun (t : Fixture) (name : Text) => "{second t}/{name}"
+
+def wrote : Fixture -> Text -> Put -> Case := fun (t : Fixture) (d : Text) (p : Put) (next : Script ExitCode) => option (die "path") (fun (f : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsWrite f (second p)) (fun (r : Result FsErr Unit) => resultCase FsErr Unit (Script ExitCode) (fun (_ : FsErr) => die "write {d}/{first p}") (fun (_ : Unit) => next) r)) (fsPath (textToBytes (at t "{d}/{first p}")))
+
+-- Make the folder D with the folders SUBS below it, and write the files.
+def folder : Fixture -> Text -> List Text -> List Put -> Case := fun (t : Fixture) (d : Text) (subs : List Text) (ps : List Put) => all (cons (tool t (listAppend ["/bin/mkdir", "-p", at t d] (map (fun (s : Text) => at t "{d}/{s}") subs))) (map (wrote t d) ps))
+
+def git : Fixture -> Text -> List Text -> Case := fun (t : Fixture) (d : Text) (args : List Text) => child t "git {textJoin " " args} in {d}" (gitCommand gitVars (at t d) args) b"" passed
+
+def addAll : Fixture -> Text -> Case := fun (t : Fixture) (d : Text) => git t d ["add", "-f", "."]
+
+def repo : Fixture -> Text -> List Text -> List Put -> Case := fun (t : Fixture) (d : Text) (subs : List Text) (ps : List Put) => all (cons (folder t d subs ps) [git t d ["init", "-q", "--template="], addAll t d])
+
+def checkCommand : Fixture -> List Text -> List Text := fun (t : Fixture) (args : List Text) => listAppend ["{first t}/build/langc", "run", "{first t}/scripts/no-rust.lang"] args
+
+def check : Fixture -> Text -> Text -> Answer -> Case := fun (t : Fixture) (entry d : Text) (a : Answer) => child t d (checkCommand t [entry, at t d]) b"" (ranAs a)
+
+def answer : Verdict -> Source -> List Text -> Int -> Int -> Int -> Int -> Answer := fun (v : Verdict) (s : Source) (ls : List Text) (files unread hits stale : Int) => pair v (pair ls (ends v s files unread hits stale))
+
+def scanRepo : Fixture -> Text -> List Text -> List Put -> Answer -> Case := fun (t : Fixture) (d : Text) (subs : List Text) (ps : List Put) (a : Answer) => all (cons (repo t d subs ps) [check t "scan" d a])
+
+-- The refused word at a place in the list of the check.
+def w : Nat -> Text := fun (n : Nat) => option "?" spell (listGet words n)
+
+def lawWords : Path (List Text) (map w [0, 1, 2, 3, 4, 5, 6, 7]) (listAppend (map spell words) ["?"]) := refl
+
+def put : Text -> Text -> Put := fun (f body : Text) => pair f (textToBytes body)
+
+def hit : Text -> Int -> Nat -> Text := fun (f : Text) (line : Int) (n : Nat) => "{f}:{intToText line}: {w n}"
+
+def lawHit : Path Text (hit "a b" 7 9) "a b:7: ?" := refl
+
+def fine : Put := put "a.sh" "cc -o x x.c\n"
+
+def contentCases : Fixture -> List Case := fun (t : Fixture) => cons (scanRepo t "recipe" nil [put "Makefile" "# {w 4}\nall:\n\t{w 0} build && {w 2} -o x x.rs\n"] (answer refused gitList [hit "Makefile" 1 4, hit "Makefile" 3 0, hit "Makefile" 3 2] 1 0 3 0)) [scanRepo t "exempt files" ["sub"] [put "a.md" (w 0), put "sub/b.rs" (w 2), put "Cargo.toml" (w 0), put "sub/Cargo.lock" (w 0), fine] (answer clean gitList noLines 1 0 0 0), scanRepo t "seven words" nil [put "w.sh" (textJoin "\n" (map spell words))] (answer refused gitList [hit "w.sh" 1 0, hit "w.sh" 2 1, hit "w.sh" 3 2, hit "w.sh" 4 3, hit "w.sh" 5 4, hit "w.sh" 6 5, hit "w.sh" 7 6] 1 0 7 0), scanRepo t "whole words" nil [put "b.sh" "{w 0}-test\nPATH=~/.{w 0}/bin\n{w 0}_test\nmy{w 0}\n{w 0}2 {w 2}x\nCargo Rustc\n"] (answer refused gitList [hit "b.sh" 1 0, hit "b.sh" 2 0] 1 0 2 0), scanRepo t "vendored C" ["vendor/tinycc/lib"] [put "vendor/tinycc/lib/a.c" "/* {w 2} */\n"] (answer refused gitList [hit "vendor/tinycc/lib/a.c" 1 2] 1 0 1 0), scanRepo t "file names" nil [put "a b.sh" (w 0), put "é.sh" "\n{w 3}\n"] (answer refused gitList [hit "a b.sh" 1 0, hit "é.sh" 2 3] 2 0 2 0), scanRepo t "no exceptions in scan" ["scripts"] [put "scripts/no-rust.lang" (w 0)] (answer refused gitList [hit "scripts/no-rust.lang" 1 0] 1 0 1 0)]
+
+def bigFile : Fixture -> Text -> Case := fun (t : Fixture) (d : Text) => tool t ["/bin/dd", "if=/dev/zero", "of={at t d}/big", "bs=1048576", "count=17"]
+
+def mode : Fixture -> Text -> Text -> Case := fun (t : Fixture) (m f : Text) => tool t ["/bin/chmod", m, at t f]
+
+def badArguments : Fixture -> Text -> List Text -> Case := fun (t : Fixture) (label : Text) (args : List Text) => child t label (checkCommand t args) b"" (ranAs (pair unchecked (pair noLines "not finished: give one ROOT")))
+
+-- Git reads the folder "closed" for new files, but cannot open it. The mode is set again before the test, so that the folder can be removed.
+def closedFolder : Fixture -> Case := fun (t : Fixture) => all [repo t "closed folder" nil [fine], folder t "closed folder" ["closed"] [put "closed/x.sh" (w 0)], mode t "000" "closed folder/closed", childThen t "closed folder" (checkCommand t ["scan", at t "closed folder"]) b"" (mode t "700" "closed folder/closed") (stopped "git did not list the files" "could not open directory")]
+
+-- The .git of this folder names a repo that is not there. A folder walk would find the word in x.sh.
+def lostRepo : Fixture -> Case := fun (t : Fixture) => all [folder t "lost repo" nil [put ".git" "gitdir: no/such/repo\n", put "x.sh" (w 0)], child t "lost repo" (checkCommand t ["scan", at t "lost repo"]) b"" (stopped "git did not list the files" "not a git repository")]
+
+def unfinishedCases : Fixture -> List Case := fun (t : Fixture) => cons (scanRepo t "empty repo" nil nil (answer unchecked gitList noLines 0 0 0 0)) [all [repo t "read error" nil [fine, put "b.sh" "x\n"], mode t "000" "read error/b.sh", check t "scan" "read error" (answer unchecked gitList ["not read: b.sh (read error)"] 1 1 0 0)], closedFolder t, lostRepo t, badArguments t "empty argument" ["scan", ""], badArguments t "no argument" ["scan"], all [folder t "big file" nil [fine], bigFile t "big file", repo t "big file" nil nil, check t "scan" "big file" (answer unchecked gitList ["not read: big (more than 16 MiB)"] 1 1 0 0)], scanRepo t "bad byte" nil [fine, pair "bad.sh" b"\xff\n", put "c.sh" (w 0)] (answer unchecked gitList ["not read: bad.sh (not UTF-8)", hit "c.sh" 1 0] 2 1 1 0), child t "no such folder" (checkCommand t ["scan", at t "no such folder"]) b"" (stopped "find did not list the files" "it did not start")]
+
+-- An index with two versions of a.sh, as in a merge conflict.
+def twoStages : Bytes := b"100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 1\ta.sh\n100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 2\ta.sh\n"
+
+def listCases : Fixture -> List Case := fun (t : Fixture) => cons (all [repo t "new file" nil [fine], wrote t "new file" (put "new.sh" (w 0)), check t "scan" "new file" (answer refused gitList [hit "new.sh" 1 0] 2 0 1 0)]) [all [repo t "ignored file" nil [fine, put ".gitignore" "skip.sh\n"], wrote t "ignored file" (put "skip.sh" (w 0)), check t "scan" "ignored file" (answer clean gitList noLines 2 0 0 0)], all [repo t "two stages" nil nil, child t "index" (gitCommand gitVars (at t "two stages") ["update-index", "--index-info"]) twoStages passed, wrote t "two stages" (put "a.sh" (w 0)), check t "scan" "two stages" (answer refused gitList [hit "a.sh" 1 0] 1 0 1 0)], all [folder t "plain folder" ["build", "sub/build"] [put "build/y.sh" (w 0), put "sub/build/z.sh" (w 2)], check t "scan" "plain folder" (answer refused folderWalk [hit "sub/build/z.sh" 1 2] 1 0 1 0)], all [folder t "clean folder" ["build"] [put "build/y.sh" (w 0), fine], check t "scan" "clean folder" (answer clean folderWalk noLines 1 0 0 0)], all [repo t "outer" ["inner"] [put "x.sh" (w 0), put "inner/é.sh" (w 6)], check t "scan" "outer/inner" (answer refused folderWalk [hit "é.sh" 1 6] 1 0 1 0)]]
+
+-- New files in a .kanon-* folder are the saved output of agent runs, so git does not list them for the check.
+def savedCases : Fixture -> List Case := fun (t : Fixture) => cons (all [repo t "saved output" [".kanon-replies", "sub/.kanon-exec/a"] [fine], wrote t "saved output" (put ".kanon-replies/in.json" (w 0)), wrote t "saved output" (put "sub/.kanon-exec/a/b.sh" (w 2)), check t "scan" "saved output" (answer clean gitList noLines 1 0 0 0)]) [all [repo t "tracked output" [".kanon-replies"] [put ".kanon-replies/in.json" (w 0), fine], wrote t "tracked output" (put ".kanon-replies/new.json" (w 2)), check t "scan" "tracked output" (answer refused gitList [hit ".kanon-replies/in.json" 1 0] 2 0 1 0)], all [repo t "saved name" nil [fine], wrote t "saved name" (put ".kanon-x" (w 0)), check t "scan" "saved name" (answer refused gitList [hit ".kanon-x" 1 0] 2 0 1 0)], all [folder t "saved folder" [".kanon-replies"] [put ".kanon-replies/in.json" (w 0)], check t "scan" "saved folder" (answer refused folderWalk [hit ".kanon-replies/in.json" 1 0] 1 0 1 0)]]
+
+def removed : Fixture -> Text -> Case := fun (t : Fixture) (f : Text) => tool t ["/bin/rm", "-r", at t f]
+
+def note : Text -> Text := fun (f : Text) => "note: {f} (not found)"
+
+-- A tracked file that is deleted but not yet staged is still in the list from git.
+def deletedCases : Fixture -> List Case := fun (t : Fixture) => cons (all [repo t "deleted file" nil [fine, put "b.sh" "x\n"], removed t "deleted file/b.sh", check t "scan" "deleted file" (answer clean gitList [note "b.sh"] 1 0 0 0)]) [all [repo t "deleted folder" ["sub"] [fine, put "sub/b.sh" (w 0)], removed t "deleted folder/sub", check t "scan" "deleted folder" (answer clean gitList [note "sub/b.sh"] 1 0 0 0)], all [repo t "deleted and refused" nil [put "a.sh" (w 0), put "b.sh" "x\n"], removed t "deleted and refused/b.sh", check t "scan" "deleted and refused" (answer refused gitList [note "b.sh", hit "a.sh" 1 0] 1 0 1 0)], all [repo t "all deleted" nil [fine, put "b.sh" (w 0)], removed t "all deleted/a.sh", removed t "all deleted/b.sh", check t "scan" "all deleted" (answer unchecked gitList [note "a.sh", note "b.sh"] 0 0 0 0)]]
+
+def folderNote : Text -> Text := fun (f : Text) => "note: {f} (a folder, not a file)"
+
+def lawNotes : Path (List Text) [note "a b", folderNote "c/"] ["note: a b (not found)", "note: c/ (a folder, not a file)"] := refl
+
+-- The tracked file f is now a folder with the new file f/new.sh, and the tracked folder d is now a file.
+def swapped : Fixture -> Text -> Text -> Answer -> Case := fun (t : Fixture) (d body : Text) (a : Answer) => all [repo t d ["d"] [fine, put "d/c.sh" "x\n", put "f" "x\n"], removed t "{d}/d", removed t "{d}/f", folder t d ["f"] [put "d" "x\n", put "f/new.sh" body], check t "scan" d a]
+
+def swapNotes : List Text := [note "d/c.sh", folderNote "f"]
+
+-- A commit needs a name. Git reads no settings of the user here, because HOME is the test folder.
+def commit : Fixture -> Text -> Case := fun (t : Fixture) (d : Text) => git t d ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "x"]
+
+def folderCases : Fixture -> List Case := fun (t : Fixture) => cons (all [folder t "folder link" ["sub"] [fine], tool t ["/bin/ln", "-s", "sub", at t "folder link/link"], repo t "folder link" nil nil, check t "scan" "folder link" (answer clean gitList [folderNote "link"] 1 0 0 0)]) [all [repo t "repo in repo" nil [fine], folder t "repo in repo/inner" nil [put "b.sh" (w 0)], git t "repo in repo/inner" ["init", "-q", "--template="], check t "scan" "repo in repo" (answer clean gitList [folderNote "inner/"] 1 0 0 0)], all [repo t "submodule" nil [fine], repo t "submodule/inner" nil [put "b.sh" (w 0)], commit t "submodule/inner", git t "submodule" ["add", "inner"], check t "scan" "submodule" (answer clean gitList [folderNote "inner"] 1 0 0 0)], swapped t "swapped" "x\n" (answer clean gitList swapNotes 3 0 0 0), swapped t "swapped and refused" (w 0) (answer refused gitList (listAppend swapNotes [hit "f/new.sh" 1 0]) 3 0 1 0)]
+
+-- A folder walk skips the files in the folder build. It does not skip a file or a link with the name build.
+def buildCases : Fixture -> List Case := fun (t : Fixture) => cons (all [folder t "build file" nil [fine, put "build" (w 0)], check t "scan" "build file" (answer refused folderWalk [hit "build" 1 0] 2 0 1 0)]) [all [folder t "build link" ["sub"] [fine], tool t ["/bin/ln", "-s", "sub", at t "build link/build"], check t "scan" "build link" (answer clean folderWalk [folderNote "build"] 1 0 0 0)]]
+
+-- The deleted file a.md and the submodule inner.rs get no note line. Git lists the new repo as new.rs/, so the check does not exclude it.
+def excludedNames : Fixture -> Case := fun (t : Fixture) => all [repo t "excluded names" nil [fine, put "a.md" "x\n"], repo t "excluded names/inner.rs" nil [put "b.sh" (w 0)], commit t "excluded names/inner.rs", git t "excluded names" ["add", "inner.rs"], removed t "excluded names/a.md", folder t "excluded names/new.rs" nil [put "b.sh" (w 0)], git t "excluded names/new.rs" ["init", "-q", "--template="], check t "scan" "excluded names" (answer clean gitList [folderNote "new.rs/"] 1 0 0 0)]
+
+-- The path in the link p has a refused word, but the file at its end has none. The file at the end of the link q has one.
+def fileLinks : Fixture -> Case := fun (t : Fixture) => all [repo t "file links" [w 0] [put "{w 0}/x.sh" "x\n", put "a.md" (w 2)], tool t ["/bin/ln", "-s", "{w 0}/x.sh", at t "file links/p"], tool t ["/bin/ln", "-s", "a.md", at t "file links/q"], check t "scan" "file links" (answer refused gitList [hit "q" 1 2] 3 0 1 0)]
+
+-- The variables VARS name a different repo, which does not track out/x.sh. The .gitignore file names the folder out.
+def hookCase : Fixture -> Text -> List Text -> Case := fun (t : Fixture) (d : Text) (vars : List Text) => all [repo t d ["out"] [fine, put ".gitignore" "out/\n", put "out/x.sh" (w 0)], child t d (listAppend ["/usr/bin/env"] (listAppend vars (checkCommand t ["scan", at t d]))) b"" (ranAs (answer refused gitList [hit "out/x.sh" 1 0] 3 0 1 0))]
+
+def otherRepo : Fixture -> Case := fun (t : Fixture) => repo t "other repo" nil [fine]
+
+def nameCase : Fixture -> Case := fun (t : Fixture) => child t "git names" ["/usr/bin/git", "rev-parse", "--local-env-vars"] b"" knownNames
+
+def hookCases : Fixture -> List Case := fun (t : Fixture) => (fun (dir index : Text) => cons (all [otherRepo t, hookCase t "other GIT_DIR" [dir, index]]) [all [otherRepo t, hookCase t "other GIT_INDEX_FILE" [index]], nameCase t]) "GIT_DIR={at t "other repo/.git"}" "GIT_INDEX_FILE={at t "other repo/.git/index"}"
+
+-- D/root is a repo in the repo D, and it tracks gen/t.sh. But D/.gitignore names the folder gen. Thus, if git uses D, it does not list gen/t.sh.
+def nested : Fixture -> Text -> Case := fun (t : Fixture) (d : Text) => all [repo t d nil [put ".gitignore" "gen/\n"], repo t "{d}/root" ["gen"] [fine, put "gen/t.sh" (w 0)]]
+
+-- BREAKS damages D/root/.git. MENDS runs before the test of the result.
+def damaged : Fixture -> Text -> Case -> Case -> Case := fun (t : Fixture) (d : Text) (breaks mends : Case) => all [nested t d, breaks, childThen t d (checkCommand t ["scan", at t "{d}/root"]) b"" mends (stopped "git did not list the files" "not a git repository")]
+
+def nestedCases : Fixture -> List Case := fun (t : Fixture) => cons (all [nested t "good .git", check t "scan" "good .git/root" (answer refused gitList [hit "gen/t.sh" 1 0] 2 0 1 0)]) [damaged t "empty HEAD" (wrote t "empty HEAD/root/.git" (put "HEAD" "")) (all nil), damaged t "empty .git" (all [removed t "empty .git/root/.git", folder t "empty .git/root/.git" nil nil]) (all nil), damaged t "closed .git" (mode t "000" "closed .git/root/.git") (mode t "700" "closed .git/root/.git")]
+
+-- A folder walk does not read the folder build. Thus a .git that is a link to nothing must not start a walk.
+def lostLink : Fixture -> Case := fun (t : Fixture) => all [folder t "lost link" ["build"] [fine, put "build/t.sh" (w 0)], tool t ["/bin/ln", "-s", "no such folder", at t "lost link/.git"], child t "lost link" (checkCommand t ["scan", at t "lost link"]) b"" (stopped "find did not list the files" ".git is a link to a path that is not there")]
+
+-- In a linked work tree, .git is a file that names a folder in the .git of the first work tree.
+def linkedTree : Fixture -> Case := fun (t : Fixture) => all [repo t "first tree" ["gen"] [put ".gitignore" "gen/\n", put "gen/t.sh" (w 0)], commit t "first tree", git t "first tree" ["worktree", "add", "-q", "--detach", at t "linked tree"], check t "scan" "linked tree" (answer refused gitList [hit "gen/t.sh" 1 0] 2 0 1 0)]
+
+def marker : Fixture -> Text -> List Text -> Case := fun (t : Fixture) (label : Text) (no : List Text) => child t label (listAppend ["/bin/test"] (listAppend no ["-e", at t "file monitor/.git/marker"])) b"" passed
+
+-- The configuration of this repo names a program that makes the file .git/marker. The check must not start it. The last two steps show that git starts it without the option of the check.
+def fileMonitor : Fixture -> Case := fun (t : Fixture) => all [repo t "file monitor" nil [fine], git t "file monitor" ["config", "core.fsmonitor", "/usr/bin/touch .git/marker #"], git t "file monitor" ["update-index", "--fsmonitor"], tool t ["/bin/rm", "-f", at t "file monitor/.git/marker"], check t "scan" "file monitor" (answer clean gitList noLines 1 0 0 0), marker t "file monitor: a marker after the check" ["!"], git t "file monitor" ["ls-files", "--others"], marker t "file monitor: no marker after git" nil]
+
+-- The configuration of this repo names a different folder as its work tree. Without the option --work-tree, git looks for new files there, and it does not list new.sh.
+def otherTree : Fixture -> Case := fun (t : Fixture) => all [folder t "not this tree" nil [fine], repo t "other tree" nil [fine], git t "other tree" ["config", "core.worktree", at t "not this tree"], wrote t "other tree" (put "new.sh" (w 0)), check t "scan" "other tree" (answer refused gitList [hit "new.sh" 1 0] 2 0 1 0)]
+
+def rootCases : Fixture -> List Case := fun (t : Fixture) => listAppend (nestedCases t) [lostLink t, linkedTree t, fileMonitor t, otherTree t]
+
+def badByteFile : Text := "test/parse/text-utf8.lang"
+
+def excused : Text := "not read, with an exception: {badByteFile} (the parse tests need a file with a bad byte)"
+
+def staleByte : Text := "exception that matches nothing: {badByteFile}: not UTF-8 (the parse tests need a file with a bad byte)"
+
+def staleWords : List Text := map (fun (x : Word) => "exception that matches nothing: scripts/no-rust.lang: {spell x} (the check names the words that it refuses)") words
+
+-- A repo with the two files that have exceptions.
+def ownFiles : Fixture -> Text -> List Put -> Case := fun (t : Fixture) (d : Text) (ps : List Put) => all [folder t d ["scripts", "test/parse"] nil, tool t ["/bin/cp", "{first t}/scripts/no-rust.lang", at t "{d}/scripts/no-rust.lang"], tool t ["/bin/cp", "{first t}/{badByteFile}", at t "{d}/{badByteFile}"], repo t d nil ps]
+
+def selfCases : Fixture -> List Case := fun (t : Fixture) => cons (all [repo t "stale" nil [fine], check t "self" "stale" (answer refused gitList (listAppend staleWords [staleByte]) 1 0 0 8)]) [all [ownFiles t "own files" nil, check t "self" "own files" (answer clean gitList [excused] 1 1 0 0)], all [ownFiles t "one more" [put "a.sh" (w 0)], check t "self" "one more" (answer refused gitList [excused, hit "a.sh" 1 0] 2 1 1 0)], all [ownFiles t "good byte" [put badByteFile "x\n"], check t "self" "good byte" (answer refused gitList [staleByte] 2 0 0 1)], all [ownFiles t "no byte file" nil, removed t "no byte file/{badByteFile}", check t "self" "no byte file" (answer refused gitList [note badByteFile, staleByte] 1 0 0 1)]]
+
+def cases : Fixture -> List Case := fun (t : Fixture) => listAppend (listAppend (contentCases t) (unfinishedCases t)) (listAppend (listAppend (listCases t) (savedCases t)) (listAppend (listAppend (listAppend (deletedCases t) (folderCases t)) (listAppend (buildCases t) [excludedNames t, fileLinks t])) (listAppend (listAppend (hookCases t) (rootCases t)) (selfCases t))))
+
+def success : Text -> Script ExitCode := fun (n : Text) => scriptBind (Result StdioErr Unit) ExitCode (writeStdout (textToBytes "no-rust tests {n}/{n} passed\n")) (fun (_ : Result StdioErr Unit) => scriptPure ExitCode (exitCodeOf 0))
+
+def runCases : List Case -> Script ExitCode := fun (cs : List Case) => all cs (success (intToText (natToInt (listLen cs))))
+
+def temporary : Text -> FsPath -> Script ExitCode := fun (root : Text) (d : FsPath) => option (die "temp path") (fun (s : Text) => (fun (t : Fixture) => tool (pair root s) ["/bin/mkdir", second t] (runCases (cases t))) (pair root "{s}/test repos")) (bytesToText (fsPathBytes d))
+
+def testRoot : Text -> Script ExitCode := fun (root : Text) => scriptBind (Result FsErr FsPath) ExitCode fsTempdir (fun (r : Result FsErr FsPath) => resultCase FsErr FsPath (Script ExitCode) (fun (_ : FsErr) => die "tempdir") (temporary root) r)
+
+def main : Entry := entryOf 16777216 0 (scriptBind (List Bytes) ExitCode argv (fun (args : List Bytes) => option (die "root") testRoot (bind (listGet args 0) (fun (b : Bytes) => bytesToText b)))) (fun (_ : Interrupt) => exit ExitCode (exitCodeOf 130))
